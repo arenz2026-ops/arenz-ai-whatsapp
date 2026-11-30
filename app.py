@@ -382,7 +382,7 @@ def get_conversation_memory_store():
 
 @app.route("/", methods=["GET"])
 def home():
-    return '<html lang="es"><head><title>Arenz | Servicios Inmobiliarios</title></head><body><h1>Arenz</h1><h2>Servicios Inmobiliarios</h2><p>Arenz brinda orientación y atención inmobiliaria.</p><p><a href="/privacy">Política de Privacidad</a></p><p>© 2026 Arenz</p></body></html>', 200
+    return '<html lang="es"><head><title>CREENZIA Inversiones | Servicios Inmobiliarios</title></head><body><h1>CREENZIA Inversiones</h1><h2>Servicios Inmobiliarios</h2><p>CREENZIA Inversiones brinda orientación y atención inmobiliaria.</p><p><a href="/privacy">Política de Privacidad</a></p><p>© 2026 CREENZIA Inversiones</p></body></html>', 200
 
 
 @app.route("/privacy", methods=["GET"])
