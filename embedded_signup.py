@@ -6,6 +6,8 @@ the one-time code for a business token, refuses any WABA not owned by the
 allowed business portfolio, subscribes this app to the WABA's webhooks and
 stores the connection in Supabase, where the bot reads it on every send.
 """
+import functools
+import hmac
 import html
 import logging
 import os
@@ -241,7 +243,20 @@ def server_token():
     return clean_token(os.getenv("WHATSAPP_TOKEN", ""))
 
 
+def admin_only(view):
+    """Exige ADMIN_TOKEN en la cabecera X-Admin-Token. Sin ADMIN_TOKEN configurado, la ruta queda cerrada."""
+    @functools.wraps(view)
+    def guarded(*args, **kwargs):
+        expected = os.getenv("ADMIN_TOKEN", "").strip().encode("utf-8")
+        received = request.headers.get("X-Admin-Token", "").encode("utf-8")  # bytes: compare_digest no acepta tildes
+        if not expected or not hmac.compare_digest(received, expected):
+            return jsonify({"ok": False, "message": "No autorizado."}), 401
+        return view(*args, **kwargs)
+    return guarded
+
+
 @bp.route("/admin/activar-numero", methods=["POST"])
+@admin_only
 def activate_number():
     data = request.get_json(silent=True) or {}
     try:
@@ -257,6 +272,7 @@ def activate_number():
 
 
 @bp.route("/admin/diagnostico-token", methods=["GET"])
+@admin_only
 def token_diagnostics():
     """Report what the server token can reach: scopes and asset IDs only, never the token."""
     raw = os.getenv("WHATSAPP_TOKEN", "")
