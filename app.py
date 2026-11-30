@@ -3092,6 +3092,89 @@ def without_invented_budget(observation, text, previous=None):
     return {**observation, "criteria_actions": actions, "slot_updates": slots}
 
 
+# Un mensaje así abre una consulta nueva: lo que el cliente dijo en otra búsqueda no se le atribuye en esta.
+AD_ARRIVAL_PATTERN = re.compile(
+    r"\b(?:vengo|vine|llego|llegu[eé]|escribo|vi)\b.{0,30}\b(?:anuncio|aviso|publicidad|publicaci[oó]n)\b", re.IGNORECASE)
+# Números que no son dinero: cantidades, medidas, años y números sueltos de una o dos cifras (la opción 2).
+NOT_MONEY = re.compile(
+    r"\bc2-\w+|\b(?:opci[oó]n|unidad|n[uú]mero|piso)\s*\d+\b"
+    r"|\b\d+(?:[.,]\d+)?\s*(?:(?:a|o|y|-)\s*\d+\s*)?(?:dorm?\w*|hab\w*|cuart\w*|ba[nñ]\w*|m2\b|m²|mt\w*|metros?\b"
+    r"|pisos?\b|cocher\w*|estac\w*|a[nñ]os?\b|mes(?:es)?\b|semanas?\b|d[ií]as?\b|personas?\b|hijos?\b|fotos?\b)"
+    r"|\b20[2-4]\d\b(?!\s*(?:mil\b|k\b|d[oó]lares|soles|usd|lucas))"
+    r"|(?<![\d.,/$])\b\d{1,2}\b(?![.,]?\d|\s*(?:mil\b|k\b|mill|palos?\b|d[oó]lares|soles|usd|lucas|cocos))", re.IGNORECASE)
+PAYMENT_IN_TEXT = re.compile(
+    r"\b(?:contado|cash|efectivo|cr[eé]dito\w*|hipotec\w*|banco|financ\w*|cuotas?|pr[eé]stamo|mivivienda|techo\s+propio"
+    r"|bono|afp|mixto|pag(?:o|ar\w*)|precalific\w*|preaprobad\w*)\b", re.IGNORECASE)
+TIMELINE_IN_TEXT = re.compile(
+    r"\b(?:ahora|ahorita|hoy|ma[nñ]ana|pronto|urg\w*|apuro|prisa|inmediat\w*|lo\s+antes|cuanto\s+antes|ya\s+mismo|meses|mes"
+    r"|semanas?|a[nñ]os?|trimestre|verano|invierno|navidad|quincena|(?:corto|mediano|largo)\s+plazo"
+    r"|enero|febrero|marzo|abril|mayo|junio|julio|agosto|sep?tiembre|setiembre|octubre|noviembre|diciembre|20[2-4]\d)\b", re.IGNORECASE)
+
+
+def arrives_from_ad(text):
+    return bool(AD_ARRIVAL_PATTERN.search(text or ""))
+
+
+def fields_said(text, previous, opens_search):
+    """Qué datos de calificación dijo de verdad el cliente en este mensaje (o respondió a la pregunta del bot)."""
+    text = text or ""
+    # Quien llega de un anuncio no está respondiendo a la última pregunta de la conversación anterior.
+    asked = last_bot_message(previous) if not arrives_from_ad(text) else ""
+    asked_budget = "presupuesto máximo" in asked or "soles o en dólares" in asked
+    said = set()
+    if AMOUNT_IN_TEXT.search(text if asked_budget else NOT_MONEY.sub(" ", text)):
+        said.add("budget_max")
+    if "budget_max" in said or asked_budget or re.search(r"\b(?:soles?|d[oó]lares?|usd|pen)\b|s/|\$", text, re.IGNORECASE):
+        said.add("currency")
+    if PAYMENT_IN_TEXT.search(text) or PAYMENT_QUESTION in asked:
+        said.update(("payment_method", "credit_status"))
+    if TIMELINE_IN_TEXT.search(text) or "para cuándo" in asked:
+        said.add("purchase_timeline")
+    for field, words in (("bedrooms", r"\d|\b(?:un|una|uno|dos|tres|cuatro|cinco|dorm\w*|hab\w*|cuart\w*|mono\w*|flat|loft)\b"),
+                         ("area_min_m2", r"m2|m²|\bme?t"), ("bathrooms_min", r"ba[nñ]"),
+                         ("parking_required", r"cocher|estacion|garaje|parking")):
+        if not opens_search or re.search(words, text, re.IGNORECASE):
+            said.add(field)
+    return said
+
+
+GUARDED_FIELDS = ("budget_max", "currency", "payment_method", "credit_status", "purchase_timeline", "bedrooms",
+                  "area_min_m2", "bathrooms_min", "parking_required")
+
+
+def without_unsaid_fields(observation, text, previous=None):
+    """El cliente no dijo el dato en este mensaje: no se guarda ni se le atribuye.
+
+    29/11: "Hola, vengo del anuncio del depa de 3 dormitorios en Chorrillos" se guardó con S/ 750,000, contado y "lo
+    antes posible", copiados por la IA de otra búsqueda (Lince, una hora antes). Dentro de la misma búsqueda se
+    conserva lo que el cliente ya dijo; en una búsqueda nueva, nada de la anterior.
+    """
+    if not isinstance(observation, dict):
+        return observation
+    if arrives_from_ad(text):
+        observation = {**observation, "intent": "new_search"}
+    # 'Otra opción' o elegir un número sigue la misma búsqueda aunque la IA la marque nueva (ver rules_turn).
+    opens = observation.get("intent") == "new_search" and not is_more_request(text) and not selected_option(previous, text)
+    said = fields_said(text, previous, opens)
+    known = (conversation_state(previous) or {}) if isinstance(previous, dict) and not opens else {}
+    unsaid = [field for field in GUARDED_FIELDS if field not in said]
+    result = dict(observation)
+    if isinstance(observation.get("criteria_actions"), list):
+        result["criteria_actions"] = [a for a in observation["criteria_actions"] if not (
+            isinstance(a, dict) and a.get("field") in unsaid and a.get("action") != "REMOVE")]
+    slots = observation.get("slot_updates")
+    if isinstance(slots, dict):
+        result["slot_updates"] = {**slots, **{f: known.get(f) for f in unsaid if slots.get(f) is not None}}
+    # La frase cálida tampoco puede atribuirle lo que no dijo ("pagar al contado te da más poder de negociación").
+    phrase = observation.get("frase_puente")
+    if isinstance(phrase, str) and (
+            ("payment_method" in unsaid and PAYMENT_IN_TEXT.search(phrase))
+            or ("budget_max" in unsaid and re.search(r"presupuesto|monto", phrase, re.IGNORECASE))
+            or ("purchase_timeline" in unsaid and TIMELINE_IN_TEXT.search(phrase))):
+        result["frase_puente"] = ""
+    return result
+
+
 def changes_criteria(criteria, actions):
     """True solo si las acciones cambian algo: la IA a veces repite un criterio conocido ('UPDATE property_type
     departamento' en 'no, mejor la 2') y eso mandaba el turno a las reglas, que leían el 'no' como 'no más fotos'."""
@@ -3575,7 +3658,8 @@ def _plan_turn(sender, previous, text, observation, fallback, inventory_store):
     WhatsApp delivery stay in the webhook. With CONVERSACION_IA=on the client's answer to
     the bot's last question is acted on first (conversational_turn).
     """
-    if conversacion_ia_activa():
+    observation = without_unsaid_fields(observation, text, previous)
+    if conversacion_ia_activa() and not arrives_from_ad(text):
         observation = without_invented_budget(observation, text, previous)
         result, text = conversational_turn(sender, previous, text, observation, inventory_store)
         if result:
