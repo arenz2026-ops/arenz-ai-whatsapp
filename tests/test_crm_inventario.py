@@ -2,6 +2,9 @@
 import unittest
 from unittest import mock
 
+import io
+import zipfile
+
 import requests
 
 import app
@@ -30,6 +33,10 @@ class InventarioCrmTest(unittest.TestCase):
         self.client = app.app.test_client()
         self.memory = mock.Mock(url="https://x.supabase.co", headers={"apikey": "k"})
         self.store = mock.Mock(url="https://x.supabase.co", headers={"apikey": "k"})
+        self.store._approved_media.return_value = {"p1": [
+            {"media_type": "photo", "media_url": "https://x.supabase.co/storage/v1/object/public/inmuebles/a_01.jpg"},
+            {"media_type": "video", "media_url": "https://x/v.mp4"},
+            {"media_type": "photo", "media_url": "https://arenz/static/fotos/b/2d-02.png?v=1"}]}
 
     def post(self, path, **kw):
         return self.client.post(path, headers={"Authorization": "Bearer t", "Origin": app.CRM_ORIGIN}, **kw)
@@ -61,6 +68,7 @@ class InventarioCrmTest(unittest.TestCase):
              mock.patch.object(app, "full_unit_reply", return_value="FICHA DEL BOT") as ficha:
             r = self.post("/crm/ficha", json={"ref": "C2-8230F7D88B3A"})
         self.assertEqual(r.get_json()["text"], "FICHA DEL BOT")
+        self.assertEqual(r.get_json()["photos"], 2)
         item = ficha.call_args.args[0]
         self.assertEqual(item["public"]["public_reference"], "C2-8230F7D88B3A")
         self.assertEqual(item["delivery"], "inmediata")
@@ -72,6 +80,51 @@ class InventarioCrmTest(unittest.TestCase):
             r = self.post("/crm/ficha", json={"ref": "C2-1' or 1=1"})
         self.assertEqual(r.status_code, 400)
         get.assert_not_called()
+
+    def zip_post(self, user={"id": "u"}, get=None):
+        self.store.unit_row.return_value = FILA
+        with mock.patch.object(app, "get_conversation_memory_store", return_value=self.memory), \
+             mock.patch.object(app, "get_inventory_store", return_value=self.store), \
+             mock.patch.object(app, "crm_user_from_token", return_value=user), \
+             mock.patch.object(app.requests, "get", side_effect=get) as g:
+            return self.post("/crm/ficha/fotos", json={"ref": "C2-8230F7D88B3A"}), g
+
+    def test_zip_con_las_fotos_aprobadas(self):
+        def foto(url, timeout):
+            r = respuesta(); r.content = b"IMG:" + url.encode(); return r
+        r, get = self.zip_post(get=foto)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.mimetype, "application/zip")
+        self.assertEqual(r.headers["X-Fotos"], "2")
+        names = zipfile.ZipFile(io.BytesIO(r.data)).namelist()
+        self.assertEqual(names, ["C2-8230F7D88B3A_01.jpg", "C2-8230F7D88B3A_02.png"])
+        self.assertEqual(get.call_count, 2)
+
+    def test_zip_sin_sesion_no_descarga(self):
+        r, get = self.zip_post(user=None)
+        self.assertEqual(r.status_code, 403)
+        get.assert_not_called()
+
+    def test_zip_omite_fotos_caidas(self):
+        def foto(url, timeout):
+            if "static" in url:
+                raise requests.ConnectionError()
+            r = respuesta(); r.content = b"x"; return r
+        r, _ = self.zip_post(get=foto)
+        self.assertEqual(zipfile.ZipFile(io.BytesIO(r.data)).namelist(), ["C2-8230F7D88B3A_01.jpg"])
+
+    def test_enlace_directo_para_la_web(self):
+        self.store.unit_row.return_value = FILA
+        def foto(url, timeout):
+            r = respuesta(); r.content = b"x"; return r
+        with mock.patch.object(app, "get_inventory_store", return_value=self.store), \
+             mock.patch.object(app.requests, "get", side_effect=foto):
+            r = self.client.get("/fotos/C2-8230F7D88B3A.zip")
+            malo = self.client.get("/fotos/C2-xx.zip")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("attachment", r.headers["Content-Disposition"])
+        self.assertEqual(len(zipfile.ZipFile(io.BytesIO(r.data)).namelist()), 2)
+        self.assertEqual(malo.status_code, 400)
 
 
 if __name__ == "__main__":
