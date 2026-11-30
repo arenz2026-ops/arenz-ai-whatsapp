@@ -19,6 +19,7 @@ Configúralas en Render o localmente, nunca en Git.
 | `AGENT_COMMISSION_SHARE` | Opcional; por defecto `50 % para cada parte`. Cuando escribe un agente o corredor inmobiliario que busca para un cliente, el bot confirma la colaboración y menciona esta comisión. Vacío: confirma la colaboración sin mencionar comisión. |
 | `SEGUIMIENTO_AUTOMATICO` | Opcional; `on` u `off` (por defecto `off`). Con `on`, `scripts/enviar_seguimientos.py` escribe una vez a quien vio un listado o una ficha y no respondió: “Hola Ana, ¿cómo estás? 😊 … ¿pudiste revisar las opciones que te compartí?”. Nunca tras un cierre, un “no me contacten” o una derivación al asesor, y solo dentro de las 24 h desde el último mensaje del cliente (después WhatsApp no permite texto libre). |
 | `CRON_TOKEN` | Opcional. Contraseña que GitHub Actions envía a `/tareas/seguimientos`; sin ella el seguimiento programado no corre. |
+| `ADMIN_TOKEN` | Opcional. Clave larga (sin tildes) que `/admin/activar-numero` y `/admin/diagnostico-token` exigen en la cabecera `X-Admin-Token`; sin ella esas dos rutas quedan cerradas (401). |
 | `SEGUIMIENTO_HORAS` | Opcional; por defecto `20`. Horas de silencio del cliente antes del seguimiento (debe ser menor que 23,5). |
 | `SEGUIMIENTO_DESDE` / `SEGUIMIENTO_HASTA` | Opcional; por defecto `9` y `20`. Horario de Lima en que se envían seguimientos. |
 | `SUPABASE_URL` | URL del proyecto Supabase para persistencia durable en Render. |

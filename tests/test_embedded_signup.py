@@ -112,6 +112,81 @@ class ActivateNumberTests(unittest.TestCase):
         self.assertFalse(ok); get.assert_not_called()
 
 
+class AdminRoutesTests(unittest.TestCase):
+    """Las rutas /admin de este módulo no hacen nada sin la clave: ni llaman a Meta ni leen el token."""
+    CLAVE = "clave-ficticia-de-prueba-1234567890"
+    RUTAS = (("post", "/admin/activar-numero"), ("get", "/admin/diagnostico-token"), ("head", "/admin/diagnostico-token"))
+
+    def setUp(self):
+        self.client = app.app.test_client()
+        self.activate, self.token, self.get, self.post = (
+            self.mocked(name) for name in ("activate_owned_number", "server_token", "requests.get", "requests.post"))
+
+    def mocked(self, name):
+        patcher = patch(f"embedded_signup.{name}")
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def call(self, method, path, configured, headers=None):
+        body = {"json": {"waba_id": "w", "phone_number_id": "p"}} if method == "post" else {}
+        with patch.dict(os.environ):
+            os.environ.pop("ADMIN_TOKEN", None)
+            if configured is not None:
+                os.environ["ADMIN_TOKEN"] = configured
+            return getattr(self.client, method)(path, headers=headers or {}, **body)
+
+    def assert_closed(self, r):
+        self.assertEqual(r.status_code, 401)
+        self.assertNotIn("pin", r.get_data(as_text=True))
+        for hook in (self.activate, self.token, self.get, self.post):
+            hook.assert_not_called()
+
+    def test_closed_without_the_right_token(self):
+        for method, path in self.RUTAS:
+            for headers in ({}, {"X-Admin-Token": ""}, {"X-Admin-Token": "otra"}, {"X-Admin-Token": self.CLAVE[:-1]},
+                            {"X-Admin-Token": self.CLAVE + "x"}, {"X-Admin-Token": "clave-con-tilde-\xe1"},
+                            {"X-Cron-Token": self.CLAVE}, {"Authorization": "Bearer " + self.CLAVE}):
+                with self.subTest(path=path, method=method, headers=headers):
+                    self.assert_closed(self.call(method, path, self.CLAVE, headers))
+
+    def test_closed_when_not_configured(self):
+        for method, path in self.RUTAS:
+            for configured in (None, "", "   "):
+                for headers in ({}, {"X-Admin-Token": ""}, {"X-Admin-Token": "   "}, {"X-Admin-Token": "None"}):
+                    with self.subTest(path=path, method=method, configured=configured, headers=headers):
+                        self.assert_closed(self.call(method, path, configured, headers))
+
+    def test_token_in_the_url_does_not_open(self):
+        for name in ("X-Admin-Token", "ADMIN_TOKEN", "token"):
+            self.assert_closed(self.call("post", f"/admin/activar-numero?{name}={self.CLAVE}", self.CLAVE))
+            self.assert_closed(self.call("get", f"/admin/diagnostico-token?{name}={self.CLAVE}", self.CLAVE))
+
+    def test_activate_works_with_the_token(self):
+        self.activate.return_value = (True, "listo", "000000")
+        for configured in (self.CLAVE, f" {self.CLAVE}\n"):  # en Render es fácil pegar un espacio de más
+            r = self.call("post", "/admin/activar-numero", configured, {"X-Admin-Token": self.CLAVE})
+            self.assertEqual((r.status_code, r.get_json()["ok"]), (200, True))
+        self.assertEqual(self.activate.call_count, 2)
+
+    def test_diagnostics_works_with_the_token(self):
+        self.token.return_value = "EAAficticio"
+        self.get.return_value = resp(payload={"data": {"is_valid": True}, "id": "1", "name": "x"})
+        r = self.call("get", "/admin/diagnostico-token", self.CLAVE, {"X-Admin-Token": self.CLAVE})
+        self.assertEqual((r.status_code, r.get_json()["is_valid"]), (200, True))
+
+    def test_every_admin_route_of_this_module_is_closed(self):
+        rules = [r for r in app.app.url_map.iter_rules()
+                 if r.endpoint.startswith("embedded_signup.") and r.rule.startswith("/admin")]
+        self.assertGreaterEqual(len(rules), 2)
+        for rule in rules:
+            for method in rule.methods - {"OPTIONS"}:
+                with self.subTest(rule=rule.rule, method=method):
+                    self.assert_closed(self.call(method.lower(), rule.rule, self.CLAVE))
+
+    def test_public_connect_page_stays_open(self):
+        self.assertEqual(self.call("get", "/conectar-whatsapp", None).status_code, 200)
+
+
 class CleanTokenTests(unittest.TestCase):
     def test_strips_paste_damage(self):
         for raw in (' EAAx\n', '"EAAx"', "Bearer EAAx", "EAA\nx"):
