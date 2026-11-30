@@ -4115,6 +4115,98 @@ def handle_consent_reply(memory, message):
     return True
 
 
+# Mensajes que el bot no puede leer. Antes se ignoraban: ni respuesta, ni contacto, ni anuncio (prueba real del 30/11).
+UNREADABLE_KINDS = {"audio": "un audio", "image": "una imagen", "video": "un video", "sticker": "un sticker",
+                    "document": "un documento", "location": "una ubicación", "contacts": "un contacto"}
+UNREADABLE_REPLY = "Por ahora solo puedo leer mensajes de texto 🙏 ¿Me lo escribes, por favor?"
+
+
+def webhook_messages(data):
+    if not isinstance(data, dict) or data.get("object") != "whatsapp_business_account":
+        return []
+    return [message for entry in data.get("entry", []) for change in entry.get("changes", [])
+            for message in change.get("value", {}).get("messages", []) if message.get("from") and message.get("id")]
+
+
+def media_caption(message):
+    """El texto que el cliente escribió debajo de una imagen, un video o un documento."""
+    kind = message.get("type")
+    media = message.get(kind) if kind in ("image", "video", "document") else None
+    caption = media.get("caption") if isinstance(media, dict) else None
+    return caption.strip() if isinstance(caption, str) else ""
+
+
+def captioned_messages(data):
+    """Una imagen con texto se atiende como ese texto."""
+    return [{**message, "type": "text", "text": {"body": media_caption(message)}}
+            for message in webhook_messages(data) if media_caption(message)]
+
+
+def unreadable_messages(data):
+    """Mensajes sin texto que atender. "unsupported" solo si viene de un anuncio: también llega cuando el cliente borra algo."""
+    return [message for message in webhook_messages(data) if not media_caption(message)
+            and (message.get("type") in UNREADABLE_KINDS or message.get("type") == "unsupported" and ad_referral_row(message["from"], message))]
+
+
+def save_message_once(memory, phone, key, direction, content):
+    """Guarda un mensaje en el historial sin tocar la búsqueda del cliente. False si esa clave ya existía."""
+    response = requests.post(f"{memory.url}/rest/v1/conversation_messages?on_conflict=message_key",
+                             headers={**memory.headers, "Prefer": "resolution=ignore-duplicates,return=representation"}, timeout=10,
+                             json=[{"phone": phone, "message_key": key, "direction": direction, "content": content, "extraction": None}])
+    response.raise_for_status()
+    return bool(response.json())
+
+
+def unreadable_reply(memory, phone):
+    """Se presenta si es la primera vez; después responde solo el aviso."""
+    try:
+        previous = memory.load_session(phone)
+    except requests.RequestException:
+        previous = {}
+    return f"¡Hola! 😊 Soy {ASSISTANT_NAME}, de {COMMERCIAL_BRAND}. {UNREADABLE_REPLY}" if previous is None else UNREADABLE_REPLY
+
+
+def handle_unreadable_message(memory, message, now=None):
+    """Guarda el mensaje, el contacto y el anuncio, y pide que lo escriba. Devuelve 'received', 'duplicate' o 'failed'.
+
+    El CRM crea el contacto al ver el mensaje en el historial. La búsqueda no se toca: la última pregunta del bot sigue
+    siendo la misma. El aviso se envía una vez por hora a cada cliente (un álbum llega como varios mensajes).
+    """
+    sender, message_id = message["from"], message["id"]
+    if not memory or sender in advisor_notify.advisor_phones():
+        return "duplicate"
+    claim_token = None
+    try:
+        outcome, claim_token = memory.claim_work(message_id)
+        if outcome not in ("claimed", "reclaimed"):
+            return "duplicate"
+        kind = UNREADABLE_KINDS.get(message["type"], "un mensaje que no se puede leer")
+        save_message_once(memory, sender, f"in:{message_id}", "inbound", f"[El cliente envió {kind}]")
+        record_ad_referral(memory, sender, message)
+        hour = (now or datetime.now(timezone.utc)).strftime("%Y%m%d%H")
+        reply = None
+        # Un sticker en plena conversación no pide respuesta.
+        if not crm_bot_paused(memory, sender):
+            reply = unreadable_reply(memory, sender)
+            if message["type"] == "sticker" and reply == UNREADABLE_REPLY or not save_message_once(
+                    memory, sender, f"unreadable:{sender}:{hour}", "outbound", reply):
+                reply = None
+        memory.finish_work(message_id, claim_token)
+    except requests.RequestException as error:
+        if claim_token:
+            memory.fail_work(message_id, claim_token, "unreadable")
+        logger.warning("Unreadable message not saved: category=%s", type(error).__name__)
+        return "failed"
+    try:
+        if reply:
+            send_whatsapp_message(sender, reply)
+            memory.record_delivery(message_id, "sent")
+    except (requests.RequestException, RuntimeError) as error:
+        logger.warning("Unreadable notice failed: category=%s", type(error).__name__)
+    logger.info("Unreadable message handled: type=%s replied=%s", message["type"], bool(reply))
+    return "received"
+
+
 def iter_incoming_messages(data):
     if not isinstance(data, dict) or data.get("object") != "whatsapp_business_account": return []
     return [message for entry in data.get("entry", []) for change in entry.get("changes", []) for message in change.get("value", {}).get("messages", []) if message.get("type") == "text" and message.get("from") and message.get("text", {}).get("body")]
@@ -4132,12 +4224,17 @@ def receive_webhook():
         memory = get_conversation_memory_store()
         handled = sum(1 for message in consent_replies if handle_consent_reply(memory, message))
         return jsonify({"status": "received", "processed": handled}), 200
+    messages = iter_incoming_messages(data) + captioned_messages(data)
+    unreadable = [handle_unreadable_message(get_conversation_memory_store(), message) for message in unreadable_messages(data)]
     statuses = iter_delivery_statuses(data)
     if statuses:
         released = handle_delivery_statuses(statuses)
-        if not iter_incoming_messages(data):
+        if not messages and not unreadable:
             return jsonify({"status": "statuses", "follow_ups": released}), 200
-    messages = iter_incoming_messages(data)
+    if not messages and unreadable:
+        if "failed" in unreadable:
+            return jsonify({"status": "error"}), 500
+        return jsonify({"status": "received" if "received" in unreadable else "duplicate", "processed": unreadable.count("received")}), 200
     if not messages: return jsonify({"status":"ignored"}), 200
     try:
         processed = 0
