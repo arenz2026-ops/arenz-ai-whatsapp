@@ -3,6 +3,7 @@ import copy
 import difflib
 import hashlib
 import hmac
+import io
 import json
 import logging
 import os
@@ -11,6 +12,7 @@ import unicodedata
 import sqlite3
 import time
 import uuid
+import zipfile
 
 from text_normalizer import LIMA_DISTRICTS, closest_district, is_known_district, normalize_client_text
 from datetime import datetime, timedelta, timezone
@@ -3815,6 +3817,7 @@ def crm_cors(response):
         response.headers["Access-Control-Allow-Origin"] = CRM_ORIGIN
         response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
         response.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+        response.headers["Access-Control-Expose-Headers"] = "X-Fotos"
         response.headers["Vary"] = "Origin"
     return response
 
@@ -3945,7 +3948,65 @@ def crm_unit_ficha():
         return jsonify({"status": "not_found", "error": "No se encontró la unidad."}), 404
     row = rows[0]
     item = {"public": public_property_snapshot(row, []), "delivery": property_delivery(row)}
-    return jsonify({"status": "ok", "text": full_unit_reply(item), "lifecycle_state": row.get("lifecycle_state")})
+    return jsonify({"status": "ok", "text": full_unit_reply(item), "lifecycle_state": row.get("lifecycle_state"),
+                    "photos": len(ficha_photo_urls(store, row))})
+
+
+FICHA_MAX_PHOTOS = 30
+
+
+def ficha_photo_urls(store, row):
+    """Las mismas fotos que el bot puede enviar de esta unidad (aprobadas para clientes, en su orden)."""
+    try:
+        media = store._approved_media([row["property_id"]]).get(row["property_id"], [])
+    except (requests.RequestException, ValueError):
+        logger.warning("CRM ficha photos unavailable")
+        return []
+    return [m["media_url"] for m in media if m.get("media_type") == "photo" and m.get("media_url")][:FICHA_MAX_PHOTOS]
+
+
+@app.route("/crm/ficha/fotos", methods=["POST", "OPTIONS"])
+def crm_unit_photos_zip():
+    """Las fotos de la ficha comercial en un .zip, para que el asesor las descargue de una vez."""
+    if request.method == "OPTIONS":
+        return "", 204
+    memory, store = get_conversation_memory_store(), get_inventory_store()
+    if not memory or not store:
+        return jsonify({"status": "no_memory"}), 503
+    reference = str((request.get_json(silent=True) or {}).get("ref") or "").strip()
+    if not re.fullmatch(r"C2-[A-F0-9]{12}", reference):
+        return jsonify({"status": "invalid", "error": "Referencia no válida."}), 400
+    if not crm_request_user(memory):
+        return jsonify({"status": "forbidden", "error": "Tu sesión venció. Vuelve a ingresar."}), 403
+    try:
+        row = store.unit_row(reference)
+    except (requests.RequestException, ValueError):
+        return jsonify({"status": "error", "error": "No se pudo leer la unidad. Intenta de nuevo."}), 502
+    if not row:
+        return jsonify({"status": "not_found", "error": "No se encontró la unidad."}), 404
+    urls = ficha_photo_urls(store, row)
+    if not urls:
+        return jsonify({"status": "empty", "error": "Esta unidad no tiene imágenes aprobadas."}), 404
+    buffer, saved = io.BytesIO(), 0
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
+        for index, url in enumerate(urls, start=1):
+            try:
+                response = requests.get(url, timeout=20)
+                response.raise_for_status()
+            except requests.RequestException:
+                logger.warning("CRM ficha photo download failed")
+                continue
+            extension = os.path.splitext(url.split("?", 1)[0])[1].lower()
+            if extension not in {".jpg", ".jpeg", ".png", ".webp"}:
+                extension = ".jpg"
+            archive.writestr(f"{reference}_{index:02d}{extension}", response.content)
+            saved += 1
+    if not saved:
+        return jsonify({"status": "error", "error": "No se pudieron descargar las imágenes. Intenta de nuevo."}), 502
+    reply = app.response_class(buffer.getvalue(), mimetype="application/zip")
+    reply.headers["Content-Disposition"] = f'attachment; filename="{reference}-imagenes.zip"'
+    reply.headers["X-Fotos"] = str(saved)
+    return reply
 
 
 CONSENT_TEXT_VERSION = "aviso-v1"

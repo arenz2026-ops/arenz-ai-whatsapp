@@ -275,6 +275,7 @@ body{margin:0}
     <div class="ficha-foot">
       <button class="btn" id="ficha-copy" type="button">Copiar para WhatsApp</button>
       <button class="btn ghost" id="ficha-dl" type="button">Descargar .txt</button>
+      <button class="btn ghost" id="ficha-img" type="button" disabled>Descargar imágenes</button>
       <button class="btn ghost" id="ficha-close" type="button">Cerrar</button>
     </div>
   </div>
@@ -534,14 +535,14 @@ function downloadCsv(){
 let fichaText = null, fichaRef = null, fichaSeq = 0;
 async function openFicha(ref){
   const seq = ++fichaSeq;
-  fichaRef = ref; fichaText = null;
+  fichaRef = ref; fichaText = null; setImgBtn(null);
   $("ficha-ref").textContent = "Ref. " + ref; $("ficha-text").textContent = ""; $("ficha-warn").hidden = true;
   $("ficha-status").textContent = "Armando la ficha con el bot… (unos segundos)";
   if(!$("ficha").open) $("ficha").showModal();
   try{
     const j = await bot("/crm/ficha", {ref});
     if(seq !== fichaSeq) return;
-    fichaText = j.text; $("ficha-text").textContent = j.text;
+    fichaText = j.text; $("ficha-text").textContent = j.text; setImgBtn(j.photos || 0);
     if(j.lifecycle_state && j.lifecycle_state !== "active_confirmed"){
       $("ficha-warn").textContent = (j.lifecycle_state === "sold_rented" ? "Unidad VENDIDA" : "Unidad no disponible / reservada") + ": el bot no la ofrece. No envíes esta ficha a clientes.";
       $("ficha-warn").hidden = false;
@@ -561,6 +562,32 @@ $("ficha-copy").addEventListener("click", async () => {
   catch(_){ const sel = getSelection(), rg = document.createRange(); rg.selectNodeContents($("ficha-text")); sel.removeAllRanges(); sel.addRange(rg); $("ficha-status").textContent = "Texto seleccionado: cópialo con Ctrl+C."; }
 });
 $("ficha-dl").addEventListener("click", () => { if(fichaText) saveFile("ficha-" + fichaRef + ".txt", fichaText, "text/plain"); });
+/* Imágenes de la ficha: las mismas fotos aprobadas que el bot envía, en un .zip que arma el servidor del bot */
+function setImgBtn(n){
+  const b = $("ficha-img");
+  b.dataset.n = n || 0;
+  b.disabled = !n;
+  b.textContent = n === null ? "Descargar imágenes" : n ? `Descargar imágenes (${n})` : "Sin imágenes";
+}
+$("ficha-img").addEventListener("click", async () => {
+  const b = $("ficha-img"), ref = fichaRef;
+  if(!ref || b.disabled) return;
+  b.disabled = true; $("ficha-status").textContent = "Preparando las imágenes… (puede tardar unos segundos)";
+  try{
+    const t = await token();
+    if(!t) throw {code: "login"};
+    const r = await fetch(BOT_URL + "/crm/ficha/fotos", {method: "POST", headers: {"Authorization": "Bearer " + t, "Content-Type": "application/json"}, body: JSON.stringify({ref})});
+    if(r.status === 403){ const j = await r.json().catch(() => ({})); throw {code: "login", message: j.error}; }
+    if(!r.ok){ const j = await r.json().catch(() => ({})); throw {code: "error", message: j.error || "No se pudieron descargar las imágenes."}; }
+    const blob = await r.blob();
+    saveFile(ref + "-imagenes.zip", blob, "application/zip");
+    const n = r.headers.get("X-Fotos");
+    if(ref === fichaRef) $("ficha-status").textContent = (n ? n + " imágenes descargadas" : "Imágenes descargadas") + " en un .zip.";
+  }catch(err){
+    if(err && err.code === "login"){ $("ficha").close(); await sb.auth.signOut(); return showLogin(err.message || "Tu sesión venció. Vuelve a ingresar."); }
+    if(ref === fichaRef) $("ficha-status").textContent = (err && err.message) || "No se pudieron descargar las imágenes.";
+  }finally{ if(ref === fichaRef) b.disabled = !+b.dataset.n; }
+});
 
 /* ---------- Ampliar la tabla ---------- */
 function setWide(on){
