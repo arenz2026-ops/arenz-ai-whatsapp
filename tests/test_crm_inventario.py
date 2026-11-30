@@ -113,6 +113,19 @@ class InventarioCrmTest(unittest.TestCase):
         r, _ = self.zip_post(get=foto)
         self.assertEqual(zipfile.ZipFile(io.BytesIO(r.data)).namelist(), ["C2-8230F7D88B3A_01.jpg"])
 
+    def test_enlace_directo_para_la_web(self):
+        self.store.unit_row.return_value = FILA
+        def foto(url, timeout):
+            r = respuesta(); r.content = b"x"; return r
+        with mock.patch.object(app, "get_inventory_store", return_value=self.store), \
+             mock.patch.object(app.requests, "get", side_effect=foto):
+            r = self.client.get("/fotos/C2-8230F7D88B3A.zip")
+            malo = self.client.get("/fotos/C2-xx.zip")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("attachment", r.headers["Content-Disposition"])
+        self.assertEqual(len(zipfile.ZipFile(io.BytesIO(r.data)).namelist()), 2)
+        self.assertEqual(malo.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

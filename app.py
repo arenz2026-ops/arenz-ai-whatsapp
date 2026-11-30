@@ -3984,6 +3984,10 @@ def crm_unit_photos_zip():
         return jsonify({"status": "error", "error": "No se pudo leer la unidad. Intenta de nuevo."}), 502
     if not row:
         return jsonify({"status": "not_found", "error": "No se encontró la unidad."}), 404
+    return ficha_photos_zip(store, row, reference)
+
+
+def ficha_photos_zip(store, row, reference):
     urls = ficha_photo_urls(store, row)
     if not urls:
         return jsonify({"status": "empty", "error": "Esta unidad no tiene imágenes aprobadas."}), 404
@@ -4007,6 +4011,24 @@ def crm_unit_photos_zip():
     reply.headers["Content-Disposition"] = f'attachment; filename="{reference}-imagenes.zip"'
     reply.headers["X-Fotos"] = str(saved)
     return reply
+
+
+@app.route("/fotos/<reference>.zip", methods=["GET"])
+def unit_photos_zip_link(reference):
+    """Enlace directo al .zip de fotos de una unidad, para la versión web del Inventario C2 (claude.ai no deja que esa
+    página descargue imágenes por su cuenta). Solo entrega las fotos aprobadas para clientes, que ya son públicas."""
+    store = get_inventory_store()
+    if not store:
+        return jsonify({"status": "no_store"}), 503
+    if not re.fullmatch(r"C2-[A-F0-9]{12}", reference):
+        return jsonify({"status": "invalid", "error": "Referencia no válida."}), 400
+    try:
+        row = store.unit_row(reference)
+    except (requests.RequestException, ValueError):
+        return jsonify({"status": "error", "error": "No se pudo leer la unidad. Intenta de nuevo."}), 502
+    if not row:
+        return jsonify({"status": "not_found", "error": "No se encontró la unidad."}), 404
+    return ficha_photos_zip(store, row, reference)
 
 
 CONSENT_TEXT_VERSION = "aviso-v1"
