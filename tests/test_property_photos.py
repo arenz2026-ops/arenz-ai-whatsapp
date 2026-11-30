@@ -75,9 +75,35 @@ class PhotoTurnTest(unittest.TestCase):
         self.assertEqual(plan["photos"], [])
         self.assertEqual(plan["text"], "respuesta normal")
 
+    def test_explicit_resend_sends_photos_already_sent(self):
+        previous = history("Esas son todas las fotos que tengo de este proyecto. ¿Quieres que te envíe el brochure?\nRef. C2-AAA111")
+        s = self.store(sent=URLS)
+        plan = app.photo_turn(s, "51", previous, "Envíame las fotos de nuevo por favor", "x", "property_detail")
+        self.assertEqual([p["url"] for p in plan["photos"]], URLS[:5])
+        self.assertIn("Tengo 7 fotos más", plan["photos"][-1]["caption"])
+        s.sent_media.assert_not_called()
+
+    def test_photos_did_not_arrive_counts_as_resend(self):
+        self.assertTrue(app.asks_resend_photos("no me llegaron las fotos"))
+        self.assertTrue(app.asks_resend_photos("me puedes reenviar las imágenes?"))
+        self.assertFalse(app.asks_resend_photos("tienes más fotos?"))
+        self.assertFalse(app.asks_resend_photos("de nuevo, cuál es el precio?"))
+
     def test_listing_cta_mentions_photos(self):
         import inspect
         self.assertIn("ficha completa y fotografías del proyecto", inspect.getsource(app))
+
+
+class SentMediaWindowTest(unittest.TestCase):
+    def test_only_deliveries_of_the_last_24_hours_count(self):
+        store = app.InventoryStore.__new__(app.InventoryStore)
+        store.url, store.headers = "https://db", {}
+        now = app.datetime(2026, 11, 30, 1, 28, tzinfo=app.timezone.utc)
+        response = mock.Mock()
+        response.json.return_value = [{"media_url": "https://x/12.jpg"}]
+        with mock.patch.object(app.requests, "get", return_value=response) as get:
+            self.assertEqual(store.sent_media("51999", ["https://x/12.jpg"], now=now), {"https://x/12.jpg"})
+        self.assertEqual(get.call_args.kwargs["params"]["sent_at"], "gte.2026-11-29T01:28:00+00:00")
 
 
 class SendPhotosTest(unittest.TestCase):

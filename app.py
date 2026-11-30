@@ -1471,12 +1471,17 @@ class InventoryStore:
             return "¿Quieres que coordinemos una visita al departamento?"
         return "¿Quieres que un asesor te envíe los planos y el brochure del proyecto?"
 
-    def sent_media(self, phone, urls):
-        """Which of these URLs this phone already received."""
+    def sent_media(self, phone, urls, now=None):
+        """Which of these URLs this phone received in the last PHOTO_RESEND_AFTER_HOURS.
+
+        30/11: a client who had seen 11 photos on 2/11 asked again and got only the last 4. Older deliveries no longer
+        count, so a client coming back days later gets the full set again.
+        """
         if not urls:
             return set()
+        since = (now or datetime.now(timezone.utc)) - timedelta(hours=PHOTO_RESEND_AFTER_HOURS)
         response = requests.get(f"{self.url}/rest/v1/media_deliveries", headers=self.headers,
-                                params={"select": "media_url", "phone": f"eq.{phone}",
+                                params={"select": "media_url", "phone": f"eq.{phone}", "sent_at": f"gte.{since.isoformat()}",
                                         "media_url": "in.(" + ",".join(f'"{u}"' for u in urls) + ")"}, timeout=10)
         response.raise_for_status()
         return {row["media_url"] for row in response.json()}
@@ -2536,6 +2541,10 @@ def send_whatsapp_message(to, message):
 
 MAX_REQUESTED_PHOTOS = 5
 MAX_PROJECT_PHOTOS = 15
+PHOTO_RESEND_AFTER_HOURS = 24
+# "Envíame las fotos de nuevo": the client wants the whole set again, even photos sent today.
+RESEND_WORDS = re.compile(r"de nuevo|otra vez|nuevamente|\breenv[ií]|vuelve(?:s)? a (?:enviar|mandar|pasar)|"
+                          r"no (?:me )?(?:llegaron|lleg[oó]|las? veo|se ven|cargan|abren)", re.IGNORECASE)
 PHOTOS_UNAVAILABLE_PREFIX = "Por ahora no tengo las fotos cargadas en el chat."
 REAL_PHOTO_WORDS = re.compile(r"\breal(?:es)?\b|\bactual(?:es)?\b|de verdad|verdader|\brenders?\b", re.IGNORECASE)
 MORE_PHOTOS_QUESTION = "¿Quieres que te envíe más fotos?"
@@ -2569,9 +2578,13 @@ def declines_more_photos(previous, text):
     return bool(NEGATIVE_PATTERN.match(normalized)) and not re.search(r"\b(?:pero|otra|otro|m[aá]s opciones|cambi)", normalized)
 
 
-def pending_photos(store, phone, reference):
+def asks_resend_photos(text):
+    return bool(PHOTO_WORDS.search(text or "") and RESEND_WORDS.search(text or ""))
+
+
+def pending_photos(store, phone, reference, resend=False):
     urls = store.photos_for_reference(reference, MAX_PROJECT_PHOTOS)
-    already = store.sent_media(phone, urls) if urls else set()
+    already = store.sent_media(phone, urls) if (urls and not resend) else set()
     return urls, [url for url in urls if url not in already]
 
 
@@ -2664,9 +2677,10 @@ def photo_turn(store, phone, previous, text, reply, stage, selection=None):
         closing = ("Perfecto. El asesor que te contactará puede resolver cualquier detalle." if stage == "handoff"
                    else "Perfecto. " + store.closing_question(shown[0]))
         return {"stored": closing + photo_reference_marker(shown[0]), "text": closing, "photos": []}
-    if len(shown) == 1 and (reply.startswith(PHOTOS_UNAVAILABLE_PREFIX) or wants_more_photos(previous, text)):
+    resend = len(shown) == 1 and asks_resend_photos(text)
+    if len(shown) == 1 and (resend or reply.startswith(PHOTOS_UNAVAILABLE_PREFIX) or wants_more_photos(previous, text)):
         reference = shown[0]
-        urls, pending = pending_photos(store, phone, reference)
+        urls, pending = pending_photos(store, phone, reference, resend=resend)
         if not urls:
             return plan
         if not pending:
