@@ -179,10 +179,12 @@ class MensajeSinTextoTest(Caso):
         self.assertEqual(self.enviados, [])
         self.assertEqual(len(self.memoria.cerrados), 1)
 
-    def test_el_asesor_no_se_vuelve_cliente(self):
+    def test_al_asesor_tambien_se_le_responde_como_a_cualquier_cliente(self):
         self.asesores = [TEL]
-        self.assertEqual(self.atender(self.mensaje()), "duplicate")
-        self.assertEqual((self.filas, self.enviados, self.memoria.tomados), ([], [], set()))
+        self.assertEqual(self.atender(self.mensaje(anuncio=ANUNCIO)), "received")
+        self.assertEqual(len(self.enviados), 1)
+        self.assertEqual(self.referidos, [ANUNCIO])
+        self.assertIn("wamid.1", self.memoria.tomados)
 
     def test_sin_memoria_no_hace_nada(self):
         self.memoria = None
