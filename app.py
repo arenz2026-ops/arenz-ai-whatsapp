@@ -4173,7 +4173,7 @@ def handle_unreadable_message(memory, message, now=None):
     siendo la misma. El aviso se envía una vez por hora a cada cliente (un álbum llega como varios mensajes).
     """
     sender, message_id = message["from"], message["id"]
-    if not memory or sender in advisor_notify.advisor_phones():
+    if not memory:
         return "duplicate"
     claim_token = None
     try:
