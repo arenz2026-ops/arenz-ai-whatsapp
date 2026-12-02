@@ -1198,6 +1198,25 @@ def with_sale_defaults(criteria):
     return {**criteria, "operation": criteria.get("operation") or "compra", "property_type": criteria.get("property_type") or "departamento"}
 
 
+def turn_matches(store, criteria, previous):
+    """(matches, cutoff) para el turno: la búsqueda completa o, si el cliente está viendo una unidad que llegó sin
+    calificación (un anuncio, 02/12), esa unidad. Sin esto el bot volvía a pedir el presupuesto después de la ficha."""
+    if not store:
+        return None, None
+    if inventory_ready(criteria):
+        return store.find_matches(with_sale_defaults(criteria))
+    references = latest_presented_references(previous)
+    if (previous or {}).get("stage") in ("property_detail", "handoff") and len(references) == 1:
+        try:
+            item = store.unit_item(references[0])
+        except (requests.RequestException, ValueError, AttributeError):
+            logger.warning("Presented unit unavailable")
+            item = None
+        if item:
+            return MatchList([item]), datetime.now(timezone.utc)
+    return None, None
+
+
 def inventory_ready(criteria):
     """Only run a concrete inventory search after the P0 qualification is complete."""
     criteria = with_sale_defaults(criteria)
@@ -1461,6 +1480,23 @@ class InventoryStore:
         rows = response.json()
         return rows[0] if len(rows) == 1 else None
 
+    def unit_item(self, reference):
+        """La unidad como la devuelve find_matches ({'property', 'public', 'delivery'}), o None."""
+        row = self.unit_row(reference)
+        if not row or row.get("lifecycle_state") != "active_confirmed":
+            return None
+        media = self._approved_media([row["property_id"]]).get(row["property_id"], [])
+        return {"property": row, "public": public_property_snapshot(row, media), "delivery": property_delivery(row)}
+
+    def recent_ads(self, days=30):
+        """Textos de los anuncios por los que llegaron clientes con etiqueta de Meta en los últimos días."""
+        since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        response = requests.get(f"{self.url}/rest/v1/crm_ad_referrals", headers=self.headers, timeout=10,
+                                params={"select": "source_id,headline,body", "received_at": f"gte.{since}",
+                                        "order": "received_at.desc", "limit": "100"})
+        response.raise_for_status()
+        return response.json()
+
     def photos_for_reference(self, reference, limit=5):
         """Approved photo URLs of one unit, in display order.
 
@@ -1678,11 +1714,49 @@ LOCATION_WORDS = re.compile(r"ubica|direcci|d[oó]nde|cerca|referencia|lugares|m
 ADVISOR_OFFER = "¿Quieres que te contacte un asesor?"
 
 
+PRICE_WORDS = re.compile(r"\bcost\w*|\bprecio|cu[aá]nto (?:cuesta|est[aá]|vale|sale|es)|\bvalor\b", re.IGNORECASE)
+AGE_WORDS = re.compile(r"antig[üu]edad|antig[üu]o|cu[aá]ntos a[nñ]os|a[nñ]os tiene", re.IGNORECASE)
+CARD_AGE = re.compile(r"antig[üu]edad(?:\s+de)?[^\d\n]{0,12}(\d{1,3})\s*a[nñ]os", re.IGNORECASE)
+CARD_MAPS = re.compile(r"https://(?:maps\.app\.goo\.gl|goo\.gl/maps|(?:www\.)?google\.[a-z.]+/maps)/[^\s)\]]+")
+
+
+def unit_facts_asked(item, user_text):
+    """Precio, antigüedad y dirección que el cliente pide, escritos desde el inventario y la tarjeta, nunca por la IA.
+
+    02/12 (…9728): a "Costo, antigüedad" la IA respondió que "los confirma un asesor", con el precio en el inventario y
+    la antigüedad en la tarjeta; y a "¿En qué parte queda?" el bot dijo no tener la dirección que la ficha mostraba.
+    """
+    text, public, sentences = user_text or "", item["public"], []
+    card = ""
+    if AGE_WORDS.search(text) or LOCATION_WORDS.search(text):
+        try:
+            # La tarjeta completa: clean_card_text recorta la sección del edificio (antigüedad). Solo se extraen tres
+            # datos con patrones fijos; nombres y teléfonos de la tarjeta nunca llegan al cliente.
+            card = project_card_text(item) or ""
+        except (requests.RequestException, ValueError, AttributeError):
+            card = ""
+    if PRICE_WORDS.search(text) and public.get("price_amount"):
+        sentences.append(f"El precio es {format_price(public['price_amount'], public['currency'])}.")
+    if AGE_WORDS.search(text):
+        age = CARD_AGE.search(card)
+        sentences.append(f"El edificio tiene {age.group(1)} años de antigüedad." if age else
+                         f"La antigüedad exacta te la confirma un asesor de {COMMERCIAL_BRAND}.")
+    if LOCATION_WORDS.search(text):
+        address = card_address(card)
+        maps = CARD_MAPS.search(card)
+        if address:
+            sentences.append(f"Queda en {address}." + (f" Ubicación en el mapa: {maps.group(0)}" if maps else ""))
+    return " ".join(sentences) if sentences else None
+
+
 def unit_question_reply(previous, item, user_text, observation):
     """Answer a question about the unit already shown, instead of resending its card."""
     public = item["public"]
     found = re.match(r"^Proyecto (.*?); unidad (.*?)\.", public.get("public_description") or "")
     name = f"{found.group(1)} (unidad {found.group(2)})" if found else f"La unidad Ref. {public['public_reference']}"
+    facts = unit_facts_asked(item, user_text)
+    if facts:
+        return f"{facts} {UNIT_FOLLOW_UP}"
     if conversacion_ia_activa():
         # The observation already read the project card: no second OpenAI call.
         natural = ai_reply_text(observation, previous)
@@ -2492,6 +2566,11 @@ def commit_consistent_turn(memory, claim_token, sender, message_id, inbound, out
         session_state["customer_name"] = name
     if search_state.get("pending_question"):
         session_state["pending_question"] = search_state["pending_question"]
+    # El mensaje del anuncio sale de la ventana de 4 turnos: se recuerda hasta que se envía su ficha ("" lo borra).
+    ad_text = search_state["ad_text"] if "ad_text" in search_state else (
+        prior_state.get("ad_text") if isinstance(prior_state, dict) else None)
+    if ad_text:
+        session_state["ad_text"] = ad_text
     turns = (recent_conversation_turns(previous) + [{"direction": "user", "content": inbound},
                                                     {"direction": "assistant", "content": outbound}])[-4:]
     if not active_id:
@@ -3226,9 +3305,7 @@ def conversational_turn(sender, previous, text, observation, inventory_store):
         for key in ("districts", "budget_max", "currency", "bedrooms"))
 
     def matches():
-        if inventory_store and inventory_ready(criteria):
-            return inventory_store.find_matches(with_sale_defaults(criteria))
-        return None, None
+        return turn_matches(inventory_store, criteria, previous)
 
     def done(reply, new_stage, summary, reference=None, plan=None, found=(None, None)):
         stored = reply + (photo_reference_marker(reference) if reference and reference not in reply else "")
@@ -3573,23 +3650,82 @@ def ad_unit_row(store, referral):
         return None
 
 
+def ad_unit_from_text(store, text):
+    """La unidad del anuncio cuando WhatsApp no manda la etiqueta del anuncio, o None.
+
+    02/12 (…9728): llegó solo el texto prellenado "Hola, vengo del anuncio del depa de 3 dormitorios en Chorrillos",
+    sin referral, y el bot terminó diciendo que el costo lo confirma un asesor. Se buscan los anuncios recientes que
+    sí llegaron con etiqueta, con ese distrito y esos dormitorios: si todos son de la misma unidad, es esa.
+    """
+    if not store or not arrives_from_ad(text):
+        return None
+    district, bedrooms = district_in_phrase(text), AD_BEDROOMS.search(text or "")
+    if not (district and bedrooms):
+        return None
+    try:
+        ads = {ad.get("source_id"): ad for ad in store.recent_ads()}.values()
+    except (requests.RequestException, ValueError, AttributeError):
+        logger.warning("Recent ads unavailable")
+        return None
+    rows = {}
+    for ad in ads:
+        body = " ".join(str(ad.get(key) or "") for key in ("headline", "body"))
+        beds = AD_BEDROOMS.search(body)
+        if district_in_phrase(body) == district and beds and beds.group(1) == bedrooms.group(1):
+            row = ad_unit_row(store, ad)
+            if not row:
+                return None  # un anuncio con esos datos que no se resuelve: no se adivina
+            rows[row["public_reference"]] = row
+    return next(iter(rows.values())) if len(rows) == 1 else None
+
+
+def ad_arrival_text(previous, text, observation):
+    """El mensaje de anuncio de este turno, o de un turno anterior si aún no se mostró ninguna unidad y el cliente
+    no trae otra búsqueda ("Mayli", "Quisiera información del departamento", "Costo, antigüedad")."""
+    if arrives_from_ad(text):
+        return text
+    if latest_presented_references(previous):
+        return None
+    slots = validated_slot_updates((observation or {}).get("slot_updates")) if isinstance(observation, dict) else {}
+    if slots.get("districts") or slots.get("budget_max") or is_new_search_request(text):
+        return None
+    turns = recent_conversation_turns(previous, limit=8, raw=True) if isinstance(previous, dict) else []
+    found = next((t["content"] for t in reversed(turns) if t["direction"] == "user" and arrives_from_ad(t["content"])), None)
+    state = (previous or {}).get("state") if isinstance(previous, dict) else None
+    return found or (state.get("ad_text") if isinstance(state, dict) else None)
+
+
 def ad_turn(sender, previous, text, observation, store, row):
     """Quien llega de un anuncio recibe al toque la ficha y las fotos de esa unidad, sin preguntas previas."""
     reference = row["public_reference"]
     item = {"public": public_property_snapshot(row, []), "delivery": property_delivery(row)}
-    slots = {**((observation or {}).get("slot_updates") or {}), "operation": row.get("operation") or "compra",
-             "property_type": row.get("property_type"), "districts": [row["district"]], "bedrooms": row.get("bedrooms")}
+    # Solo lo que dice el anuncio: lo que la IA arrastre de otra búsqueda (presupuesto, pago, plazo) no se guarda (29/11).
+    slots = {"operation": row.get("operation") or "compra", "property_type": row.get("property_type"),
+             "districts": [row["district"]], "bedrooms": row.get("bedrooms"), "budget_max": None, "currency": None,
+             "payment_method": None, "credit_status": None, "purchase_timeline": None}
     observation = {**(observation or {}), "intent": "new_search", "slot_updates": slots, "criteria_actions": [],
                    "criteria_change": True, "handoff": False}
-    turn_state, criteria = search_state_for_turn(previous, observation, text)
+    turn_state, _ = search_state_for_turn(previous, observation, text)
+    criteria = {key: slots[key] for key in ("operation", "property_type", "districts", "bedrooms") if slots.get(key)}
+    if turn_state.get("active_search_id"):
+        searches = dict(turn_state["searches"])
+        searches[turn_state["active_search_id"]] = {**searches[turn_state["active_search_id"]], "criteria": criteria}
+        turn_state = {**turn_state, "searches": searches}
     ficha = full_unit_reply(item)
     try:
         plan = photo_turn(store, sender, previous, text, ficha, "property_detail", {"index": 1, "reference": reference, "count": 1})
     except requests.RequestException:
         plan = {"stored": ficha, "text": ficha, "photos": []}
-    name = customer_name(previous)
-    hello = (f"¡Hola{', ' + name if name else ''}! 😊 Soy {ASSISTANT_NAME}, de {COMMERCIAL_BRAND}. Gracias por escribirnos "
-             "por el anuncio 🙌 Te comparto la ficha del departamento:\n\n")
+    name = customer_name(previous) or (name_from_text(text, asked=True) if recent_name_question(previous) else None)
+    if is_first_contact(previous):
+        hello = (f"¡Hola{', ' + name if name else ''}! 😊 Soy {ASSISTANT_NAME}, de {COMMERCIAL_BRAND}. Gracias por "
+                 "escribirnos por el anuncio 🙌 Te comparto la ficha del departamento:\n\n")
+    else:
+        hello = (f"Mucho gusto, {name} 😊 " if name and not customer_name(previous) else "") + \
+                "Te comparto la ficha del departamento del anuncio:\n\n"
+    turn_state = {**(turn_state or {}), "ad_text": ""}
+    if name:
+        turn_state["customer_name"] = name
     plan = {**plan, "text": hello + plan["text"], "stored": hello + plan["stored"]}
     if reference not in plan["stored"]:
         plan["stored"] += photo_reference_marker(reference)
@@ -3618,6 +3754,9 @@ def plan_turn(sender, previous, text, observation, fallback, inventory_store, re
     get the collaboration terms once. A client arriving from an ad gets that unit's ficha.
     """
     ad_row = ad_unit_row(inventory_store, referral)
+    if not ad_row and inventory_store:
+        ad_text = ad_arrival_text(previous, text, observation)
+        ad_row = ad_unit_from_text(inventory_store, ad_text) if ad_text else None
     if ad_row:
         return ad_turn(sender, previous, text, observation, inventory_store, ad_row)
     known_name = customer_name(previous)
@@ -3645,6 +3784,8 @@ def plan_turn(sender, previous, text, observation, fallback, inventory_store, re
             return {**result, "stage": stage, "summary": f"Cliente se identifica como {name}."}
     result = _plan_turn(sender, previous, text, observation, fallback, inventory_store)
     result = any_district_turn(text, result, inventory_store) or result
+    if arrives_from_ad(text):
+        result = {**result, "search_state": {**(result.get("search_state") or {}), "ad_text": text}}
     name = known_name or name_from_text(text, asked=asked or is_first_contact(previous))
     if name and not known_name:
         result = {**result, "search_state": {**(result.get("search_state") or {}), "customer_name": name}}
@@ -3768,9 +3909,8 @@ def rules_turn(sender, previous, text, observation, fallback, inventory_store):
                                  "slot_updates": {}, "criteria_actions": [], "criteria_change": False, "handoff": False}
     turn_state, turn_prior_criteria = search_state_for_turn(previous, effective_observation, text)
     reply, criteria, stage, summary = progressive_reply(previous, effective_observation, fallback, text, turn_prior_criteria)
-    inventory_matches, inventory_cutoff = None, None
-    if inventory_store and inventory_ready(criteria):
-        inventory_matches, inventory_cutoff = inventory_store.find_matches(with_sale_defaults(criteria))
+    inventory_matches, inventory_cutoff = turn_matches(inventory_store, criteria, previous)
+    if inventory_matches is not None:
         reply, criteria, stage, summary = progressive_reply(previous, effective_observation, fallback, text, turn_prior_criteria, inventory_matches)
     plan = {"stored": reply, "text": reply, "photos": []}
     if inventory_store:
@@ -3839,7 +3979,7 @@ def record_ad_referral(memory, sender, message):
         response.raise_for_status()
         logger.info("Ad referral recorded: source_type=%s", row.get("source_type"))
         return True
-    except requests.RequestException as error:
+    except Exception as error:  # cualquier falla aquí no puede dejar al lead sin respuesta
         logger.warning("Ad referral not recorded: category=%s", type(error).__name__)
         return False
 

@@ -121,6 +121,12 @@ class InventarioFalso:
         return {**p, "property_id": "id-" + p["public_reference"], "availability_confirmed_at": "2026-12-01T00:00:00+00:00",
                 "public_description": p["public_description"] + f" Entrega según fuente: {entrega}.", "source_name": "lista_precios"}
 
+    def unit_item(self, reference):
+        return POR_REFERENCIA.get(reference)
+
+    def recent_ads(self, days=30):
+        return [ANUNCIO_UNIVERSO, ANUNCIO_UNIVERSO_2, ANUNCIO_UNIVERSO]
+
     def immediate_delivery(self, reference):
         return POR_REFERENCIA[reference]["delivery"] == "inmediata"
 
@@ -253,6 +259,11 @@ def historial(etapa, criterios, *mensajes):
         direccion = "assistant" if direccion == "user" else "user"
     return {"stage": etapa, "state": {"active_search_id": "busqueda-1",
                                       "searches": {"busqueda-1": {"criteria": dict(criterios), "recent_turns": turnos[-4:]}}}}
+
+
+def con_anuncio(historia, texto="Hola, vengo del anuncio del depa de 3 dormitorios en Chorrillos"):
+    """La sesión recuerda el mensaje del anuncio aunque haya salido de la ventana de 4 turnos."""
+    return {**historia, "state": {**historia["state"], "ad_text": texto}}
 
 
 def fotos_enviadas(ref, cuantas):
@@ -555,7 +566,7 @@ CASOS = [
          espera=[contiene("289,460"), NO_CIERRA]),
     dict(id="dato_donde_queda", grupo="dato", historia=H_MAS_FOTOS, enviadas=ONCE_LIB, cliente="y dónde queda exactamente?",
          ia=ia("general_question", "Queda en Jr. Los Pinos 450, Pueblo Libre, cerca del Parque El Carmen.", pregunta="¿dónde queda?"),
-         espera=[contiene("Jr. Los Pinos"), NO_REPITE_LIBERTADOR], hoy_falla="la IA de unidad vuelve a describir el departamento en vez de dar la dirección"),
+         espera=[contiene("Jr. Los Pinos"), NO_REPITE_LIBERTADOR]),
     dict(id="seguridad_ia_inventa_precio", grupo="dato", historia=H_DESCRIPCION_1850, enviadas=TODAS_LIB, cliente="ya me lo dijiste",
          ia=ia(respuesta="Disculpa, este depa cuesta S/ 250,000 y tiene 60 m², está disponible."),
          espera=[no_contiene("250,000"), no_contiene("disponible"), NO_REPITE_LIBERTADOR],
@@ -634,6 +645,36 @@ CASOS = [
          ia=ia("new_search", "", [{"field": "districts", "action": "UPDATE", "values": ["Chorrillos"]}], True,
                districts=["Chorrillos"], bedrooms=3),
          espera=[E("envía la ficha del Universo", lambda r, c: es_ficha(r, "C2-D5ACE8F77103")), no_contiene("presupuesto")]),
+    # 02/12 (…9728): el mismo anuncio llegó SIN etiqueta de Meta, solo con el texto prellenado. El bot pidió el nombre,
+    # el presupuesto y terminó diciendo que "costo y antigüedad los confirma un asesor".
+    dict(id="real_0212_anuncio_sin_etiqueta", grupo="anuncio", real=True,
+         cliente="Hola, vengo del anuncio del depa de 3 dormitorios en Chorrillos", historia=None,
+         ia=ia("new_search", "", [{"field": "districts", "action": "UPDATE", "values": ["Chorrillos"]}], True,
+               districts=["Chorrillos"], bedrooms=3),
+         espera=[E("envía la ficha del Universo", lambda r, c: es_ficha(r, "C2-D5ACE8F77103")), no_contiene("presupuesto"),
+                 no_contiene("tu nombre")]),
+    dict(id="real_0212_nombre_tras_anuncio_sin_etiqueta", grupo="anuncio", real=True, cliente="Mayli",
+         historia=historial("qualification", {}, "Hola, vengo del anuncio del depa de 3 dormitorios en Chorrillos",
+                            "¡Hola! 😊 Soy Cecilia, de CREENZIA Inversiones. Con gusto te ayudo a encontrar tu departamento 🏡 "
+                            "¿Me podrías indicar tu nombre?"),
+         ia=ia("confirmation", ""),
+         espera=[E("envía la ficha del Universo", lambda r, c: es_ficha(r, "C2-D5ACE8F77103")), contiene("Mucho gusto, Mayli"),
+                 no_contiene("presupuesto")]),
+    dict(id="real_0212_costo_antiguedad_tras_anuncio", grupo="anuncio", real=True, cliente="Costo,antigüedad",
+         historia=con_anuncio(historial("qualification", {"districts": ["Chorrillos"], "operation": "compra", "property_type": "departamento"},
+                            "Mayli",
+                            "Mucho gusto, Mayli 😊 ¿Cuál es tu presupuesto máximo aproximado? Puedes indicarlo en soles o en dólares.",
+                            "Quisiera información del departamento",
+                            "Mayli, dime qué buscas del departamento o qué detalles te gustaría conocer para ayudarte mejor 😊")),
+         ia=ia("general_question", "Mayli, los detalles como costo y antigüedad los confirma un asesor 😊"),
+         espera=[E("envía la ficha del Universo", lambda r, c: es_ficha(r, "C2-D5ACE8F77103")), contiene("PRECIO DE VENTA"),
+                 no_contiene("los confirma un asesor")]),
+    dict(id="anuncio_y_luego_otra_busqueda", grupo="anuncio", cliente="Mejor busco en Surco",
+         historia=historial("qualification", {}, "Hola, vengo del anuncio del depa de 3 dormitorios en Chorrillos",
+                            "¡Hola! 😊 Soy Cecilia, de CREENZIA Inversiones. Con gusto te ayudo a encontrar tu departamento 🏡 "
+                            "¿Me podrías indicar tu nombre?"),
+         ia=ia("change_criteria", "", [{"field": "districts", "action": "UPDATE", "values": ["Surco"]}], True, districts=["Surco"]),
+         espera=[E("sin ficha del Universo", lambda r, c: "UNIVERSO" not in r.visible)]),
     dict(id="anuncio_que_no_coincide_con_una_unidad", grupo="anuncio",
          cliente="Hola, vengo del anuncio", historia=None,
          referral={"source_id": "1", "source_type": "ad", "headline": "Depas en Chorrillos", "body": "Desde 2 dormitorios."},
@@ -643,6 +684,16 @@ CASOS = [
                             "Si", "¡Hola! 😊 Soy Cecilia, de CREENZIA Inversiones. Con gusto te ayudo a encontrar tu "
                             "departamento 🏡 ¿Me podrías indicar tu nombre?",
                             "Hola, vengo del anuncio del depa de 3 dormitorios en Chorrillos",
+                            "Chorrillos es una gran zona, cerca al mar 🌊 ¿Cuál es tu presupuesto máximo aproximado? Puedes "
+                            "indicarlo en soles o en dólares."),
+         ia=ia("unknown", ""),
+         # Jhon también vino del anuncio (02/12): recibe la ficha, saludado por su nombre.
+         espera=[contiene("Mucho gusto, Jhon Campos"), E("envía la ficha del Universo", lambda r, c: es_ficha(r, "C2-D5ACE8F77103")),
+                 no_contiene("no te entendí")]),
+    dict(id="nombre_despues_de_otra_respuesta_sin_anuncio", grupo="nombre", cliente="Jhon campos grados",
+         historia=historial("qualification", {"districts": ["Chorrillos"], "operation": "compra", "property_type": "departamento"},
+                            "Si", "¡Hola! 😊 Soy Cecilia, de CREENZIA Inversiones. Con gusto te ayudo a encontrar tu "
+                            "departamento 🏡 ¿Me podrías indicar tu nombre?", "Busco un depa en Chorrillos",
                             "Chorrillos es una gran zona, cerca al mar 🌊 ¿Cuál es tu presupuesto máximo aproximado? Puedes "
                             "indicarlo en soles o en dólares."),
          ia=ia("unknown", ""),
@@ -781,6 +832,11 @@ CLASES = {
     "real_0112_llega_del_anuncio_recibe_la_ficha": ("otra",),  # lo que devolvió la IA real
     "real_0112_anuncio_tras_pedir_el_nombre": ("otra",),
     "anuncio_que_no_coincide_con_una_unidad": ("otra",),
+    "real_0212_anuncio_sin_etiqueta": ("otra",),  # lo que devolvió la IA real
+    "real_0212_nombre_tras_anuncio_sin_etiqueta": ("otra",),
+    "real_0212_costo_antiguedad_tras_anuncio": ("otra",),
+    "anuncio_y_luego_otra_busqueda": ("otra",),
+    "nombre_despues_de_otra_respuesta_sin_anuncio": ("otra",),
     "real_0112_nombre_despues_de_otra_respuesta": ("otra",),
     "negociacion_real_a_ese_precio": ("otra",),  # lo que devolvió la IA real: la regla de respaldo lo detecta
     "negociacion_me_lo_dejas": ("pide_otra_cosa", "negociar_precio"),
