@@ -1451,6 +1451,16 @@ class InventoryStore:
         rows = response.json()
         return rows[0] if rows else None
 
+    def ad_unit(self, district, bedrooms, area):
+        """La única unidad activa con ese distrito, dormitorios y metraje (±0.05 m²), o None."""
+        params = {"select": self.property_fields, "lifecycle_state": "eq.active_confirmed", "approved_at": "not.is.null",
+                  "district": "in.(" + ",".join(f'"{v}"' for v in district_variants(district)) + ")",
+                  "bedrooms": f"eq.{bedrooms}", "and": f"(area_m2.gte.{area - 0.05:.2f},area_m2.lte.{area + 0.05:.2f})"}
+        response = requests.get(f"{self.url}/rest/v1/inventory_properties", headers=self.headers, params=params, timeout=10)
+        response.raise_for_status()
+        rows = response.json()
+        return rows[0] if len(rows) == 1 else None
+
     def photos_for_reference(self, reference, limit=5):
         """Approved photo URLs of one unit, in display order.
 
@@ -1664,7 +1674,7 @@ def selected_unit_reply(item):
 
 
 PHOTO_WORDS = re.compile(r"\bfotos?\b|\bim[aá]genes\b|\bvideos?\b", re.IGNORECASE)
-LOCATION_WORDS = re.compile(r"ubica|direcci|d[oó]nde|cerca|referencia|lugares|mapa|avenida|calle", re.IGNORECASE)
+LOCATION_WORDS = re.compile(r"ubica|direcci|d[oó]nde|cerca|referencia|lugares|mapa|avenida|calle|qu[eé] parte|\bqueda\b", re.IGNORECASE)
 ADVISOR_OFFER = "¿Quieres que te contacte un asesor?"
 
 
@@ -3539,15 +3549,90 @@ def any_district_turn(text, result, inventory_store):
     return {**turn, "stage": "qualification", "summary": "Cliente pide opciones en cualquier distrito; se le indican los distritos con oferta."}
 
 
-def plan_turn(sender, previous, text, observation, fallback, inventory_store):
+AD_AREA = re.compile(r"(\d{2,3}(?:[.,]\d{1,2})?)\s*(?:m²|m2|mt2|metros)", re.IGNORECASE)
+AD_BEDROOMS = re.compile(r"\b(\d)\s*(?:d\b|dorm|hab)", re.IGNORECASE)
+
+
+def ad_unit_row(store, referral):
+    """La unidad que muestra el anuncio de Meta por el que llegó el cliente, o None.
+
+    01/12: dos clientes llegaron del anuncio "3D, 72.9 m², … Chorrillos" (Universo) y el bot les preguntó el nombre y
+    el presupuesto, y que en qué zona de Chorrillos buscaban. El texto del anuncio trae distrito, dormitorios y
+    metraje; si coinciden con una sola unidad activa, es esa.
+    """
+    if not store or not isinstance(referral, dict) or not referral.get("source_id"):
+        return None
+    ad = " ".join(str(referral.get(key) or "") for key in ("headline", "body"))
+    area, bedrooms, district = AD_AREA.search(ad), AD_BEDROOMS.search(ad), district_in_phrase(ad)
+    if not (area and bedrooms and district):
+        return None
+    try:
+        return store.ad_unit(district, int(bedrooms.group(1)), float(area.group(1).replace(",", ".")))
+    except (requests.RequestException, ValueError, AttributeError):
+        logger.warning("Ad unit lookup failed")
+        return None
+
+
+def ad_turn(sender, previous, text, observation, store, row):
+    """Quien llega de un anuncio recibe al toque la ficha y las fotos de esa unidad, sin preguntas previas."""
+    reference = row["public_reference"]
+    item = {"public": public_property_snapshot(row, []), "delivery": property_delivery(row)}
+    slots = {**((observation or {}).get("slot_updates") or {}), "operation": row.get("operation") or "compra",
+             "property_type": row.get("property_type"), "districts": [row["district"]], "bedrooms": row.get("bedrooms")}
+    observation = {**(observation or {}), "intent": "new_search", "slot_updates": slots, "criteria_actions": [],
+                   "criteria_change": True, "handoff": False}
+    turn_state, criteria = search_state_for_turn(previous, observation, text)
+    ficha = full_unit_reply(item)
+    try:
+        plan = photo_turn(store, sender, previous, text, ficha, "property_detail", {"index": 1, "reference": reference, "count": 1})
+    except requests.RequestException:
+        plan = {"stored": ficha, "text": ficha, "photos": []}
+    name = customer_name(previous)
+    hello = (f"¡Hola{', ' + name if name else ''}! 😊 Soy {ASSISTANT_NAME}, de {COMMERCIAL_BRAND}. Gracias por escribirnos "
+             "por el anuncio 🙌 Te comparto la ficha del departamento:\n\n")
+    plan = {**plan, "text": hello + plan["text"], "stored": hello + plan["stored"]}
+    if reference not in plan["stored"]:
+        plan["stored"] += photo_reference_marker(reference)
+    return {"observation": observation, "search_state": turn_state, "criteria": criteria, "stage": "property_detail",
+            "summary": f"Cliente llega del anuncio de la unidad {reference}; se envía la ficha.", "plan": plan,
+            "inventory_matches": None, "inventory_cutoff": None}
+
+
+def recent_name_question(previous):
+    """El bot pidió el nombre en uno de sus dos últimos mensajes (el cliente pudo contestar otra cosa primero)."""
+    turns = recent_conversation_turns(previous, limit=8, raw=True) if isinstance(previous, dict) else []
+    asked = [t["content"] for t in turns if t["direction"] == "assistant"][-2:]
+    return any(NAME_QUESTION in message for message in asked)
+
+
+def last_question(previous):
+    found = re.search(r"¿[^¿]*\?[^¿?]*$", customer_visible_reply(last_assistant_message(previous) or ""))
+    return found.group(0).strip() if found else None
+
+
+def plan_turn(sender, previous, text, observation, fallback, inventory_store, referral=None):
     """Decide the turn, then apply the ARENZ conversation style.
 
     First contact: greet as Cecilia and ask the client's name before the search questions.
     Name answer: thank by name and ask the pending question. Agents writing for a client
-    get the collaboration terms once.
+    get the collaboration terms once. A client arriving from an ad gets that unit's ficha.
     """
+    ad_row = ad_unit_row(inventory_store, referral)
+    if ad_row:
+        return ad_turn(sender, previous, text, observation, inventory_store, ad_row)
     known_name = customer_name(previous)
     asked = not known_name and asked_for_name(previous)
+    # 01/12: "Jhon campos grados" llegó un mensaje después de la pregunta por el nombre y el bot respondió "no te
+    # entendí". Solo si el mensaje no dice nada más (la IA no le encontró intención ni datos).
+    late = (not known_name and not asked and recent_name_question(previous) and isinstance(observation, dict)
+            and observation.get("intent") == "unknown" and not any(validated_slot_updates(observation.get("slot_updates")).values()))
+    if late:
+        name = name_from_text(text, asked=True)
+        question = last_question(previous)
+        if name and question and not district_in_phrase(text):
+            result = _plan_turn(sender, previous, text, {**observation, "intent": "confirmation"}, fallback, inventory_store)
+            result = _with_reply(result, f"Mucho gusto, {name} 😊 {question}", customer_name=name)
+            return {**result, "stage": (previous or {}).get("stage") or result["stage"], "summary": f"Cliente se identifica como {name}."}
     if asked:
         name = name_from_text(text, asked=True)
         if name and len((text or "").split()) <= 5:
@@ -4292,7 +4377,7 @@ def receive_webhook():
             text = resume_answer_as_command(previous, normalize_client_text(text))
             observation = observe_conversation(sender, text, fallback, timings, previous, True, raw_text=raw_text)
             inventory_store = get_inventory_store()
-            turn = plan_turn(sender, previous, text, observation, fallback, inventory_store)
+            turn = plan_turn(sender, previous, text, observation, fallback, inventory_store, referral=message.get("referral"))
             effective_observation, turn_state, criteria, stage, summary, plan = (
                 turn["observation"], turn["search_state"], turn["criteria"], turn["stage"], turn["summary"], turn["plan"])
             if isinstance(effective_observation, dict) and openai_usage():
