@@ -126,6 +126,10 @@ CUSTOMER_REPLY_POLICY = (
     "Si ofrece otro monto o pide rebaja por la unidad mostrada ('tengo 200 mil, ¿me lo vendes a ese precio?', '¿me lo "
     "dejas en 380?') es pide_otra_cosa con pedido negociar_precio y no cambia el presupuesto. "
     "assistant_reply nunca lleva precios, montos, metrajes, unidad, piso ni disponibilidad, ni repite al bot. "
+    "Si el Contexto trae anuncio_que_vio_el_cliente, el cliente llegó por esa publicidad y ya conoce esos datos: "
+    "conversa sobre ese departamento con naturalidad usando el anuncio y ficha_proyecto (balcón, cocina, lavandería, "
+    "condominio, cercanías, remodelación, financiamiento), sin preguntarle qué busca ni pedirle presupuesto, pago o plazo, "
+    "y cierra invitándolo a visitarlo. "
     "frase_puente: una frase breve y cálida (máx. 90 caracteres, con un emoji si queda natural) que reaccione a lo "
     "que dijo el cliente, sin hacer preguntas; sin cifras, montos, metrajes, unidades, disponibilidad ni promesas "
     "como 'tengo' u 'hay opciones'. Ejemplos: 'Chorrillos es una gran zona, cerca al mar 🌊', 'Perfecto, pagar al "
@@ -726,6 +730,11 @@ def build_observation_payload(previous, text, raw_text=None):
         card = shown_unit_card(previous) if needs_unit_card(raw_text or text) else ""
         if card:
             context["ficha_proyecto"] = card
+        shown = latest_presented_references(previous)
+        if card and len(shown) == 1:
+            ad = " ".join(unit_ad_lines(shown[0]))[:OBSERVATION_CARD_CHARS // 2]
+            if ad:
+                context["anuncio_que_vio_el_cliente"] = ad
         # The AI reads the message as typed: the normalizer folds 'ok gracias' into 'Sí'.
         text = raw_text or text
     payload = {
@@ -1488,6 +1497,14 @@ class InventoryStore:
         media = self._approved_media([row["property_id"]]).get(row["property_id"], [])
         return {"property": row, "public": public_property_snapshot(row, media), "delivery": property_delivery(row)}
 
+    def ad_facts(self, reference):
+        """Textos de los anuncios activos de la unidad (inventory_ad_facts), aprobados por ARENZ."""
+        response = requests.get(f"{self.url}/rest/v1/inventory_ad_facts", headers=self.headers, timeout=10,
+                                params={"select": "facts", "public_reference": f"eq.{reference}", "active": "eq.true",
+                                        "order": "ad_code.asc"})
+        response.raise_for_status()
+        return [row["facts"] for row in response.json() if row.get("facts")]
+
     def recent_ads(self, days=30):
         """Textos de los anuncios por los que llegaron clientes con etiqueta de Meta en los últimos días."""
         since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
@@ -1720,6 +1737,81 @@ CARD_AGE = re.compile(r"antig[üu]edad(?:\s+de)?[^\d\n]{0,12}(\d{1,3})\s*a[nñ]o
 CARD_MAPS = re.compile(r"https://(?:maps\.app\.goo\.gl|goo\.gl/maps|(?:www\.)?google\.[a-z.]+/maps)/[^\s)\]]+")
 
 
+# (lo que pregunta el cliente, qué líneas del anuncio lo responden). El anuncio lo aprobó ARENZ y el cliente ya lo vio:
+# esas líneas se citan tal cual, con sus cifras (mantenimiento, piso), sin pasar por la IA.
+AD_FACT_TOPICS = (
+    (r"manten", r"manten"),
+    (r"bono|mi\s*vivienda|\bafp\b|cr[eé]dito|financ|hipotec|pr[eé]stamo|\bbanco", r"mi\s*vivienda|\bafp\b"),
+    (r"amobl|amuebl|mueble|equipad", r"amoblado|muebles"),
+    (r"\bpiso\b|\bnivel\b", r"\bpiso\b"),
+    (r"cocina", r"cocina"),
+    (r"balc[oó]n|terraza|\bsala\b", r"balc[oó]n"),
+    (r"lavander|\bgas\b", r"lavander|\bgas\b"),
+    (r"[aá]reas?\s+(?:verdes|comunes)|juegos|ni[nñ]os|parrilla|\bbbq\b|condominio|segur|vigilan",
+     r"[aá]reas verdes|juegos|parrilla|vigilancia|condominio"),
+    (r"cerca|alrededor|\bzona\b|avenida|centro comercial|colegio|real plaza", r"\bcerca de\b"),
+    (r"remodel|estado|reparaci|arreglo|entrar a vivir|mudar", r"remodelad|listo para"),
+)
+AD_LINE_PREFIX = re.compile(r"^(?:raz[oó]n\s*\d+|adem[aá]s)\s*:\s*", re.IGNORECASE)
+
+
+def unit_ad_lines(reference):
+    """Las líneas de los anuncios de la unidad, sin repetir; el precio sale siempre del inventario."""
+    store = get_inventory_store()
+    if not store or not reference:
+        return []
+    try:
+        texts = store.ad_facts(reference)
+    except (requests.RequestException, ValueError, AttributeError):
+        logger.warning("Ad facts unavailable")
+        return []
+    lines, seen = [], set()
+    for text in texts:
+        for line in (text or "").splitlines():
+            line = AD_LINE_PREFIX.sub("", line.strip(" •*-\t"))
+            key = fold_text(line)
+            # El precio sale siempre del inventario: fuera toda línea con "precio" o un monto de venta (S/ 285,000).
+            if line and key not in seen and not re.search(r"\bprecio\b|(?:S/|US\$|\$)\s*\d{1,3}(?:[.,]\d{3})+", line, re.IGNORECASE):
+                seen.add(key)
+                lines.append(line if line.endswith((".", "!")) else line + ".")
+    return lines
+
+
+AD_LINE_WORDING = (
+    (re.compile(r"^apto para", re.IGNORECASE), "Sí 😊 Es apto para"),
+    (re.compile(r"^mantenimiento aprox\.?", re.IGNORECASE), "El mantenimiento es de aprox."),
+    (re.compile(r"^piso (\d+)", re.IGNORECASE), r"Está en el piso \1"),
+    (re.compile(r"^cerca de", re.IGNORECASE), "Está cerca de"),
+)
+
+
+def ad_sentence(line):
+    for pattern, wording in AD_LINE_WORDING:
+        if pattern.search(line):
+            return pattern.sub(wording, line, count=1)
+    return line[:1].upper() + line[1:]
+
+
+def ad_lines_for(reference, user_text):
+    """Las líneas del anuncio que responden lo preguntado, como frases (máx. 2 por tema)."""
+    lines = unit_ad_lines(reference) if user_text else []
+    found = []
+    for question, answer in AD_FACT_TOPICS:
+        if re.search(question, user_text, re.IGNORECASE):
+            found += [line for line in lines if re.search(answer, line, re.IGNORECASE) and line not in found][:2]
+    return [ad_sentence(line) for line in dict.fromkeys(found)]
+
+
+def unit_follow_up(item, previous=None):
+    """Tras responder un dato: a una unidad de entrega inmediata se la invita a visitar (un 'sí' registra la visita),
+    sin repetir la invitación del mensaje anterior ni ofrecerla si la visita ya está registrada."""
+    if (previous or {}).get("stage") == "handoff":
+        return "¿Quieres saber algo más del departamento? 😊"
+    if item_delivery(item) == "inmediata" and VISIT_OFFER not in last_bot_message(previous):
+        return f"¿Quieres que {VISIT_OFFER} para que lo conozcas? 😊"
+    return UNIT_FOLLOW_UP
+
+
 def unit_facts_asked(item, user_text):
     """Precio, antigüedad y dirección que el cliente pide, escritos desde el inventario y la tarjeta, nunca por la IA.
 
@@ -1735,7 +1827,9 @@ def unit_facts_asked(item, user_text):
             card = project_card_text(item) or ""
         except (requests.RequestException, ValueError, AttributeError):
             card = ""
-    if PRICE_WORDS.search(text) and public.get("price_amount"):
+    # "¿Cuánto es el mantenimiento?" pregunta el mantenimiento, no el precio.
+    if PRICE_WORDS.search(text) and public.get("price_amount") and (
+            not re.search(r"manten", text, re.IGNORECASE) or re.search(r"\bprecio\b|\bcost", text, re.IGNORECASE)):
         sentences.append(f"El precio es {format_price(public['price_amount'], public['currency'])}.")
     if AGE_WORDS.search(text):
         age = CARD_AGE.search(card)
@@ -1746,6 +1840,7 @@ def unit_facts_asked(item, user_text):
         maps = CARD_MAPS.search(card)
         if address:
             sentences.append(f"Queda en {address}." + (f" Ubicación en el mapa: {maps.group(0)}" if maps else ""))
+    sentences += ad_lines_for(public.get("public_reference"), text)
     return " ".join(sentences) if sentences else None
 
 
@@ -1756,7 +1851,7 @@ def unit_question_reply(previous, item, user_text, observation):
     name = f"{found.group(1)} (unidad {found.group(2)})" if found else f"La unidad Ref. {public['public_reference']}"
     facts = unit_facts_asked(item, user_text)
     if facts:
-        return f"{facts} {UNIT_FOLLOW_UP}"
+        return f"{facts} {unit_follow_up(item, previous)}"
     if conversacion_ia_activa():
         # The observation already read the project card: no second OpenAI call.
         natural = ai_reply_text(observation, previous)
@@ -1970,6 +2065,12 @@ def ficha_ai_sections(text):
     return summary, re.sub(r"\n{3,}", "\n\n", "\n".join(cleaned)).strip()
 
 
+def ad_for_ficha(item):
+    lines = unit_ad_lines(item["public"]["public_reference"])
+    return ("\nAnuncio de la unidad, aprobado y ya visto por el cliente (úsalo para describir ambientes, condominio, "
+            "cercanías y financiamiento):\n" + "\n".join(lines)) if lines else ""
+
+
 def full_unit_reply(item):
     """The complete ficha, sent once the client picks a unit.
 
@@ -1979,9 +2080,10 @@ def full_unit_reply(item):
     """
     reference = item["public"]["public_reference"]
     card = clean_card_text(project_card_text(item))
+    ad = ad_for_ficha(item)
     text = ai_text(FICHA_RULES.format(brand=COMMERCIAL_BRAND),
                    f"Proyecto y distrito: {unit_project_name(item) or ''}, {item['public']['district']}\n"
-                   f"Tarjeta del proyecto:\n{card or '(sin tarjeta)'}", 1000) if card else None
+                   f"Tarjeta del proyecto:\n{card or '(sin tarjeta)'}" + ad, 1000) if card or ad else None
     summary, sections = ficha_ai_sections(text)
     title, price, facts = ficha_unit_facts(item)
     parts = ["\n".join(title + ([summary] if summary else []) + price),
@@ -3399,7 +3501,8 @@ def conversational_turn(sender, previous, text, observation, inventory_store):
         if request == "dato_unidad" and unit:
             found = matches()
             item = next((m for m in found[0] or [] if m["public"]["public_reference"] == unit), None)
-            reply = unit_fact_reply(item, reply_class["dato"]) if item else None
+            facts = unit_facts_asked(item, text) if item else None
+            reply = f"{facts} {unit_follow_up(item, previous)}" if facts else (unit_fact_reply(item, reply_class["dato"]) if item else None)
             if reply:
                 return done(reply, stage, f"Dato de la unidad {unit} desde el inventario.", unit, found=found)
             return None, text
@@ -3727,6 +3830,11 @@ def ad_turn(sender, previous, text, observation, store, row):
     if name:
         turn_state["customer_name"] = name
     plan = {**plan, "text": hello + plan["text"], "stored": hello + plan["stored"]}
+    notice = next((line for line in unit_ad_lines(reference) if re.search(r"amoblado virtual", line, re.IGNORECASE)), None)
+    if notice and plan.get("photos"):
+        photos = [dict(photo) for photo in plan["photos"]]
+        photos[0]["caption"] = f"{notice}\n{photos[0].get('caption') or ''}".strip()
+        plan["photos"] = photos
     if reference not in plan["stored"]:
         plan["stored"] += photo_reference_marker(reference)
     return {"observation": observation, "search_state": turn_state, "criteria": criteria, "stage": "property_detail",

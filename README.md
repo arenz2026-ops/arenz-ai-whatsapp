@@ -223,6 +223,15 @@ No contactar, importación fallida, carga incompleta, reactivación, descarte de
 **Pendiente de producción**: la actualización semanal del inventario (Lista de Precios C2 y Power BI → `inventory_staging`
 → SQL; Trello) sigue iniciándose a mano; las alertas corren solas apenas termina esa carga.
 
+## Anuncios (leads de Meta)
+
+- El lead que llega de un anuncio recibe al toque la ficha de la unidad. Se identifica por la etiqueta del anuncio
+  (distrito, dormitorios y metraje del texto) o, si Meta no la manda, por los anuncios recientes con el mismo distrito y
+  dormitorios (`crm_ad_referrals`). Para que funcione, el texto del anuncio debe traer distrito, dormitorios y metraje.
+- `inventory_ad_facts` guarda lo que dice cada anuncio, aprobado por ARENZ (una línea por dato). El bot lo usa para
+  responder (mantenimiento, Bono MiVivienda/AFP, piso, amoblado virtual, cercanías…), lo da a la IA como información que
+  el lead ya vio y lo usa en la ficha. Ver `sql/inventory_ad_facts.sql`.
+
 ## Seguimiento automático
 
 Se ejecuta cada hora a **costo 0** con GitHub Actions (`.github/workflows/seguimientos.yml`), que

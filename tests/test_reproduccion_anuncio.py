@@ -129,6 +129,52 @@ class LeadDeAnuncioTest(unittest.TestCase):
         self.assertNotIn("DEPARTAMENTO EN VENTA", "\n".join(salida[0][1]))
 
 
+class ConversacionConElAnuncioTest(unittest.TestCase):
+    """02/12: el lead ya vio el anuncio (A1, A2, A3 del Universo); el bot conversa con esa información y no le pregunta
+    nada que el anuncio ya responde."""
+    TURNOS = [(ANUNCIO, banco.ia("new_search", "", districts=["Chorrillos"], bedrooms=3)),
+              ("¿Cuánto es el mantenimiento?", banco.ia("general_question", "")),
+              ("Acepta bono mivivienda? Yo tengo mi AFP", banco.ia("general_question", "")),
+              ("Viene amoblado?", banco.ia("general_question", "")),
+              ("Y que hay cerca?", banco.ia("general_question", ""))]
+
+    def test_conversacion_de_un_lead_del_anuncio(self):
+        for modo in ("on", "off"):
+            with self.subTest(modo=modo):
+                (_, ficha), (_, mantenimiento), (_, bono), (_, amoblado), (_, cerca) = conversar(self.TURNOS, modo)
+                self.assertIn("amoblado virtual referencial", "\n".join(ficha[1:]), "aviso junto a las fotos")
+                self.assertIn("S/ 190", mantenimiento[0])
+                self.assertNotIn("295,000", mantenimiento[0], "el mantenimiento no es el precio")
+                self.assertIn("Bono MiVivienda", bono[0])
+                self.assertIn("amoblado virtual referencial", amoblado[0])
+                self.assertIn("Av. Los Faisanes", cerca[0])
+                todo = "\n".join(m for _, bot in conversar(self.TURNOS, modo) for m in bot)
+                for pregunta in ("presupuesto", "tu nombre", "cómo piensas pagarlo", "para cuándo", "qué zona"):
+                    self.assertNotIn(pregunta, todo)
+                self.assertIn("coordinemos una visita", todo)
+
+    def test_las_lineas_del_anuncio(self):
+        with mock.patch.object(app, "get_inventory_store", return_value=banco.InventarioFalso()):
+            lineas = app.unit_ad_lines("C2-D5ACE8F77103")
+        self.assertFalse(any("285,000" in l for l in lineas), "el precio sale del inventario, no del anuncio")
+        self.assertEqual(len([l for l in lineas if "Mantenimiento" in l]), 1, "sin repetir lo que dicen dos anuncios")
+        self.assertIn("Zona de parrillas y vigilancia 24/7.", [app.ad_sentence(l) for l in lineas])
+
+    def test_sin_anuncio_cargado_no_cambia_nada(self):
+        with mock.patch.object(app, "get_inventory_store", return_value=banco.InventarioFalso()):
+            self.assertIsNone(app.unit_facts_asked(banco.LIBERTADOR, "¿cuánto es el mantenimiento?"))
+
+    def test_la_ia_recibe_el_anuncio(self):
+        historia = banco.historial("property_detail", {"districts": ["Chorrillos"]}, ANUNCIO,
+                                   "🏠 DEPARTAMENTO EN VENTA – UNIVERSO, CHORRILLOS\nRef. C2-D5ACE8F77103")
+        with mock.patch.dict(os.environ, {"CONVERSACION_IA": "on"}), \
+                mock.patch.object(app, "get_inventory_store", return_value=banco.InventarioFalso()):
+            payload = app.build_observation_payload(historia, "¿El balcón da a la calle?")
+        contexto = json.loads(payload["input"].split("Mensaje:")[0][len("Contexto: "):])
+        self.assertIn("balcón", contexto["anuncio_que_vio_el_cliente"])
+        self.assertIn("anuncio_que_vio_el_cliente", payload["instructions"])
+
+
 class DatosDeLaTarjetaTest(unittest.TestCase):
     TARJETA = ("🔴**NÚMERO DE CONTACTO.**\n\n- Cristian Camones\n\nDATOS DEL EDIFICIO:\n\n🏢Antigüedad de 9 años.\n"
                "📍 **Dirección:** Dpto. C-407, Jr. Universo N°305, Urb. La Campiña - quinta zona, Chorrillos, Lima, Lima\n\n"
