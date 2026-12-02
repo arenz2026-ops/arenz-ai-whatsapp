@@ -110,6 +110,17 @@ class InventarioFalso:
     def photos_for_reference(self, reference, limit=5):
         return FOTOS.get(reference, [])[:limit]
 
+    def ad_unit(self, district, bedrooms, area):
+        """Como InventoryStore.ad_unit: la fila de inventory_properties de la única unidad que coincide."""
+        hallados = [i for i in INVENTARIO if i["public"]["district"] == district and i["public"]["bedrooms"] == bedrooms
+                    and abs(i["public"]["area_m2"] - area) <= 0.05]
+        if len(hallados) != 1:
+            return None
+        p = hallados[0]["public"]
+        entrega = "Entregado" if hallados[0]["delivery"] == "inmediata" else "Dic 2027"
+        return {**p, "property_id": "id-" + p["public_reference"], "availability_confirmed_at": "2026-12-01T00:00:00+00:00",
+                "public_description": p["public_description"] + f" Entrega según fuente: {entrega}.", "source_name": "lista_precios"}
+
     def immediate_delivery(self, reference):
         return POR_REFERENCIA[reference]["delivery"] == "inmediata"
 
@@ -278,7 +289,7 @@ def ejecutar(caso):
         stack.enter_context(mock.patch.object(app, "get_conversation_memory_store", return_value=None))
         text = app.resume_answer_as_command(previous, app.normalize_client_text(caso["cliente"]))
         observation = app.observe_conversation(TELEFONO, text, "FALLBACK", {}, previous, True, raw_text=caso["cliente"])
-        turno = app.plan_turn(TELEFONO, previous, text, observation, "FALLBACK", inventario)
+        turno = app.plan_turn(TELEFONO, previous, text, observation, "FALLBACK", inventario, referral=caso.get("referral"))
     return Resultado(turno, openai.llamadas)
 
 
@@ -391,6 +402,10 @@ H_LISTADO = historial("qualified", CRITERIOS_PL, PREGUNTA_FUTURA_PL, "Sí", LIST
 H_MAS_OPCIONES = historial("property_detail", CRITERIOS_PL, "No", DESCRIPCION_1850, "Otra vez?", MAS_OPCIONES_PL)
 H_PREGUNTA_FUTURA = historial("qualified", {**CRITERIOS_PL, "delivery_preference": "inmediata"}, PREGUNTA_TIEMPO, "Lo antes posible", PREGUNTA_FUTURA_PL)
 H_VISITA = historial("property_detail", CRITERIOS_CHORRILLOS, "Sí", MAS_FOTOS_UNIVERSO, "No", VISITA_UNIVERSO)
+ANUNCIO_UNIVERSO = {"source_id": "120255706022360536", "source_type": "ad", "headline": "3 dormitorios listo para mudarte",
+                    "body": "Departamento remodelado en Chorrillos: 3 dorm., 2 baños, 72.9 m², piso 4 con balcón. Entrega inmediata."}
+ANUNCIO_UNIVERSO_2 = {"source_id": "120255706187320536", "source_type": "ad", "headline": "Todo claro desde el inicio",
+                      "body": "3D, 72.9 m², vista interna, sin cochera, mantenimiento aprox. S/ 190 con agua. Chorrillos. ¿Te sirve? Escríbenos."}
 H_VISITA_FOTOS_PENDIENTES = historial("property_detail", CRITERIOS_CHORRILLOS, "1", "🏠 DEPARTAMENTO EN VENTA – UNIVERSO, CHORRILLOS\n💰 PRECIO DE VENTA: S/ 295,000\n\n¿Quieres que coordinemos una visita al departamento?\nRef. C2-D5ACE8F77103")
 H_MAS_FOTOS_UNIVERSO = historial("property_detail", CRITERIOS_CHORRILLOS, "Sí", "📷 Tengo 9 fotos más de este proyecto. ¿Quieres que te envíe más fotos?\nRef. C2-D5ACE8F77103", "Sí", MAS_FOTOS_UNIVERSO)
 H_VISITA_REGISTRADA = historial("handoff", CRITERIOS_CHORRILLOS, "No", VISITA_UNIVERSO, "Sí", VISITA_REGISTRADA)
@@ -604,6 +619,35 @@ CASOS = [
          enviadas=TODAS_UNI, ia=ia("unknown", ""),
          espera=[NO_CIERRA, NO_DERIVA, contiene("no corresponde al departamento"), no_contiene("Responde con el número")]),
 
+    # ---- 01/12: dos clientes reales llegaron del anuncio del Universo (3D, 72.9 m², Chorrillos). Al primero el bot le
+    # pidió el nombre y luego el presupuesto; al segundo, que en qué zona de Chorrillos buscaba.
+    dict(id="real_0112_llega_del_anuncio_recibe_la_ficha", grupo="anuncio", real=True,
+         cliente="Hola, vengo del anuncio del depa de 3 dormitorios en Chorrillos", historia=None, referral=ANUNCIO_UNIVERSO,
+         ia=ia("new_search", "", [{"field": "districts", "action": "UPDATE", "values": ["Chorrillos"]}], True,
+               districts=["Chorrillos"], bedrooms=3),
+         espera=[E("envía la ficha del Universo", lambda r, c: es_ficha(r, "C2-D5ACE8F77103")), contiene("anuncio"),
+                 no_contiene("presupuesto"), no_contiene("tu nombre"), no_contiene("qué zona")]),
+    dict(id="real_0112_anuncio_tras_pedir_el_nombre", grupo="anuncio", real=True,
+         cliente="Hola, vengo del anuncio del depa de 3 dormitorios en Chorrillos", referral=ANUNCIO_UNIVERSO_2,
+         historia=historial("qualification", {}, "Si", "¡Hola! 😊 Soy Cecilia, de CREENZIA Inversiones. Con gusto te ayudo a "
+                            "encontrar tu departamento 🏡 ¿Me podrías indicar tu nombre?"),
+         ia=ia("new_search", "", [{"field": "districts", "action": "UPDATE", "values": ["Chorrillos"]}], True,
+               districts=["Chorrillos"], bedrooms=3),
+         espera=[E("envía la ficha del Universo", lambda r, c: es_ficha(r, "C2-D5ACE8F77103")), no_contiene("presupuesto")]),
+    dict(id="anuncio_que_no_coincide_con_una_unidad", grupo="anuncio",
+         cliente="Hola, vengo del anuncio", historia=None,
+         referral={"source_id": "1", "source_type": "ad", "headline": "Depas en Chorrillos", "body": "Desde 2 dormitorios."},
+         ia=ia("new_search", ""), espera=[E("sin ficha", lambda r, c: "DEPARTAMENTO EN VENTA" not in r.visible)]),
+    dict(id="real_0112_nombre_despues_de_otra_respuesta", grupo="nombre", real=True, cliente="Jhon campos grados",
+         historia=historial("qualification", {"districts": ["Chorrillos"], "operation": "compra", "property_type": "departamento"},
+                            "Si", "¡Hola! 😊 Soy Cecilia, de CREENZIA Inversiones. Con gusto te ayudo a encontrar tu "
+                            "departamento 🏡 ¿Me podrías indicar tu nombre?",
+                            "Hola, vengo del anuncio del depa de 3 dormitorios en Chorrillos",
+                            "Chorrillos es una gran zona, cerca al mar 🌊 ¿Cuál es tu presupuesto máximo aproximado? Puedes "
+                            "indicarlo en soles o en dólares."),
+         ia=ia("unknown", ""),
+         espera=[contiene("Mucho gusto, Jhon Campos"), contiene("presupuesto máximo"), no_contiene("no te entendí")]),
+
     # ---- distritos con artículo (17/11: "La Victoria" -> "no te entendí" tres veces)
     dict(id="real_1711_santa_catalina_la_victoria", grupo="distrito", real=True, cliente="Santa Catalina La Victoria",
          historia=H_DISTRITOS,
@@ -734,6 +778,10 @@ CLASES = {
     "fotos_reales_proyecto_en_construccion": ("otra",),
     "real_2511_foto_del_numero_de_cuenta": ("otra", "dato_unidad"),  # lo que devolvió la IA real
     "real_2511_es_el_numero_de_cuenta_de_tu_empresa": ("otra",),
+    "real_0112_llega_del_anuncio_recibe_la_ficha": ("otra",),  # lo que devolvió la IA real
+    "real_0112_anuncio_tras_pedir_el_nombre": ("otra",),
+    "anuncio_que_no_coincide_con_una_unidad": ("otra",),
+    "real_0112_nombre_despues_de_otra_respuesta": ("otra",),
     "negociacion_real_a_ese_precio": ("otra",),  # lo que devolvió la IA real: la regla de respaldo lo detecta
     "negociacion_me_lo_dejas": ("pide_otra_cosa", "negociar_precio"),
     "negociacion_si_al_asesor": ("acepta",),
