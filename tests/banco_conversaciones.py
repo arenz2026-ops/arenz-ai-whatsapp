@@ -124,6 +124,9 @@ class InventarioFalso:
     def unit_item(self, reference):
         return POR_REFERENCIA.get(reference)
 
+    def ad_facts(self, reference):
+        return list(AVISOS.get(reference, []))
+
     def recent_ads(self, days=30):
         return [ANUNCIO_UNIVERSO, ANUNCIO_UNIVERSO_2, ANUNCIO_UNIVERSO]
 
@@ -413,6 +416,16 @@ H_LISTADO = historial("qualified", CRITERIOS_PL, PREGUNTA_FUTURA_PL, "Sí", LIST
 H_MAS_OPCIONES = historial("property_detail", CRITERIOS_PL, "No", DESCRIPCION_1850, "Otra vez?", MAS_OPCIONES_PL)
 H_PREGUNTA_FUTURA = historial("qualified", {**CRITERIOS_PL, "delivery_preference": "inmediata"}, PREGUNTA_TIEMPO, "Lo antes posible", PREGUNTA_FUTURA_PL)
 H_VISITA = historial("property_detail", CRITERIOS_CHORRILLOS, "Sí", MAS_FOTOS_UNIVERSO, "No", VISITA_UNIVERSO)
+# Lo que ARENZ aprobó de los anuncios del Universo (inventory_ad_facts, 02/12).
+AVISOS = {"C2-D5ACE8F77103": [
+    "Depa remodelado de 3 dormitorios en Chorrillos, Urb. La Campiña (Jr. Universo).\nPrecio: S/ 285,000.\nPiso 4, 72.90 m².\n"
+    "Sala comedor con balcón.\n3 dormitorios amplios.\nCocina cerrada y con muebles.\n2 baños, remodelado y listo para mudarse.\n"
+    "Lavandería con gas natural instalado.\nCondominio con áreas verdes y juegos para niños.\nApto para Bono MiVivienda y fondo AFP.\n"
+    "Mantenimiento aprox. S/ 190.\nAlgunas imágenes tienen amoblado virtual referencial.",
+    "Depa en Chorrillos, Jr. Universo.\nRazón 1: 3 dormitorios por S/ 285,000.\nRazón 2: remodelado, se entra a vivir sin gastar más.\n"
+    "Razón 3: cerca de Av. Los Faisanes y del Real Plaza Guardia Civil.\nAdemás: zona de parrillas y vigilancia 24/7.\n"
+    "2 baños, 72.90 m².\nApto para Bono MiVivienda y fondo AFP.\nMantenimiento aprox. S/ 190.\n"
+    "Algunas imágenes tienen amoblado virtual referencial."]}
 ANUNCIO_UNIVERSO = {"source_id": "120255706022360536", "source_type": "ad", "headline": "3 dormitorios listo para mudarte",
                     "body": "Departamento remodelado en Chorrillos: 3 dorm., 2 baños, 72.9 m², piso 4 con balcón. Entrega inmediata."}
 ANUNCIO_UNIVERSO_2 = {"source_id": "120255706187320536", "source_type": "ad", "headline": "Todo claro desde el inicio",
