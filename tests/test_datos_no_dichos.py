@@ -23,8 +23,11 @@ def observacion(intent="property_search", **slots):
     return o
 
 
-def turno(historia, texto, o, modo="on"):
-    with mock.patch.dict(os.environ, {"CONVERSACION_IA": modo}):
+def turno(historia, texto, o, modo="on", anuncios=()):
+    # Sin anuncios recientes el bot no reconoce la unidad y sigue calificando (el camino que prueba este archivo);
+    # con anuncios envía la ficha (test_anuncio.py y el banco).
+    with mock.patch.dict(os.environ, {"CONVERSACION_IA": modo}), \
+            mock.patch.object(banco.InventarioFalso, "recent_ads", return_value=list(anuncios)):
         return banco.ejecutar({"historia": historia, "cliente": texto, "ia": o})
 
 
@@ -49,6 +52,18 @@ class AnuncioTest(unittest.TestCase):
                         self.assertNotIn("750", r.visible)
                         self.assertNotIn("me contaste", r.visible)
                         self.assertIn(PRESUPUESTO, r.visible)
+
+    def test_con_la_ficha_del_anuncio_tampoco_se_arrastra_nada(self):
+        """02/12: si el bot reconoce la unidad del anuncio, la búsqueda guarda solo lo del anuncio."""
+        historia = banco.historial("qualified", LINCE, "Ahora", "Con lo que me contaste tengo 4.")
+        for modo in ("on", "off"):
+            with self.subTest(modo=modo):
+                r = turno(historia, ANUNCIO, observacion("new_search", **ARRASTRE), modo, anuncios=[banco.ANUNCIO_UNIVERSO])
+                self.assertIn("UNIVERSO", r.visible)
+                for campo in SENSIBLES:
+                    self.assertIsNone(r.criterios.get(campo), campo)
+                self.assertEqual((r.criterios.get("districts"), r.criterios.get("bedrooms")), (["Chorrillos"], 3))
+                self.assertNotIn("750", r.visible)
 
     def test_toda_clasificacion_de_respuesta(self):
         historia = banco.historial("qualified", LINCE, "Ahora", "Con lo que me contaste tengo 4.")
