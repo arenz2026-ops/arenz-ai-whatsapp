@@ -146,7 +146,7 @@ class ConversacionConElAnuncioTest(unittest.TestCase):
                 self.assertIn("S/ 190", mantenimiento[0])
                 self.assertNotIn("295,000", mantenimiento[0], "el mantenimiento no es el precio")
                 self.assertIn("Bono MiVivienda", bono[0])
-                self.assertIn("amoblado virtual referencial", amoblado[0])
+                self.assertIn("No viene amoblado", amoblado[0])
                 self.assertIn("Av. Los Faisanes", cerca[0])
                 todo = "\n".join(m for _, bot in conversar(self.TURNOS, modo) for m in bot)
                 for pregunta in ("presupuesto", "tu nombre", "cómo piensas pagarlo", "para cuándo", "qué zona"):
@@ -173,6 +173,83 @@ class ConversacionConElAnuncioTest(unittest.TestCase):
         contexto = json.loads(payload["input"].split("Mensaje:")[0][len("Contexto: "):])
         self.assertIn("balcón", contexto["anuncio_que_vio_el_cliente"])
         self.assertIn("anuncio_que_vio_el_cliente", payload["instructions"])
+
+
+UNIVERSO_EN_CAMPANA = mock.patch.object(banco.InventarioFalso, "campanas", frozenset({"C2-D5ACE8F77103"}))
+
+
+class GuionDeCampanaTest(unittest.TestCase):
+    """03/12, campaña del Universo (crm_ad_campaigns): nombre -> ficha y fotos, sin estacionamiento -> ¿se adapta? ->
+    ¿para cuándo? -> ¿crédito o contado? -> visita. Solo para esta campaña; apagada, vuelve el flujo normal."""
+
+    def conversar(self, turnos, modo):
+        registros = []
+        original = Memoria.commit_work
+
+        def registrar(memoria, payload):
+            registros.append(payload)
+            return original(memoria, payload)
+        with UNIVERSO_EN_CAMPANA, mock.patch.object(Memoria, "commit_work", registrar):
+            return conversar(turnos, modo), registros
+
+    def test_guion_completo(self):
+        turnos = [(ANUNCIO, banco.ia("new_search", "", districts=["Chorrillos"], bedrooms=3)),
+                  ("Mayli", banco.ia("confirmation", "")),
+                  ("Viene amoblado?", banco.ia("general_question", "")),
+                  ("Si, me interesa", banco.ia("confirmation", "")),
+                  ("Lo antes posible", banco.ia("property_search", "")),
+                  ("Con crédito hipotecario", banco.ia("property_search", "")),
+                  ("Si", banco.ia("confirmation", "")),
+                  ("Si, el sábado", banco.ia("confirmation", ""))]
+        for modo in ("on", "off"):
+            with self.subTest(modo=modo):
+                salida, registros = self.conversar(turnos, modo)
+                bot = ["\n".join(mensajes) for _, mensajes in salida]
+                self.assertIn("¿me podrías indicar tu nombre?", bot[0])
+                self.assertNotIn("DEPARTAMENTO EN VENTA", bot[0])
+                self.assertIn("Mucho gusto, Mayli", bot[1])
+                self.assertIn("DEPARTAMENTO EN VENTA – UNIVERSO", bot[1])
+                self.assertIn("no tiene estacionamiento", bot[1])
+                self.assertTrue(salida[1][1][-1].endswith(app.CAMPAIGN_FIT_QUESTION), "la pregunta va al final, tras las fotos")
+                self.assertIn("No viene amoblado", bot[2])
+                self.assertTrue(bot[2].endswith(app.CAMPAIGN_FIT_QUESTION), "responde y retoma la pregunta pendiente")
+                self.assertIn(app.CAMPAIGN_TIMELINE_QUESTION, bot[3])
+                self.assertIn(app.CAMPAIGN_PAYMENT_QUESTION, bot[4])
+                self.assertIn("coordinemos una visita", bot[5])
+                self.assertIn("Registré tu solicitud de visita al departamento", bot[6])
+                self.assertIn("día y la hora", bot[7])
+                todo = "\n".join(bot)
+                self.assertNotIn("presupuesto", todo)
+                self.assertNotIn("C2-", todo)
+                visitas = [r["p_handoff"] for r in registros if r.get("p_handoff")]
+                self.assertEqual([(v["request_type"], v["property_reference"]) for v in visitas], [("visit", "C2-D5ACE8F77103")])
+                criterios = registros[-1]["p_search"]["state"]["criteria"]
+                self.assertEqual((criterios["purchase_timeline"], criterios["payment_method"]), ("Lo antes posible", "credito"))
+                self.assertEqual(registros[-1]["p_session"]["state"]["customer_name"], "Mayli")
+
+    def test_si_no_se_adapta_ofrece_buscar_otra_opcion(self):
+        turnos = [(ANUNCIO, banco.ia("new_search", "")), ("Ana", banco.ia("confirmation", "")),
+                  ("No, necesito cochera", banco.ia("property_search", "", parking_required=True))]
+        salida, registros = self.conversar(turnos, "on")
+        self.assertIn("otra opción", "\n".join(salida[2][1]))
+        self.assertNotIn("campaign", registros[-1]["p_session"]["state"], "fuera del guion, sigue el flujo normal")
+
+    def test_pregunta_en_cualquier_paso_y_retoma(self):
+        turnos = [(ANUNCIO, banco.ia("new_search", "")), ("Ana", banco.ia("confirmation", "")),
+                  ("Si", banco.ia("confirmation", "")), ("¿Cuánto es el mantenimiento?", banco.ia("general_question", ""))]
+        salida, _ = self.conversar(turnos, "off")
+        ultimo = "\n".join(salida[3][1])
+        self.assertIn("S/ 190", ultimo)
+        self.assertTrue(ultimo.endswith(app.CAMPAIGN_TIMELINE_QUESTION))
+
+    def test_con_la_campana_apagada_vuelve_el_flujo_normal(self):
+        salida = conversar([(ANUNCIO, banco.ia("new_search", ""))], "on")
+        self.assertIn("DEPARTAMENTO EN VENTA", "\n".join(salida[0][1]), "sin campaña, la ficha va de inmediato (#74)")
+
+    def test_pago(self):
+        for texto, valor in (("Con crédito hipotecario", "credito"), ("al contado", "contado"),
+                             ("parte con mis ahorros y parte crédito", "mixto"), ("aún lo estoy evaluando", "por_definir")):
+            self.assertEqual(app.campaign_payment(texto, {}), valor, texto)
 
 
 class DatosDeLaTarjetaTest(unittest.TestCase):

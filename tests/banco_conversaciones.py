@@ -124,6 +124,11 @@ class InventarioFalso:
     def unit_item(self, reference):
         return POR_REFERENCIA.get(reference)
 
+    campanas = frozenset()  # unidades con campaña activa (crm_ad_campaigns); vacío = flujo normal de anuncios
+
+    def campaign_active(self, reference):
+        return reference in self.campanas
+
     def ad_facts(self, reference):
         return list(AVISOS.get(reference, []))
 
@@ -418,6 +423,7 @@ H_PREGUNTA_FUTURA = historial("qualified", {**CRITERIOS_PL, "delivery_preference
 H_VISITA = historial("property_detail", CRITERIOS_CHORRILLOS, "Sí", MAS_FOTOS_UNIVERSO, "No", VISITA_UNIVERSO)
 # Lo que ARENZ aprobó de los anuncios del Universo (inventory_ad_facts, 02/12).
 AVISOS = {"C2-D5ACE8F77103": [
+    "No viene amoblado.\nNo tiene estacionamiento.",
     "Depa remodelado de 3 dormitorios en Chorrillos, Urb. La Campiña (Jr. Universo).\nPrecio: S/ 285,000.\nPiso 4, 72.90 m².\n"
     "Sala comedor con balcón.\n3 dormitorios amplios.\nCocina cerrada y con muebles.\n2 baños, remodelado y listo para mudarse.\n"
     "Lavandería con gas natural instalado.\nCondominio con áreas verdes y juegos para niños.\nApto para Bono MiVivienda y fondo AFP.\n"
