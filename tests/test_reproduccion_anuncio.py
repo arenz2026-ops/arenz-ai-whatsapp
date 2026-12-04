@@ -259,6 +259,20 @@ class GuionDeCampanaTest(unittest.TestCase):
         salida, _ = self.conversar(turnos("Por S/ 285,000 es una gran oportunidad"), "on")
         self.assertEqual("\n".join(salida[2][1]), f"¡Qué bueno, Ana! 😊 {app.CAMPAIGN_TIMELINE_QUESTION}")
 
+    def test_busca_alquiler(self):
+        """04/12 (…3548): pidió alquiler dos veces; el bot dijo que lo confirmaba un asesor y lo calificó como compra."""
+        for modo in ("on", "off"):
+            with self.subTest(modo=modo):
+                turnos = [(ANUNCIO, banco.ia("new_search", "")), ("Buen día habrá alguno en alquiler?", banco.ia("general_question", "")),
+                          ("Deseo de 3 dormitorios", banco.ia("property_search", "", bedrooms=3))]
+                salida, registros = self.conversar(turnos, modo)
+                alquiler = "\n".join(salida[1][1])
+                self.assertIn("solo para venta", alquiler)
+                self.assertNotIn("DEPARTAMENTO EN VENTA", alquiler)
+                self.assertNotIn("confirma un asesor", alquiler)
+                self.assertEqual(registros[1]["p_session"]["stage"], "awaiting_customer")
+                self.assertNotIn("presupuesto", "\n".join(m for _, b in salida for m in b))
+
     def test_pago(self):
         for texto, valor in (("Con crédito hipotecario", "credito"), ("al contado", "contado"),
                              ("parte con mis ahorros y parte crédito", "mixto"), ("aún lo estoy evaluando", "por_definir")):

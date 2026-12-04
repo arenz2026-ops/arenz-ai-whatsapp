@@ -4035,6 +4035,12 @@ def campaign_answer(item, previous, text, observation):
     return natural or f"Ese detalle te lo confirma un asesor de {COMMERCIAL_BRAND}."
 
 
+CAMPAIGN_RENT = re.compile(r"alquil|\balquiler|arriend|\brent(?:a|ar)\b|para vivir alquilad", re.IGNORECASE)
+CAMPAIGN_RENT_REPLY = ("Te cuento que este departamento es solo para venta 😊 Por ahora en {brand} trabajamos únicamente "
+                       "departamentos en venta, no tenemos alquileres. Si más adelante te interesa comprar, escríbeme por "
+                       "aquí y con gusto te ayudo 🏡")
+
+
 def campaign_lead(observation, previous, default):
     """Reacción breve a lo que dijo el cliente antes de la siguiente pregunta: la frase de la IA si es válida (sin cifras
     ni promesas), si no la del guion. Así el lead conversa con alguien que lo escucha, no con un formulario."""
@@ -4048,6 +4054,12 @@ def campaign_turn(sender, previous, text, observation, store, campaign):
     name = customer_name(previous)
     if is_new_search_request(text):
         return None
+    # 04/12 (…3548): "¿Habrá en alquiler?" recibió "lo confirma un asesor" y luego una calificación como compra
+    # ("hasta S/ 1,400"). El inventario es solo de venta: se dice claro y se cierra sin seguir calificando.
+    slots = (observation or {}).get("slot_updates") if isinstance(observation, dict) else None
+    if CAMPAIGN_RENT.search(text or "") or (isinstance(slots, dict) and slots.get("operation") == "alquiler"):
+        return campaign_result(previous, text, observation, reference, "done", CAMPAIGN_RENT_REPLY.format(brand=COMMERCIAL_BRAND),
+                               "awaiting_customer", f"Lead de la campaña {reference}: busca alquiler; solo hay venta.")
     if step == "name":
         said = name_from_text(text, asked=True)
         said = said if said and len((text or "").split()) <= 5 else None
