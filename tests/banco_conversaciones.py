@@ -694,6 +694,15 @@ CASOS = [
                             "¿Me podrías indicar tu nombre?"),
          ia=ia("change_criteria", "", [{"field": "districts", "action": "UPDATE", "values": ["Surco"]}], True, districts=["Surco"]),
          espera=[E("sin ficha del Universo", lambda r, c: "UNIVERSO" not in r.visible)]),
+    # 03/12 (…4062): una pregunta tras la invitación a la visita llegó como rechaza y el bot cerró la conversación.
+    dict(id="real_0312_piso_e_hipoteca_no_es_rechazo", grupo="anuncio", real=True,
+         cliente="En que piso esta?? Y esta libre de hipoteca y gravamen??",
+         historia=historial("property_detail", {"districts": ["Chorrillos"], "operation": "compra", "property_type": "departamento"},
+                            "Acepta bono?", "Sí 😊 Es apto para Bono MiVivienda y fondo AFP. ¿Quieres que coordinemos una visita "
+                            "para que lo conozcas? 😊\nRef. C2-D5ACE8F77103"),
+         ia=ia("general_question", ""),
+         espera=[NO_CIERRA, NO_DERIVA, contiene("piso 4"), contiene("partida registral"), no_contiene("no te contactará"),
+                 no_contiene("72.90 m², 3 dormitorios"), no_contiene("Bono")]),
     dict(id="anuncio_que_no_coincide_con_una_unidad", grupo="anuncio",
          cliente="Hola, vengo del anuncio", historia=None,
          referral={"source_id": "1", "source_type": "ad", "headline": "Depas en Chorrillos", "body": "Desde 2 dormitorios."},
@@ -851,6 +860,7 @@ CLASES = {
     "real_0112_llega_del_anuncio_recibe_la_ficha": ("otra",),  # lo que devolvió la IA real
     "real_0112_anuncio_tras_pedir_el_nombre": ("otra",),
     "anuncio_que_no_coincide_con_una_unidad": ("otra",),
+    "real_0312_piso_e_hipoteca_no_es_rechazo": ("rechaza",),  # lo que devolvió la IA real
     "real_0212_anuncio_sin_etiqueta": ("otra",),  # lo que devolvió la IA real
     "real_0212_nombre_tras_anuncio_sin_etiqueta": ("otra",),
     "real_0212_costo_antiguedad_tras_anuncio": ("otra",),
