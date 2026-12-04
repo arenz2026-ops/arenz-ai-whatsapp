@@ -246,6 +246,19 @@ class GuionDeCampanaTest(unittest.TestCase):
         salida = conversar([(ANUNCIO, banco.ia("new_search", ""))], "on")
         self.assertIn("DEPARTAMENTO EN VENTA", "\n".join(salida[0][1]), "sin campaña, la ficha va de inmediato (#74)")
 
+    def test_reacciona_a_lo_que_dice_el_cliente(self):
+        """Con IA, antes de la siguiente pregunta va la reacción de la IA a lo que dijo; si trae cifras, la del guion."""
+        def turnos(frase):
+            si = banco.ia("confirmation", "")
+            si["frase_puente"] = frase
+            return [(ANUNCIO, banco.ia("new_search", "")), ("Ana", banco.ia("confirmation", "")),
+                    ("Sí, justo buscamos 3 dormitorios para mis hijos", si)]
+        salida, _ = self.conversar(turnos("¡Qué bien, es ideal para tu familia! 😊"), "on")
+        self.assertEqual("\n".join(salida[2][1]),
+                         f"¡Qué bien, es ideal para tu familia! 😊 {app.CAMPAIGN_TIMELINE_QUESTION}")
+        salida, _ = self.conversar(turnos("Por S/ 285,000 es una gran oportunidad"), "on")
+        self.assertEqual("\n".join(salida[2][1]), f"¡Qué bueno, Ana! 😊 {app.CAMPAIGN_TIMELINE_QUESTION}")
+
     def test_pago(self):
         for texto, valor in (("Con crédito hipotecario", "credito"), ("al contado", "contado"),
                              ("parte con mis ahorros y parte crédito", "mixto"), ("aún lo estoy evaluando", "por_definir")):

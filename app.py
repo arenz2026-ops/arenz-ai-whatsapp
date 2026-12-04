@@ -3995,6 +3995,13 @@ def campaign_answer(item, previous, text, observation):
     return natural or f"Ese detalle te lo confirma un asesor de {COMMERCIAL_BRAND}."
 
 
+def campaign_lead(observation, previous, default):
+    """Reacción breve a lo que dijo el cliente antes de la siguiente pregunta: la frase de la IA si es válida (sin cifras
+    ni promesas), si no la del guion. Así el lead conversa con alguien que lo escucha, no con un formulario."""
+    phrase = bridge_phrase(observation, previous) if conversacion_ia_activa() else None
+    return phrase or default
+
+
 def campaign_turn(sender, previous, text, observation, store, campaign):
     """Un paso del guion de campaña; None si el cliente se sale del guion (otra búsqueda), y sigue el flujo normal."""
     reference, step = campaign["ref"], campaign.get("step")
@@ -4021,14 +4028,14 @@ def campaign_turn(sender, previous, text, observation, store, campaign):
                      "opción que se adapte mejor.")
             return campaign_result(previous, text, observation, reference, "done", reply, "qualification",
                                    f"Lead de la campaña {reference}: el departamento no se adapta; se ofrece otra búsqueda.")
-        reply = f"¡Qué bueno{', ' + name if name else ''}! 😊 {CAMPAIGN_TIMELINE_QUESTION}"
+        reply = f"{campaign_lead(observation, previous, f'¡Qué bueno' + (', ' + name if name else '') + '! 😊')} {CAMPAIGN_TIMELINE_QUESTION}"
         return campaign_result(previous, text, observation, reference, "timeline", reply, "property_detail",
                                f"Lead de la campaña {reference}: el departamento se adapta.")
     if step == "timeline":
         slots = (observation or {}).get("slot_updates") if isinstance(observation, dict) else None
         when = (slots or {}).get("purchase_timeline") if isinstance(slots, dict) else None
         when = when if isinstance(when, str) and when.strip() else (text or "").strip()[:80]
-        reply = f"Perfecto 👍 {CAMPAIGN_PAYMENT_QUESTION}"
+        reply = f"{campaign_lead(observation, previous, 'Perfecto 👍')} {CAMPAIGN_PAYMENT_QUESTION}"
         return campaign_result(previous, text, observation, reference, "payment", reply, "property_detail",
                                f"Lead de la campaña {reference}: lo necesita para {when}.", {"purchase_timeline": when})
     if step == "payment":
@@ -4036,7 +4043,8 @@ def campaign_turn(sender, previous, text, observation, store, campaign):
         updates = {"payment_method": payment}
         if payment in ("credito", "mixto"):
             updates["credit_status"] = "por_evaluar"
-        reply = (f"Gracias{', ' + name if name else ''} 😊 Con esto un asesor de {COMMERCIAL_BRAND} puede ayudarte mejor. "
+        thanks = campaign_lead(observation, previous, f"Gracias{', ' + name if name else ''} 😊")
+        reply = (f"{thanks} Con esto un asesor de {COMMERCIAL_BRAND} puede ayudarte mejor. "
                  f"¿Quieres que {VISIT_OFFER} para que conozcas el departamento?")
         return campaign_result(previous, text, observation, reference, "after", reply, "property_detail",
                                f"Lead de la campaña {reference}: pago {payment}; se ofrece la visita.", updates)

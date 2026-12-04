@@ -66,6 +66,26 @@ class MensajeTest(unittest.TestCase):
         self.assertIsNone(followups.followup_message(banco.historial("qualified", {}, "hola", app.INTRODUCTION)))
 
 
+class CampanaTest(unittest.TestCase):
+    """03/12: el lead de la campaña que deja de responder recibe un mensaje que retoma la pregunta pendiente."""
+
+    def test_sin_nombre_aun(self):
+        previous = {"stage": "qualification", "state": {"campaign": {"ref": "C2-D5ACE8F77103", "step": "name"}}}
+        texto, guardado = followups.followup_message(previous)
+        self.assertIn("tu nombre", texto)
+        self.assertNotIn("C2-", texto)
+
+    def test_retoma_la_pregunta_pendiente(self):
+        for paso, pregunta in app.CAMPAIGN_STEP_QUESTIONS.items():
+            previous = con_nombre(banco.historial("property_detail", {}, "Sí", "Perfecto 👍 " + pregunta), "Mayli")
+            previous["state"]["campaign"] = {"ref": "C2-D5ACE8F77103", "step": paso}
+            texto, guardado = followups.followup_message(previous)
+            self.assertTrue(texto.startswith("Hola Mayli"), paso)
+            self.assertTrue(texto.endswith(pregunta), paso)
+            self.assertIn("Ref. C2-D5ACE8F77103", guardado, "la referencia queda en la memoria, no en el mensaje")
+            self.assertNotIn("C2-", texto)
+
+
 class EnvioTest(unittest.TestCase):
     def setUp(self):
         self.previous = banco.historial("qualified", banco.CRITERIOS_PL, "sí", banco.LISTADO_PL)
@@ -109,10 +129,24 @@ class EnvioTest(unittest.TestCase):
             followups.FollowupStore(memoria).due_sessions(AHORA, followups.settings())
         consulta = get.call_args_list[0]  # la segunda lectura es la de decisiones del CRM
         params = dict((k, v) for k, v in consulta.kwargs["params"] if k != "updated_at")
-        self.assertEqual(params["stage"], "in.(qualified,property_detail)")
+        # La etapa de calificación entra solo para leads de campaña (is_due); los demás siguen con listado o ficha.
+        self.assertEqual(params["stage"], "in.(property_detail,qualification,qualified)")
         ventana = [v for k, v in consulta.kwargs["params"] if k == "updated_at"]
-        self.assertEqual(ventana, [f"lt.{(AHORA - timedelta(hours=20)).isoformat()}",
+        self.assertEqual(ventana, [f"lt.{(AHORA - timedelta(hours=1)).isoformat()}",
                                    f"gt.{(AHORA - timedelta(hours=23.5)).isoformat()}"])
+
+    def test_cuando_corresponde(self):
+        config = followups.settings()
+        campana = {"campaign": {"ref": "C2-D5ACE8F77103", "step": "fit"}}
+        casos = [(sesion("property_detail", 2, **campana), True, "campaña: tras 1 h"),
+                 (sesion("qualification", 2, campaign={"ref": "C2-D5ACE8F77103", "step": "name"}), True, "campaña: solo el nombre"),
+                 (sesion("property_detail", 0.5, **campana), False, "campaña: antes de 1 h"),
+                 (sesion("property_detail", 2), False, "ficha normal: antes de 20 h"),
+                 (sesion("property_detail", 21), True, "ficha normal: tras 20 h"),
+                 (sesion("qualification", 21), False, "calificación normal: nunca"),
+                 (sesion("property_detail", 2, campaign={"ref": "C2-D5ACE8F77103", "step": "done"}), False, "guion terminado")]
+        for s, esperado, motivo in casos:
+            self.assertEqual(followups.is_due(s, AHORA, config), esperado, motivo)
 
     def test_la_marca_exige_que_el_cliente_no_haya_escrito(self):
         memoria = mock.Mock(url="https://x.supabase.co", headers={})
