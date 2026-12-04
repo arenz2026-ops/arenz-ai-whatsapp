@@ -414,20 +414,34 @@ def data_deletion():
     return redirect(PRIVACY_URL + "#derechos", code=302)
 
 
+def supabase_cron_token_valid(memory, given):
+    """La clave con la que Supabase (pg_cron, cada 10 min) llama al seguimiento: vive solo en su bóveda (vault) y se
+    valida con una función que solo puede usar la clave de servicio. 04/12: GitHub Actions corría la tarea "cada hora"
+    unas dos veces al día y ningún seguimiento llegó a salir."""
+    if not memory or not given or len(given) < 32:
+        return False
+    try:
+        return memory.rpc("followups_cron_token_valid", {"p_token": given}) is True
+    except (requests.RequestException, ValueError):
+        logger.warning("Supabase cron token check unavailable")
+        return False
+
+
 @app.route("/tareas/seguimientos", methods=["POST"])
 def run_followups_task():
-    """Seguimiento automático, llamado cada hora por .github/workflows/seguimientos.yml (costo 0).
+    """Seguimiento automático, llamado cada 10 min por Supabase (pg_cron, sql/seguimiento_cron.sql) y como respaldo por
+    .github/workflows/seguimientos.yml. Costo 0.
 
-    Protegido con CRON_TOKEN (cabecera X-Cron-Token). No envía nada si SEGUIMIENTO_AUTOMATICO no es 'on'.
+    Protegido con X-Cron-Token: CRON_TOKEN de Render o la clave de la bóveda de Supabase. No envía nada si
+    SEGUIMIENTO_AUTOMATICO no es 'on'.
     """
-    token = os.getenv("CRON_TOKEN", "")
-    if not token:
-        return jsonify({"status": "not_configured"}), 503
-    if not hmac.compare_digest(request.headers.get("X-Cron-Token", ""), token):
-        return jsonify({"status": "forbidden"}), 403
+    token, given = os.getenv("CRON_TOKEN", ""), request.headers.get("X-Cron-Token", "")
+    memory = get_conversation_memory_store()
+    valid = bool(token and given and hmac.compare_digest(given, token)) or supabase_cron_token_valid(memory, given)
+    if not valid:
+        return (jsonify({"status": "not_configured"}), 503) if not token and not memory else (jsonify({"status": "forbidden"}), 403)
     if os.getenv("SEGUIMIENTO_AUTOMATICO", "off").strip().lower() != "on":
         return jsonify({"status": "off"}), 200
-    memory = get_conversation_memory_store()
     if not memory:
         return jsonify({"status": "no_memory"}), 503
     import followups  # followups importa app: se carga aquí para evitar el ciclo

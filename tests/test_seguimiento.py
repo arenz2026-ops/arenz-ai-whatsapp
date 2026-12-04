@@ -184,6 +184,26 @@ class TareaProgramadaTest(unittest.TestCase):
             self.assertEqual(self.llamar(CRON_TOKEN="").status_code, 503)
         run.assert_not_called()
 
+    def test_clave_de_supabase(self):
+        """pg_cron llama con la clave de la bóveda; el bot la valida con una función de Supabase."""
+        clave = "k" * 64
+        memoria = mock.Mock()
+        memoria.rpc.side_effect = lambda nombre, datos: nombre == "followups_cron_token_valid" and datos["p_token"] == clave
+        with mock.patch.object(app, "get_conversation_memory_store", return_value=memoria), \
+                mock.patch.object(followups, "run", return_value=[]) as run:
+            self.assertEqual(self.llamar(clave, CRON_TOKEN="").status_code, 200)
+            self.assertEqual(self.llamar("x" * 64, CRON_TOKEN="").status_code, 403)
+            self.assertEqual(self.llamar("corta", CRON_TOKEN="").status_code, 403)
+        self.assertEqual(run.call_count, 1)
+
+    def test_supabase_caido_no_abre_la_puerta(self):
+        memoria = mock.Mock()
+        memoria.rpc.side_effect = app.requests.ConnectionError
+        with mock.patch.object(app, "get_conversation_memory_store", return_value=memoria), \
+                mock.patch.object(followups, "run") as run:
+            self.assertEqual(self.llamar("k" * 64, CRON_TOKEN="").status_code, 403)
+        run.assert_not_called()
+
     def test_apagado_no_envia(self):
         with mock.patch.object(followups, "run") as run:
             self.assertEqual(self.llamar(SEGUIMIENTO_AUTOMATICO="off").get_json(), {"status": "off"})
