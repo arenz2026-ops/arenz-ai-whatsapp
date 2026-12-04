@@ -652,8 +652,13 @@ function fiveFilters(c, p){
   const cuando = [cap(c.purchase_timeline||""), entrega].filter(Boolean).join(" · ");
   return [["Qué", que], ["Dónde", donde], ["Cuánto", cuanto], ["Cómo", como], ["Cuándo", cuando]];
 }
+/* El bot guarda "Ref. C2-…" como memoria de la unidad; el cliente nunca lo ve por WhatsApp. Aquí tampoco se muestra,
+   para que el equipo pueda copiar el texto tal como le llegó al cliente (03/12). */
+function sinRef(text){
+  return String(text||"").replace(/^[ \t]*Ref\.[ \t]*C2-[A-Za-z0-9-]+[ \t]*$/gim,"").replace(/\n{3,}/g,"\n\n").trim();
+}
 function chatHTML(msgs){
-  return (msgs||[]).map(m=>`<div class="bubble ${m.dir==="inbound"?"in":"out"} ${m.human?"human":""}"><span class="who">${m.dir==="inbound"?"Cliente":m.human?"Equipo CREENZIA":m.followup?"Bot · recordatorio":"Bot"}</span>${esc(m.text)}<time>${fmtDate(m.at)}</time></div>`).join("") || '<div class="empty">Sin mensajes.</div>';
+  return (msgs||[]).map(m=>`<div class="bubble ${m.dir==="inbound"?"in":"out"} ${m.human?"human":""}"><span class="who">${m.dir==="inbound"?"Cliente":m.human?"Equipo CREENZIA":m.followup?"Bot · recordatorio":"Bot"}</span>${esc(m.dir==="inbound"?m.text:sinRef(m.text))}<time>${fmtDate(m.at)}</time></div>`).join("") || '<div class="empty">Sin mensajes.</div>';
 }
 /* Conversación en vivo: mientras la ficha está abierta, trae los mensajes nuevos cada 8 segundos. */
 function chatKey(msgs){ const m = (msgs||[]).at(-1); return (msgs||[]).length + "|" + (m ? m.at : ""); }

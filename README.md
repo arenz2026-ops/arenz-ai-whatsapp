@@ -231,6 +231,10 @@ No contactar, importación fallida, carga incompleta, reactivación, descarte de
 - `inventory_ad_facts` guarda lo que dice cada anuncio, aprobado por ARENZ (una línea por dato). El bot lo usa para
   responder (mantenimiento, Bono MiVivienda/AFP, piso, amoblado virtual, cercanías…), lo da a la IA como información que
   el lead ya vio y lo usa en la ficha. Ver `sql/inventory_ad_facts.sql`.
+- **Campañas con guion** (`crm_ad_campaigns`): el lead del anuncio de una unidad con campaña activa sigue el guion
+  nombre → ficha y fotos (precisando si no tiene estacionamiento) → ¿se adapta a lo que necesitas? → ¿para cuándo? →
+  ¿crédito o contado? → visita. Las preguntas sobre la unidad se responden en cualquier paso y se retoma el guion. Plazo
+  y pago quedan en la búsqueda para el asesor. `active = false` vuelve al flujo normal. Ver `sql/crm_ad_campaigns.sql`.
 
 ## Seguimiento automático
 

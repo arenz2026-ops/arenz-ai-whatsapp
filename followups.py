@@ -24,6 +24,9 @@ logger = logging.getLogger("arenz.followups")
 
 LIMA = timezone(timedelta(hours=-5))
 FOLLOWUP_STAGES = ("qualified", "property_detail")
+# Leads de una campaña de anuncios (app.campaign_state) que dejan de responder a mitad del guion: se les escribe antes
+# (SEGUIMIENTO_CAMPANA_HORAS, 1 h por defecto) retomando la pregunta pendiente, también si solo se les pidió el nombre.
+CAMPAIGN_STAGES = ("qualification", "property_detail")
 WHATSAPP_WINDOW_HOURS = 23.5  # margen bajo las 24 h de la ventana de atención de WhatsApp
 LISTING_MARK = "Responde con el número de la opción"
 VISIT_QUESTION = "¿Quieres que coordinemos una visita al departamento?"
@@ -35,7 +38,7 @@ def settings():
             return float(os.getenv(key, default))
         except ValueError:
             return float(default)
-    return {"after_hours": number("SEGUIMIENTO_HORAS", "20"),
+    return {"after_hours": number("SEGUIMIENTO_HORAS", "20"), "campaign_hours": number("SEGUIMIENTO_CAMPANA_HORAS", "1"),
             "start_hour": int(number("SEGUIMIENTO_DESDE", "9")), "end_hour": int(number("SEGUIMIENTO_HASTA", "20"))}
 
 
@@ -65,6 +68,15 @@ def followup_message(previous):
     me = f"Soy {app.ASSISTANT_NAME}, de {app.COMMERCIAL_BRAND}."
     last = app.last_bot_message(previous)
     references = app.latest_presented_references(previous)
+    campaign = app.campaign_state(previous)
+    if campaign and campaign.get("step") == "name":
+        text = (f"{hello} {me}\n\nTe escribo por el departamento del anuncio que viste. ¿Me dices tu nombre y te comparto "
+                "toda la información con fotos? 🏡")
+        return text, text
+    if campaign and campaign.get("step") in app.CAMPAIGN_STEP_QUESTIONS:
+        question = app.CAMPAIGN_STEP_QUESTIONS[campaign["step"]]
+        text = f"{hello} {me}\n\nQuería saber qué te pareció el departamento del anuncio que te compartí. {question}"
+        return text, text + app.photo_reference_marker(campaign["ref"])
     if LISTING_MARK in last or (len(references) > 1 and (previous or {}).get("stage") == "qualified"):
         districts = (app.conversation_state(previous) or {}).get("districts") or []
         where = f" en {', '.join(districts[:-1])} y {districts[-1]}" if len(districts) > 1 else (f" en {districts[0]}" if districts else "")
@@ -79,6 +91,17 @@ def followup_message(previous):
     return None
 
 
+def is_due(session, now, config):
+    """Lead de campaña a mitad del guion: tras campaign_hours. Los demás: listado o ficha, tras after_hours."""
+    updated = _parse(session.get("updated_at"))
+    if not updated:
+        return False
+    hours = (now - updated).total_seconds() / 3600
+    if app.campaign_state({"state": session.get("state")}) and session.get("stage") in CAMPAIGN_STAGES:
+        return hours >= config["campaign_hours"]
+    return session.get("stage") in FOLLOWUP_STAGES and hours >= config["after_hours"]
+
+
 class FollowupStore:
     """Lecturas y escrituras de Supabase que necesita el seguimiento (fuera del flujo del webhook)."""
 
@@ -87,16 +110,19 @@ class FollowupStore:
         self.url, self.headers = memory.url, memory.headers
 
     def due_sessions(self, now, config):
-        newest = (now - timedelta(hours=config["after_hours"])).isoformat()
+        soonest = min(config["after_hours"], config["campaign_hours"])
+        newest = (now - timedelta(hours=soonest)).isoformat()
         oldest = (now - timedelta(hours=WHATSAPP_WINDOW_HOURS)).isoformat()
+        stages = sorted(set(FOLLOWUP_STAGES) | set(CAMPAIGN_STAGES))
         response = requests.get(f"{self.url}/rest/v1/conversation_sessions", headers=self.headers, timeout=10, params=[
-            ("select", "phone,stage,state,summary,updated_at"), ("stage", f"in.({','.join(FOLLOWUP_STAGES)})"),
+            ("select", "phone,stage,state,summary,updated_at"), ("stage", f"in.({','.join(stages)})"),
             ("updated_at", f"lt.{newest}"), ("updated_at", f"gt.{oldest}")])
         response.raise_for_status()
         blocked = self.blocked_phones()
         if blocked is None:
             return []  # sin saber qué marcó el equipo en el CRM, no se escribe a nadie
-        return [row for row in response.json() if not already_followed(row) and row.get("phone") not in blocked]
+        return [row for row in response.json() if not already_followed(row) and row.get("phone") not in blocked
+                and is_due(row, now, config)]
 
     def blocked_phones(self):
         """Números marcados en el CRM CREENZIA con «No hacer seguimiento» o con el bot en pausa. None si no se pudo leer."""

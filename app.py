@@ -1497,6 +1497,13 @@ class InventoryStore:
         media = self._approved_media([row["property_id"]]).get(row["property_id"], [])
         return {"property": row, "public": public_property_snapshot(row, media), "delivery": property_delivery(row)}
 
+    def campaign_active(self, reference):
+        """True si la unidad tiene una campaña de anuncios activa (crm_ad_campaigns): su lead sigue el guion de campaña."""
+        response = requests.get(f"{self.url}/rest/v1/crm_ad_campaigns", headers=self.headers, timeout=10,
+                                params={"select": "public_reference", "public_reference": f"eq.{reference}", "active": "eq.true"})
+        response.raise_for_status()
+        return bool(response.json())
+
     def ad_facts(self, reference):
         """Textos de los anuncios activos de la unidad (inventory_ad_facts), aprobados por ARENZ."""
         response = requests.get(f"{self.url}/rest/v1/inventory_ad_facts", headers=self.headers, timeout=10,
@@ -1743,6 +1750,7 @@ AD_FACT_TOPICS = (
     (r"manten", r"manten"),
     (r"bono|mi\s*vivienda|\bafp\b|cr[eé]dito|financ|hipotec|pr[eé]stamo|\bbanco", r"mi\s*vivienda|\bafp\b"),
     (r"amobl|amuebl|mueble|equipad", r"amoblado|muebles"),
+    (r"cocher|estacionamiento|parking|garaje", r"estacionamiento"),
     (r"\bpiso\b|\bnivel\b", r"\bpiso\b"),
     (r"cocina", r"cocina"),
     (r"balc[oó]n|terraza|\bsala\b", r"balc[oó]n"),
@@ -2673,6 +2681,10 @@ def commit_consistent_turn(memory, claim_token, sender, message_id, inbound, out
         prior_state.get("ad_text") if isinstance(prior_state, dict) else None)
     if ad_text:
         session_state["ad_text"] = ad_text
+    campaign = search_state["campaign"] if "campaign" in search_state else (
+        prior_state.get("campaign") if isinstance(prior_state, dict) else None)
+    if isinstance(campaign, dict) and campaign.get("step") != "done":
+        session_state["campaign"] = campaign
     turns = (recent_conversation_turns(previous) + [{"direction": "user", "content": inbound},
                                                     {"direction": "assistant", "content": outbound}])[-4:]
     if not active_id:
@@ -3842,6 +3854,224 @@ def ad_turn(sender, previous, text, observation, store, row):
             "inventory_matches": None, "inventory_cutoff": None}
 
 
+# ---------------------------------------------------------------- guion de campaña (03/12, Universo Chorrillos)
+# El lead de una campaña activa (crm_ad_campaigns) sigue un guion pedido por ARENZ: nombre -> ficha y fotos, precisando
+# que no tiene estacionamiento -> ¿se adapta a lo que necesitas? -> ¿para cuándo? -> ¿crédito o contado? -> visita.
+# Las preguntas sobre la unidad se responden en cualquier paso y luego se retoma la pregunta pendiente.
+# Con la campaña apagada (active = false) el lead vuelve al flujo normal de anuncios.
+CAMPAIGN_NAME_QUESTION = "Antes de enviarte la información, ¿me podrías indicar tu nombre?"
+CAMPAIGN_FIT_QUESTION = "¿Las características del departamento se adaptan a lo que necesitas?"
+CAMPAIGN_TIMELINE_QUESTION = "¿Para cuándo necesitas el departamento?"
+CAMPAIGN_PAYMENT_QUESTION = "¿La compra la harías con crédito hipotecario o al contado?"
+CAMPAIGN_STEP_QUESTIONS = {"fit": CAMPAIGN_FIT_QUESTION, "timeline": CAMPAIGN_TIMELINE_QUESTION, "payment": CAMPAIGN_PAYMENT_QUESTION}
+CAMPAIGN_PARKING_NOTE = "🚗 Te comento que el departamento no tiene estacionamiento."
+CAMPAIGN_FIT_YES = re.compile(r"\b(?:s[ií]|claro|me (?:gusta|interesa|sirve|encanta|parece bien)|se adapta|perfecto|excelente|"
+                              r"genial|bien|me acomoda|justo|exacto|correcto|de acuerdo|dale|ok)\b", re.IGNORECASE)
+CAMPAIGN_FIT_NO = re.compile(r"^(?:no\b|nop\b|nel\b)|no (?:se adapta|me (?:sirve|interesa|gusta|convence|acomoda))|"
+                             r"necesito (?:cochera|estacionamiento|m[aá]s|otro)|muy (?:peque|chico|caro)|busco otr", re.IGNORECASE)
+CAMPAIGN_CREDIT = re.compile(r"cr[eé]dit|hipotec|banco|financ|pr[eé]stamo|mi\s*vivienda|\bbono\b|\bafp\b", re.IGNORECASE)
+CAMPAIGN_CASH = re.compile(r"contado|efectivo|\bcash\b|ahorros?\b|recursos propios|dinero propio|al toque", re.IGNORECASE)
+CAMPAIGN_UNDECIDED = re.compile(r"evalu|no s[eé]\b|todav[ií]a|a[uú]n no|por definir|depende|viendo", re.IGNORECASE)
+
+
+def campaign_state(previous):
+    state = (previous or {}).get("state") if isinstance(previous, dict) else None
+    campaign = state.get("campaign") if isinstance(state, dict) else None
+    return campaign if isinstance(campaign, dict) and campaign.get("ref") and campaign.get("step") != "done" else None
+
+
+def campaign_is_active(store, reference):
+    try:
+        return bool(store and reference and store.campaign_active(reference))
+    except (requests.RequestException, ValueError, AttributeError):
+        logger.warning("Campaign state unavailable")
+        return False
+
+
+def campaign_payment(text, observation):
+    slots = (observation or {}).get("slot_updates") if isinstance(observation, dict) else None
+    from_ai = slots.get("payment_method") if isinstance(slots, dict) else None
+    credit, cash = CAMPAIGN_CREDIT.search(text or ""), CAMPAIGN_CASH.search(text or "")
+    if credit and cash:
+        return "mixto"
+    if credit:
+        return "credito"
+    if cash:
+        return "contado"
+    if from_ai in ("contado", "credito", "mixto"):
+        return from_ai
+    return "por_definir"
+
+
+def campaign_result(previous, text, observation, reference, step, reply, stage, summary, updates=None, plan=None, **state):
+    """El turno de campaña: búsqueda con los datos del anuncio y lo respondido, y el paso del guion en la sesión."""
+    neutral = {**(observation or {}), "intent": "confirmation", "slot_updates": {}, "criteria_actions": [],
+               "criteria_change": False, "handoff": False}
+    turn_state, criteria = search_state_for_turn(previous, neutral, text)
+    criteria = {**criteria, **(updates or {})}
+    if turn_state.get("active_search_id"):
+        searches = dict(turn_state["searches"])
+        searches[turn_state["active_search_id"]] = {**searches[turn_state["active_search_id"]], "criteria": criteria}
+        turn_state = {**turn_state, "searches": searches}
+    turn_state = {**turn_state, **state, "campaign": {"ref": reference, "step": step}, "ad_text": ""}
+    if plan is None:
+        stored = reply + (photo_reference_marker(reference) if stage in ("property_detail", "handoff") else "")
+        plan = {"stored": stored, "text": reply, "photos": []}
+    return {"observation": observation, "search_state": turn_state, "criteria": criteria, "stage": stage,
+            "summary": summary, "plan": plan, "inventory_matches": None, "inventory_cutoff": None}
+
+
+def campaign_start(sender, previous, text, observation, store, row):
+    """Primer mensaje del lead de campaña: saludo y nombre (o la ficha si ya se conoce el nombre)."""
+    reference = row["public_reference"]
+    criteria = {"operation": row.get("operation") or "compra", "property_type": row.get("property_type") or "departamento",
+                "districts": [row["district"]], "bedrooms": row.get("bedrooms")}
+    observation = {**(observation or {}), "intent": "new_search", "slot_updates": {**criteria}, "criteria_actions": [],
+                   "criteria_change": True, "handoff": False}
+    turn_state, _ = search_state_for_turn(previous, observation, text)
+    if turn_state.get("active_search_id"):
+        searches = dict(turn_state["searches"])
+        searches[turn_state["active_search_id"]] = {**searches[turn_state["active_search_id"]],
+                                                    "criteria": {k: v for k, v in criteria.items() if v}}
+        turn_state = {**turn_state, "searches": searches}
+    previous_now = {**(previous or {}), "state": turn_state}
+    name = customer_name(previous)
+    if name:
+        return campaign_ficha(sender, previous_now, text, observation, store, reference, name)
+    reply = (f"¡Hola! 😊 Soy {ASSISTANT_NAME}, de {COMMERCIAL_BRAND}. Gracias por escribirnos por el anuncio del "
+             f"departamento en {row['district']} 🙌 {CAMPAIGN_NAME_QUESTION}")
+    return campaign_result(previous_now, text, observation, reference, "name", reply, "qualification",
+                           f"Lead de la campaña {reference}: se pide el nombre.")
+
+
+def campaign_ficha(sender, previous, text, observation, store, reference, name=None):
+    """Ficha, aviso de estacionamiento y fotos; la última foto pregunta si el departamento se adapta."""
+    item = store.unit_item(reference)
+    if not item:
+        reply = (f"Gracias{', ' + name if name else ''} 😊 Un asesor de {COMMERCIAL_BRAND} te enviará la información del "
+                 f"departamento. {CAMPAIGN_TIMELINE_QUESTION}")
+        return campaign_result(previous, text, observation, reference, "timeline", reply, "qualification",
+                               f"Lead de la campaña {reference}: unidad no disponible en el inventario.")
+    ficha = FICHA_CLOSING.sub("", full_unit_reply(item)).rstrip()
+    parking = (item["public"].get("parking_spaces") in (0, None) or "sin estacionamiento" in
+               (item["public"].get("public_description") or "").casefold())
+    intro = f"Mucho gusto, {name} 😊 Te comparto la información del departamento:" if name else \
+        "Gracias 😊 Te comparto la información del departamento:"
+    text_out = f"{intro}\n\n{ficha}" + (f"\n\n{CAMPAIGN_PARKING_NOTE}" if parking else "")
+    try:
+        _, pending = pending_photos(store, sender, reference)
+    except requests.RequestException:
+        pending = []
+    batch = pending[:MAX_REQUESTED_PHOTOS]
+    notice = next((line for line in unit_ad_lines(reference) if re.search(r"amoblado virtual", line, re.IGNORECASE)), None)
+    if batch:
+        photos = [{"reference": reference, "url": url} for url in batch]
+        photos[-1]["caption"] = (f"{notice}\n" if notice else "") + CAMPAIGN_FIT_QUESTION
+        plan = {"text": text_out, "photos": photos,
+                "stored": f"{text_out}\n\n{CAMPAIGN_FIT_QUESTION}" + photo_reference_marker(reference)}
+    else:
+        plan = {"text": f"{text_out}\n\n{CAMPAIGN_FIT_QUESTION}", "photos": [],
+                "stored": f"{text_out}\n\n{CAMPAIGN_FIT_QUESTION}" + photo_reference_marker(reference)}
+    extra = {"customer_name": name} if name else {}
+    return campaign_result(previous, text, observation, reference, "fit", plan["text"], "property_detail",
+                           f"Lead de la campaña {reference}: ficha enviada; se pregunta si se adapta.", plan=plan, **extra)
+
+
+CAMPAIGN_QUESTION_START = re.compile(r"^\s*[¿¡]?\s*(?:y\s+)?(?:qu[eé]|c[oó]mo|cu[aá]nto|cu[aá]nta|cu[aá]l|d[oó]nde|cu[aá]ndo|"
+                                     r"tiene|hay|acepta|viene|incluye|es\b|est[aá]|se puede|puedo|me (?:puedes|podr))",
+                                     re.IGNORECASE)
+
+
+def campaign_answer(item, previous, text, observation):
+    """Respuesta a una pregunta sobre la unidad en medio del guion, o None si el mensaje no pregunta nada.
+
+    Solo cuenta lo que tiene forma de pregunta: "Con crédito hipotecario" responde el guion, no pregunta por el Bono."""
+    if not ("?" in (text or "") or CAMPAIGN_QUESTION_START.search(text or "")):
+        return None
+    facts = unit_facts_asked(item, text) if item else None
+    if facts:
+        return facts
+    natural = ai_reply_text(observation, previous)
+    return natural or f"Ese detalle te lo confirma un asesor de {COMMERCIAL_BRAND}."
+
+
+def campaign_lead(observation, previous, default):
+    """Reacción breve a lo que dijo el cliente antes de la siguiente pregunta: la frase de la IA si es válida (sin cifras
+    ni promesas), si no la del guion. Así el lead conversa con alguien que lo escucha, no con un formulario."""
+    phrase = bridge_phrase(observation, previous) if conversacion_ia_activa() else None
+    return phrase or default
+
+
+def campaign_turn(sender, previous, text, observation, store, campaign):
+    """Un paso del guion de campaña; None si el cliente se sale del guion (otra búsqueda), y sigue el flujo normal."""
+    reference, step = campaign["ref"], campaign.get("step")
+    name = customer_name(previous)
+    if is_new_search_request(text):
+        return None
+    if step == "name":
+        said = name_from_text(text, asked=True)
+        said = said if said and len((text or "").split()) <= 5 else None
+        return campaign_ficha(sender, previous, text, observation, store, reference, said or name)
+    try:
+        item = store.unit_item(reference)
+    except (requests.RequestException, ValueError, AttributeError):
+        item = None
+    reply_class = customer_reply(observation) or {}
+    answer = campaign_answer(item, previous, text, observation)
+    question = CAMPAIGN_STEP_QUESTIONS.get(step)
+    if answer and question and not (step == "fit" and CAMPAIGN_FIT_YES.search(text or "") and "?" not in text):
+        return campaign_result(previous, text, observation, reference, step, f"{answer} {question}", "property_detail",
+                               f"Lead de la campaña {reference}: consulta sobre la unidad; se retoma el guion.")
+    if step == "fit":
+        if reply_class.get("tipo") == "rechaza" or CAMPAIGN_FIT_NO.search(text or ""):
+            reply = ("Entiendo 😊 ¿Qué es lo que necesitas que no tiene este departamento? Así te ayudo a buscar otra "
+                     "opción que se adapte mejor.")
+            return campaign_result(previous, text, observation, reference, "done", reply, "qualification",
+                                   f"Lead de la campaña {reference}: el departamento no se adapta; se ofrece otra búsqueda.")
+        reply = f"{campaign_lead(observation, previous, f'¡Qué bueno' + (', ' + name if name else '') + '! 😊')} {CAMPAIGN_TIMELINE_QUESTION}"
+        return campaign_result(previous, text, observation, reference, "timeline", reply, "property_detail",
+                               f"Lead de la campaña {reference}: el departamento se adapta.")
+    if step == "timeline":
+        slots = (observation or {}).get("slot_updates") if isinstance(observation, dict) else None
+        when = (slots or {}).get("purchase_timeline") if isinstance(slots, dict) else None
+        when = when if isinstance(when, str) and when.strip() else (text or "").strip()[:80]
+        reply = f"{campaign_lead(observation, previous, 'Perfecto 👍')} {CAMPAIGN_PAYMENT_QUESTION}"
+        return campaign_result(previous, text, observation, reference, "payment", reply, "property_detail",
+                               f"Lead de la campaña {reference}: lo necesita para {when}.", {"purchase_timeline": when})
+    if step == "payment":
+        payment = campaign_payment(text, observation)
+        updates = {"payment_method": payment}
+        if payment in ("credito", "mixto"):
+            updates["credit_status"] = "por_evaluar"
+        thanks = campaign_lead(observation, previous, f"Gracias{', ' + name if name else ''} 😊")
+        reply = (f"{thanks} Con esto un asesor de {COMMERCIAL_BRAND} puede ayudarte mejor. "
+                 f"¿Quieres que {VISIT_OFFER} para que conozcas el departamento?")
+        return campaign_result(previous, text, observation, reference, "after", reply, "property_detail",
+                               f"Lead de la campaña {reference}: pago {payment}; se ofrece la visita.", updates)
+    if step == "after":
+        # Guion completo: el "sí/no" a la visita lo registra el flujo de siempre. Con la visita ya registrada, el bot
+        # no vuelve a calificar (03/12: "Sí, el sábado" recibió la pregunta del presupuesto).
+        stage = (previous or {}).get("stage")
+        handoff = None if answer or stage == "handoff" else detected_handoff(previous, observation, text, None)
+        if handoff and handoff.get("request_type") == "visit":
+            # El mismo registro de visita del flujo normal (commit_consistent_turn lo recalcula), con el texto del guion.
+            reply = (f"¡Excelente{', ' + name if name else ''}! 🙌 Registré tu solicitud de visita al departamento. Un asesor "
+                     f"de {COMMERCIAL_BRAND} te escribirá para coordinar el día y la hora.")
+            return campaign_result(previous, text, observation, reference, "after", reply, "handoff",
+                                   f"Solicitud de visita registrada para la referencia {reference}.")
+        if answer:
+            follow = ("¿Quieres saber algo más del departamento? 😊" if stage == "handoff" else
+                      f"¿Quieres que {VISIT_OFFER} para que conozcas el departamento?")
+            return campaign_result(previous, text, observation, reference, "after", f"{answer} {follow}",
+                                   stage or "property_detail", f"Lead de la campaña {reference}: consulta tras el guion.")
+        if stage == "handoff":
+            reply = (f"¡Perfecto! Se lo paso al asesor de {COMMERCIAL_BRAND} que coordinará contigo el día y la hora de la "
+                     "visita 🙌")
+            return campaign_result(previous, text, observation, reference, "after", reply, "handoff",
+                                   f"Lead de la campaña {reference}: mensaje para coordinar la visita: {(text or '')[:80]}")
+    return None
+
+
 def recent_name_question(previous):
     """El bot pidió el nombre en uno de sus dos últimos mensajes (el cliente pudo contestar otra cosa primero)."""
     turns = recent_conversation_turns(previous, limit=8, raw=True) if isinstance(previous, dict) else []
@@ -3861,10 +4091,17 @@ def plan_turn(sender, previous, text, observation, fallback, inventory_store, re
     Name answer: thank by name and ask the pending question. Agents writing for a client
     get the collaboration terms once. A client arriving from an ad gets that unit's ficha.
     """
+    campaign = campaign_state(previous)
+    if campaign and inventory_store and campaign_is_active(inventory_store, campaign["ref"]):
+        result = campaign_turn(sender, previous, text, observation, inventory_store, campaign)
+        if result:
+            return result
     ad_row = ad_unit_row(inventory_store, referral)
     if not ad_row and inventory_store:
         ad_text = ad_arrival_text(previous, text, observation)
         ad_row = ad_unit_from_text(inventory_store, ad_text) if ad_text else None
+    if ad_row and campaign_is_active(inventory_store, ad_row["public_reference"]):
+        return campaign_start(sender, previous, text, observation, inventory_store, ad_row)
     if ad_row:
         return ad_turn(sender, previous, text, observation, inventory_store, ad_row)
     known_name = customer_name(previous)
