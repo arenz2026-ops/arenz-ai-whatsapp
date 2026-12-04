@@ -1,0 +1,8 @@
+-- 04/12: el mensaje del cliente y la respuesta del bot se guardaban con la misma hora (now() de la transacción) y el
+-- CRM los mostraba en cualquier orden: el bot parecía no haber respondido (…0618). Aplicado en Supabase como
+-- migración message_order_client_before_bot:
+-- 1) commit_webhook_message guarda la respuesta del bot 1 ms después del mensaje del cliente:
+--      insert into conversation_messages(message_key,phone,search_id,direction,content,extraction,created_at)
+--      values(p_outbound->>'message_key', …, 'outbound', p_outbound->>'content', null, now() + interval '1 millisecond');
+-- 2) crm_lead_detail, a igual hora, pone primero el mensaje del cliente (también en lo ya guardado):
+--      … order by created_at, (direction = 'outbound'))
