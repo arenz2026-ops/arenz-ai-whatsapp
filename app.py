@@ -1762,10 +1762,10 @@ CARD_MAPS = re.compile(r"https://(?:maps\.app\.goo\.gl|goo\.gl/maps|(?:www\.)?go
 # esas líneas se citan tal cual, con sus cifras (mantenimiento, piso), sin pasar por la IA.
 AD_FACT_TOPICS = (
     (r"manten", r"manten"),
-    (r"bono|mi\s*vivienda|\bafp\b|cr[eé]dito|financ|hipotec|pr[eé]stamo|\bbanco", r"mi\s*vivienda|\bafp\b"),
+    (r"bono|mi\s*vivienda|\bafp\b|cr[eé]dito|financ|hipotecari|pr[eé]stamo|\bbanco", r"mi\s*vivienda|\bafp\b"),
     (r"amobl|amuebl|mueble|equipad", r"amoblado|muebles"),
     (r"cocher|estacionamiento|parking|garaje", r"estacionamiento"),
-    (r"\bpiso\b|\bnivel\b", r"\bpiso\b"),
+    (r"\bpiso\b|\bnivel\b", r"^piso\b"),
     (r"cocina", r"cocina"),
     (r"balc[oó]n|terraza|\bsala\b", r"balc[oó]n"),
     (r"lavander|\bgas\b", r"lavander|\bgas\b"),
@@ -1807,7 +1807,13 @@ AD_LINE_WORDING = (
 )
 
 
+AD_AREA_IN_LINE = re.compile(r",?\s*\d+(?:[.,]\d+)?\s*(?:m²|m2|mt2|metros(?: cuadrados)?)", re.IGNORECASE)
+
+
 def ad_sentence(line):
+    # El área sale siempre del inventario, como el precio: el metraje del anuncio no se repite.
+    line = AD_AREA_IN_LINE.sub("", line).replace(" ,", ",").strip(" ,")
+    line = line if line.endswith((".", "!", "?")) else line + "."
     for pattern, wording in AD_LINE_WORDING:
         if pattern.search(line):
             return pattern.sub(wording, line, count=1)
@@ -1863,7 +1869,23 @@ def unit_facts_asked(item, user_text):
         if address:
             sentences.append(f"Queda en {address}." + (f" Ubicación en el mapa: {maps.group(0)}" if maps else ""))
     sentences += ad_lines_for(public.get("public_reference"), text)
+    if LEGAL_WORDS.search(text):
+        # La situación legal nunca la afirma el bot (FICHA_RULES); si hay una carga registrada, se avisa.
+        sentences.append(CHARGE_NOTICE if unit_has_charge(public.get("public_reference")) else
+                         f"La situación legal del inmueble (hipotecas, cargas o gravámenes) te la confirma un asesor de "
+                         f"{COMMERCIAL_BRAND} con la partida registral.")
     return " ".join(sentences) if sentences else None
+
+
+LEGAL_WORDS = re.compile(r"\bhipoteca\b|\bhipotecad|grav[aá]men|\bcargas?\b|embargo|partida|saneamiento|\bsaneado", re.IGNORECASE)
+
+
+def unit_has_charge(reference):
+    store = get_inventory_store()
+    try:
+        return bool(store and reference and store.unit_notice(reference) == "carga")
+    except (requests.RequestException, ValueError, AttributeError):
+        return False
 
 
 def unit_question_reply(previous, item, user_text, observation):
@@ -3217,6 +3239,10 @@ def corrected_reply_class(reply_class, text):
     if option and request in ("ninguno", "otras_opciones") and re.search(rf"(?<!\d){option}(?!\d)", text or ""):
         return {**reply_class, "tipo": "pide_otra_cosa" if kind in ("rechaza", "otra") else kind, "pedido": "opcion"}
     if kind in ("rechaza", "otra") and fact != "ninguno" and request in ("ninguno", "dato_unidad"):
+        return {**reply_class, "tipo": "pide_otra_cosa", "pedido": "dato_unidad"}
+    # 03/12 (…4062): "En que piso esta?? Y esta libre de hipoteca y gravamen??" llegó como rechaza a la visita y el bot
+    # cerró con "no te contactará un asesor". Una pregunta no es un rechazo (plain_refusal ya dejó pasar los "no").
+    if kind == "rechaza" and "?" in (text or ""):
         return {**reply_class, "tipo": "pide_otra_cosa", "pedido": "dato_unidad"}
     return reply_class
 

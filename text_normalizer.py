@@ -73,7 +73,9 @@ WORD_FIXES = {
     "estacionamieto": "estacionamiento", "estasionamiento": "estacionamiento",
     # payment
     "kontado": "contado", "contao": "contado", "efectivo": "contado", "cash": "contado",
-    "credito": "crédito", "kredito": "crédito", "creditto": "crédito", "hipoteca": "crédito hipotecario",
+    "credito": "crédito", "kredito": "crédito", "creditto": "crédito",
+    # "¿Está libre de hipoteca?" pregunta por la situación legal, no por el pago (03/12): la palabra queda como está.
+    "hipoteca": "hipoteca", "hipotecas": "hipotecas", "hipotecado": "hipotecado", "hipotecada": "hipotecada",
     # timing / delivery
     "imediata": "inmediata", "inmediato": "inmediata", "imediato": "inmediata", "inmediatamente": "inmediata",
     "inmedita": "inmediata", "inmeadiata": "inmediata", "inmedianta": "inmediata", "enseguida": "lo antes posible",
