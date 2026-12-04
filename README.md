@@ -238,8 +238,10 @@ No contactar, importación fallida, carga incompleta, reactivación, descarte de
 
 ## Seguimiento automático
 
-Se ejecuta cada hora a **costo 0** con GitHub Actions (`.github/workflows/seguimientos.yml`), que
-llama a `POST /tareas/seguimientos` del servicio en Render (despierta el plan gratis si está dormido).
+Se ejecuta cada 10 minutos a **costo 0** desde Supabase (`pg_cron` + `pg_net`, ver `sql/seguimiento_cron.sql`), que
+llama a `POST /tareas/seguimientos` con una clave guardada solo en la bóveda de Supabase. GitHub Actions
+(`.github/workflows/seguimientos.yml`) queda como respaldo: sus tareas programadas corrían unas dos veces al día.
+Leads de campaña a mitad del guion: seguimiento tras `SEGUIMIENTO_CAMPANA_HORAS` (1 h por defecto).
 Para activarlo:
 
 1. En Render, variables `CRON_TOKEN` (una contraseña larga inventada) y `SEGUIMIENTO_AUTOMATICO=on`.
