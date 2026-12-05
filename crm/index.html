@@ -167,6 +167,8 @@ aside.sheet{position:fixed;top:0;right:0;bottom:0;width:min(760px,100%);backgrou
 .tag.att-replied i{width:7px;height:7px;border-radius:50%;background:#2563EB;box-shadow:0 0 0 3px rgba(37,99,235,.18)}
 .card.replied{border-left:3px solid #2563EB}
 .attn{padding:0 20px 2px}
+.attn .seg{max-width:100%;overflow-x:auto}
+.attn .seg button{white-space:nowrap}
 .attn .seg button .n{display:inline-block;min-width:18px;margin-left:6px;padding:0 6px;border-radius:10px;background:var(--mist);color:var(--muted);font-size:12px}
 .attn .seg button[aria-pressed=true] .n{background:rgba(255,255,255,.2);color:#fff}
 .perm{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px}
@@ -279,6 +281,117 @@ table.mini select{padding:4px 6px;font-size:12px}
 .admin-card .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px}
 .sim-wrap{max-height:340px;overflow:auto;margin-top:10px}
 @media (max-width:720px){ .srch-form{grid-template-columns:1fr 1fr} .srch-form .wide{grid-column:span 2} }
+
+/* Próxima acción en la tarjeta */
+.nxt{display:flex;gap:6px;align-items:baseline;margin-top:6px;font-size:13px;font-weight:600;line-height:1.3}
+.nxt .w{white-space:nowrap;padding:1px 7px;border-radius:10px;font-size:12px}
+.nxt{flex-wrap:wrap}
+.nxt .t{min-width:0;flex:1 1 140px;overflow:hidden;color:var(--ink);font-weight:500;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.nxt.late .w{background:#FBEAEA;color:#B42318}
+.nxt.today .w{background:#E6F4EA;color:#1E7B3A}
+.nxt.later .w{background:var(--mist);color:var(--muted)}
+.nxt .more{color:var(--muted);font-weight:500;font-size:12px;white-space:nowrap}
+
+/* Calendario */
+#view-cal{padding-bottom:24px}
+.cal-bar{gap:8px}
+.cal-bar .btn{padding:8px 12px}
+.cal-bar #calTitle{font-family:var(--narrow);font-size:20px;color:var(--navy);min-width:180px}
+.cal-wrap{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:14px;padding:0 20px;align-items:start}
+.cal-main{background:#fff;border:1px solid var(--line);border-radius:var(--r-m);overflow:auto;max-height:calc(100vh - 190px);position:relative}
+.cal-grid{display:grid;position:relative;min-width:100%}
+.cal-head{position:sticky;top:0;z-index:5;display:grid;background:#fff;border-bottom:1px solid var(--line)}
+.cal-head div{padding:6px 4px;text-align:center;font-size:12px;color:var(--muted);font-weight:600;border-left:1px solid var(--line)}
+.cal-head div b{display:block;font-family:var(--narrow);font-size:18px;color:var(--navy);line-height:1.1}
+.cal-head div.today b{color:#fff;background:var(--navy);border-radius:50%;width:30px;height:30px;line-height:30px;margin:2px auto 0}
+.cal-head .corner{border-left:0}
+.cal-off{display:grid;border-bottom:1px solid var(--line);background:#FBFAF5;font-size:11px}
+.cal-off > div{border-left:1px solid var(--line);padding:2px;min-height:6px}
+.cal-off .lbl{border-left:0;color:var(--muted);padding:4px 6px;text-align:right}
+.cal-body{display:grid;position:relative}
+.cal-times{position:sticky;left:0;z-index:3;background:#fff}
+.cal-times div{height:calc(var(--slot) * 4);font-size:11px;color:var(--muted);text-align:right;padding:0 6px;transform:translateY(-7px)}
+.cal-col{position:relative;border-left:1px solid var(--line);background:
+  repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--slot) * 4 - 1px), var(--line) calc(var(--slot) * 4 - 1px), var(--line) calc(var(--slot) * 4)),
+  repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--slot) * 2 - 1px), #EEF1F6 calc(var(--slot) * 2 - 1px), #EEF1F6 calc(var(--slot) * 2));cursor:copy}
+.cal-col.today{background-color:#FCFBF4}
+.cal-now{position:absolute;left:0;right:0;height:2px;background:#C83A3A;z-index:2;pointer-events:none}
+.cal-now::before{content:"";position:absolute;left:-4px;top:-3px;width:8px;height:8px;border-radius:50%;background:#C83A3A}
+.ev{position:absolute;border-radius:6px;padding:2px 24px 2px 6px;font-size:12px;line-height:1.2;overflow:hidden;cursor:pointer;border:1px solid;border-left-width:4px;touch-action:none;user-select:none;-webkit-user-select:none;z-index:1;box-shadow:0 1px 2px rgba(11,31,58,.08)}
+.ev b{font-weight:700} .ev .who{font-weight:600} .ev .tt{display:block;color:inherit;opacity:.9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ev.visita{background:#F4EBCB;border-color:#C9A227;color:#5E4A0C}
+.ev.llamada{background:#E4ECF8;border-color:#2563EB;color:#173B7A}
+.ev.seguimiento{background:#EEE8F8;border-color:#7A5AC8;color:#3F2A7A}
+.ev.late{background:#FBEAEA;border-color:#C83A3A;color:#8E1F1F}
+.ev.done{background:#F1F2F4;border-color:#B8BEC8;color:#7A8494;text-decoration:line-through}
+.ev .ck{position:absolute;top:3px;right:3px;width:18px;height:18px;border-radius:4px;border:1.5px solid currentColor;background:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;line-height:1;padding:0;cursor:pointer;color:inherit}
+.ev.done .ck{background:#7A8494;color:#fff}
+.ev.dragging{opacity:.85;box-shadow:0 8px 20px rgba(11,31,58,.3);z-index:20;cursor:grabbing}
+.ev.more{padding:3px 6px;text-align:left;font:inherit;font-size:12px;cursor:pointer}
+.ev.off{position:static;display:block;margin:2px 0;padding:2px 22px 2px 5px;font-size:11px}
+.cal-month{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.cal-month .dh{padding:6px;text-align:center;font-size:12px;color:var(--muted);font-weight:600;border-bottom:1px solid var(--line)}
+.cal-month .dc{min-height:104px;border-left:1px solid var(--line);border-bottom:1px solid var(--line);padding:4px 5px;cursor:pointer;background:#fff}
+.cal-month .dc.out{background:#F7F8FA;color:#9AA4B2}
+.cal-month .dc.today .n{background:var(--navy);color:#fff;border-radius:50%;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center}
+.cal-month .n{font-family:var(--narrow);font-weight:700;font-size:15px}
+.cal-month .mi{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:3px solid;padding-left:4px;margin-top:2px}
+.cal-month .mi.visita{border-color:#C9A227}.cal-month .mi.llamada{border-color:#2563EB}.cal-month .mi.seguimiento{border-color:#7A5AC8}.cal-month .mi.late{border-color:#C83A3A;color:#8E1F1F}.cal-month .mi.done{border-color:#B8BEC8;color:#9AA4B2;text-decoration:line-through}
+.cal-month .more{font-size:11px;color:var(--muted);margin-top:2px}
+.cal-side{display:flex;flex-direction:column;gap:12px}
+.cal-card{background:#fff;border:1px solid var(--line);border-radius:var(--r-m);padding:12px 14px}
+.cal-card h4{font-family:var(--narrow);font-size:16px;color:var(--navy);margin:0 0 8px}
+.cal-card h5{margin:10px 0 6px;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.slots{display:flex;flex-wrap:wrap;gap:6px}
+.slots button{border:1px solid var(--line);background:#fff;border-radius:16px;padding:5px 10px;font-size:13px;font-weight:600;color:var(--navy);cursor:pointer}
+.slots button:hover{border-color:var(--navy)}
+.legend{display:grid;gap:5px;font-size:13px}
+.legend span{display:flex;align-items:center;gap:8px}
+.legend i{width:14px;height:14px;border-radius:3px;border:1px solid;border-left-width:4px}
+.dlg-scrim{position:fixed;inset:0;background:rgba(11,31,58,.45);z-index:50;display:flex;align-items:center;justify-content:center;padding:16px}
+.dlg{background:#fff;border-radius:var(--r-m);width:min(520px,100%);max-height:calc(100vh - 32px);overflow:auto;box-shadow:0 20px 50px rgba(11,31,58,.35)}
+.dlg header{background:var(--navy);color:#fff;padding:14px 18px;display:flex;align-items:center;gap:10px}
+.dlg header h3{margin:0;font-family:var(--narrow);font-size:20px}
+.dlg header button{margin-left:auto;background:none;border:0;color:#fff;font-size:24px;cursor:pointer;line-height:1}
+.dlg .body{padding:6px 18px 18px}
+.dlg .types{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.dlg .types button{border:1px solid var(--line);background:#fff;border-radius:var(--r-s);padding:9px 6px;font-weight:600;cursor:pointer;font-size:13px}
+.dlg .types button[aria-pressed=true]{background:var(--navy);color:#fff;border-color:var(--navy)}
+.dlg .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.clash{background:#FDF1D8;border:1px solid #E7C27A;color:#6B4600;border-radius:var(--r-s);padding:10px 12px;margin-top:12px;font-size:14px}
+.clash b{display:block;margin-bottom:4px}
+.dlg .actions{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
+@media (max-width:820px){
+  .cal-wrap{grid-template-columns:1fr;padding:0 12px}
+  .cal-main{max-height:68vh}
+  .cal-side{order:-1} .cal-side .cal-card.legend-card{display:none}
+  .cal-card{padding:10px 12px} .slots button{padding:6px 11px}
+  .dlg .two{grid-template-columns:1fr}
+  .cal-bar #calTitle{min-width:0;width:100%;order:-1;font-size:18px}
+  .cal-month .dc{min-height:64px;padding:3px}
+  .cal-month .mi{font-size:10px}
+  .dlg-scrim{align-items:flex-end;padding:0}
+  .dlg{width:100%;border-radius:14px 14px 0 0;max-height:92vh}
+  .dlg input,.dlg select,.dlg textarea{font-size:16px}
+}
+/* Lo que busca: filtro de los 5 */
+.q5{display:grid;gap:8px}
+.q5 .qrow{display:grid;grid-template-columns:78px minmax(0,1fr) auto;gap:10px;align-items:start;border:1px solid var(--line);border-radius:var(--r-s);padding:9px 12px;background:#fff}
+.q5 .qk{font-family:var(--narrow);font-weight:700;color:var(--navy);font-size:15px;letter-spacing:.03em;padding-top:1px}
+.q5 .qv{font-size:14px;line-height:1.45}
+.q5 .qv .val{font-weight:600}
+.q5 .qv .nt{display:block;color:var(--muted);font-size:13px}
+.q5 .ask{color:#8A94A6;font-style:italic;font-weight:500}
+.q5 .adv{font-size:11px;color:#6E5610;background:var(--gold-soft);border-radius:10px;padding:1px 7px;margin-left:6px;font-weight:600}
+.q5 .qe{background:none;border:1px solid var(--line);border-radius:var(--r-s);padding:4px 10px;font-size:13px;cursor:pointer;color:var(--navy);font-weight:600}
+.q5 .qform{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;align-items:end;margin-top:4px}
+.q5 .qform label{margin:0 0 4px}
+.q5 .qform .w2{grid-column:span 2} .q5 .qform .w4{grid-column:1/-1}
+.q5 .qconf{background:#FDF1D8;border:1px solid #E7C27A;color:#6B4600;border-radius:var(--r-s);padding:8px 12px;font-size:13px}
+.tag.qok{background:#E6F4EA;color:#1E7B3A;font-weight:600}
+.tag.qmiss{background:var(--mist);color:#5B6B82;font-weight:600}
+.q5 .qform .acts{grid-column:1/-1;display:flex;gap:8px;justify-content:flex-end}
+@media (max-width:820px){ .q5 .qrow{grid-template-columns:64px minmax(0,1fr) auto} .q5 .qform{grid-template-columns:1fr 1fr} .q5 .qform .w2{grid-column:1/-1} }
 </style>
 </head>
 <body>
@@ -322,6 +435,7 @@ table.mini select{padding:4px 6px;font-size:12px}
     <nav class="tabs" role="tablist">
       <button role="tab" data-view="board" aria-selected="true">Embudo</button>
       <button role="tab" data-view="tasks" aria-selected="false">Tareas <span id="taskCount"></span></button>
+      <button role="tab" data-view="cal" aria-selected="false">Calendario</button>
       <button role="tab" data-view="cadence" aria-selected="false">Cadencia</button>
       <button role="tab" data-view="clients" aria-selected="false">Clientes</button>
       <button role="tab" data-view="campaigns" aria-selected="false">Campañas</button>
@@ -465,8 +579,30 @@ table.mini select{padding:4px 6px;font-size:12px}
       </div>
     </div>
   </div>
+
+  <div id="view-cal" class="hidden">
+    <div class="toolbar cal-bar">
+      <b id="calTitle"></b>
+      <div class="seg" id="calView" role="group" aria-label="Vista">
+        <button type="button" data-v="day" aria-pressed="false">Día</button>
+        <button type="button" data-v="week" aria-pressed="true">Semana</button>
+        <button type="button" data-v="month" aria-pressed="false">Mes</button>
+      </div>
+      <button class="btn btn-ghost" id="calPrev" type="button" aria-label="Anterior">‹</button>
+      <button class="btn btn-ghost" id="calToday" type="button">Hoy</button>
+      <button class="btn btn-ghost" id="calNext" type="button" aria-label="Siguiente">›</button>
+      <select id="calWho" aria-label="Agenda de"><option value="">Todas las agendas</option></select>
+      <label class="chk"><input type="checkbox" id="calDone" checked> Ver hechas</label>
+      <button class="btn btn-gold" id="calNew" type="button">+ Nueva cita</button>
+    </div>
+    <div class="cal-wrap">
+      <div class="cal-main" id="calMain"></div>
+      <aside class="cal-side" id="calSide"></aside>
+    </div>
+  </div>
 </section>
 
+<div class="dlg-scrim hidden" id="dlg"></div>
 <div class="scrim hidden" id="scrim"></div>
 <aside class="sheet hidden" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle"></aside>
 <div class="toast hidden" id="toast" role="status"></div>
@@ -564,6 +700,7 @@ async function refresh(sync){
   S.leads = b.data || []; S.tasks = t.data || [];
   $("syncInfo").textContent = "Actualizado " + new Date().toLocaleTimeString("es-PE",{hour:"2-digit",minute:"2-digit"});
   renderBoard(); renderTasks(); renderCampaigns();
+  if (!$("view-cal").classList.contains("hidden") && !S.calDrag) renderCal();
 }
 
 /* ---------- Embudo ---------- */
@@ -620,8 +757,8 @@ function cardHTML(l){
   const tags = [], att = attention(l);
   if (att) tags.push(`<span class="tag ${att.cls}" title="Último contacto registrado: ${att.key==="none" ? "ninguno" : esc(fmtDate(l.last_contact_at))}">${att.label}</span>`);
   if (att && att.replied) tags.push(`<span class="tag att-replied" title="El cliente escribió ${esc(fmtDate(l.last_inbound_at))}, después del último contacto: hay que contestarle"><i></i>Respondió</span>`);
+  if ("qualification" in l) { const sc = qualScore(l.qualification); tags.push(`<span class="tag ${sc.n === 5 ? "qok" : "qmiss"}" title="${sc.n === 5 ? "Filtro de los 5 completo" : "Falta: " + sc.missing.join(", ")}">Filtro ${sc.n}/5</span>`); }
   tags.push(`<span class="tag">${esc(l.campaign_code)}</span>`);
-  if (l.open_tasks) tags.push(`<span class="tag gold">${l.open_tasks} tarea${l.open_tasks>1?"s":""}</span>`);
   if (l.no_response) tags.push(`<span class="tag warn">Sin respuesta</span>`);
   if (l.is_test) tags.push(`<span class="tag test">Prueba</span>`);
   if (l.bot_paused) tags.push(`<span class="tag paused">Bot en pausa</span>`);
@@ -633,6 +770,7 @@ function cardHTML(l){
   return `<button class="card ${att && att.replied ? "replied" : ""}" data-id="${l.id}">
     <div class="ph">${esc(l.full_name || fmtPhone(l.phone))}</div>
     <div class="crit">${critLine(l)}</div>
+    ${nextHTML(l)}
     <div class="meta">${tags.join("")}<span class="tag">${ago(l.last_activity)}</span></div>
   </button>`;
 }
@@ -753,8 +891,8 @@ function renderLead(l, d, notes){
       </div>
     </div>
 
-    <div class="section"><h4>Lo que busca</h4>
-      <div class="facts five">${fiveFilters(d.criteria || {}, p).map(([k,v])=>`<div class="fact"><small>${k}</small><b class="${v?"":"pend"}">${esc(v||"Pendiente")}</b></div>`).join("")}</div>
+    <div class="section" id="qualSection"><h4>Lo que busca</h4>
+      ${qualHTML(d)}
       ${ses.summary ? `<div class="summary"><b>Resumen del bot:</b> ${esc(ses.summary)}</div>` : ""}
     </div>
 
@@ -800,6 +938,7 @@ function renderLead(l, d, notes){
   bindAttend(l);
   bindPerms(l);
   bindCadence(l, d);
+  bindQual(l, d);
   if (S.searchCache && S.searchCache[l.id]) bindSearch(l, S.searchCache[l.id]);
   loadSearch(l);
   $("dStage").onchange = () => $("lostWrap").classList.toggle("hidden", $("dStage").value !== "cerrado_perdido");
@@ -1252,6 +1391,423 @@ async function loadAlertAdmin(){
   };
 }
 
+
+
+/* ---------- Lo que busca: filtro de los 5 (lead_profiles.conversation → qualification) ----------
+   El bot escribe qualification; lo que corrige el asesor se guarda también en qualification_advisor, y la base
+   lo vuelve a aplicar cada vez que el bot actualiza el perfil, para que no se pierda. */
+const Q_GROUPS = [
+  ["que", "QUÉ", [["operation","Operación","sel",[["","—"],["compra","Compra"],["alquiler","Alquiler"]]],["property_type","Tipo","sel",[["","—"],["departamento","Departamento"],["casa","Casa"],["oficina","Oficina"],["terreno","Terreno"],["local","Local comercial"]]],["bedrooms","Dormitorios","num"],["notes","Notas","txt","w4"]]],
+  ["donde", "DÓNDE", [["districts","Distritos (separados por coma)","list","w2"],["notes","Notas (zona, referencia)","txt","w2"]]],
+  ["cuanto", "CUÁNTO", [["currency","Moneda","sel",[["","—"],["PEN","Soles (S/)"],["USD","Dólares (US$)"]]],["budget_min","Desde","num"],["budget_max","Hasta","num"],["notes","Notas","txt"]]],
+  ["como", "CÓMO", [["payment_method","Forma de pago","pay"],["bank","Banco","txt",null,"bankList"],["credit_status","Estado del crédito","txt","w2","creditList"],["notes","Notas","txt","w4"]]],
+  ["cuando", "CUÁNDO", [["purchase_timeline","Plazo","txt","w2"],["notes","Notas","txt","w2"]]],
+];
+const PAY_L = {"contado":"Al contado", "credito":"Crédito hipotecario", "contado o credito":"Contado o crédito", "credito + contado":"Crédito + contado", "fovipol":"Fovipol", "por_definir":"Por definir", "prefiere_no_indicar":"Prefiere no decirlo", "mixto":"Crédito + contado"};
+const CREDIT_L = {por_evaluar:"Crédito por evaluar", aprobado:"Crédito aprobado", preaprobado:"Crédito preaprobado", en_tramite:"Crédito en trámite"};
+/* Fuente única: lead_profiles.conversation → qualification (la base sincroniza las columnas sueltas). */
+function qualData(d){
+  const p = d.profile || {}, q = (p.qualification && typeof p.qualification === "object") ? p.qualification : {};
+  const g = k => (q[k] && typeof q[k] === "object") ? q[k] : {};
+  const v = (grp, key) => { const x = g(grp)[key]; return (x === undefined || x === "" || (Array.isArray(x) && !x.length)) ? null : x; };
+  return {
+    que: { operation: v("que","operation"), property_type: v("que","property_type"), bedrooms: v("que","bedrooms"), notes: v("que","notes") },
+    donde: { districts: v("donde","districts"), notes: v("donde","notes") },
+    cuanto: { currency: v("cuanto","currency"), budget_min: v("cuanto","budget_min"), budget_max: v("cuanto","budget_max"), notes: v("cuanto","notes"), price_offer: v("cuanto","price_offer") },
+    como: { payment_method: v("como","payment_method"), bank: v("como","bank"), credit_status: v("como","credit_status"), notes: v("como","notes") },
+    cuando: { purchase_timeline: v("cuando","purchase_timeline"), notes: v("cuando","notes") },
+    adv: (p.qualification_meta && typeof p.qualification_meta === "object") ? p.qualification_meta : {},
+    conflicts: Array.isArray(p.qualification_conflicts) ? p.qualification_conflicts : [],
+  };
+}
+/* «Filtro n/5»: un bloque cuenta cuando tiene su dato principal. */
+function qualScore(q){
+  q = (q && typeof q === "object") ? q : {};
+  const has = (grp, key) => { const x = (q[grp] || {})[key]; return x !== undefined && x !== null && x !== "" && !(Array.isArray(x) && !x.length); };
+  const done = [["Qué", has("que","operation") && has("que","bedrooms")], ["Dónde", has("donde","districts")],
+                ["Cuánto", has("cuanto","budget_max") || has("cuanto","budget_min")], ["Cómo", has("como","payment_method")], ["Cuándo", has("cuando","purchase_timeline")]];
+  return { n: done.filter(x => x[1]).length, missing: done.filter(x => !x[1]).map(x => x[0]) };
+}
+function qualHTML(d){
+  const Q = qualData(d), ask = t => `<span class="ask">Por preguntar${t ? ": " + t : ""}</span>`;
+  const cap = t => t ? String(t).charAt(0).toUpperCase() + String(t).slice(1) : "";
+  const parts = (arr) => arr.filter(Boolean).join(" · ");
+  const missing = (pairs) => pairs.filter(([v]) => v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length)).map(([, n]) => n);
+  const rows = {
+    que: () => { const a = Q.que, m = missing([[a.operation,"operación"],[a.property_type,"tipo"],[a.bedrooms,"dormitorios"]]);
+      const v = parts([cap(a.operation), a.property_type ? ptype(a.property_type) : "", a.bedrooms != null ? a.bedrooms + " dorm." : ""]);
+      return (v ? `<span class="val">${esc(v)}</span>` : "") + (m.length ? (v ? " · " : "") + ask(m.join(", ")) : "") + (a.notes ? `<span class="nt">${esc(a.notes)}</span>` : ""); },
+    donde: () => { const a = Q.donde, ds = Array.isArray(a.districts) ? a.districts.join(", ") : (a.districts || "");
+      return (ds ? `<span class="val">${esc(ds)}</span>` : ask("distrito")) + (a.notes ? `<span class="nt">${esc(a.notes)}</span>` : ""); },
+    cuanto: () => { const a = Q.cuanto; let v = "";
+      if (a.budget_min != null && a.budget_max != null) v = `${money(a.budget_min, a.currency)} – ${money(a.budget_max, a.currency)}`;
+      else if (a.budget_max != null) v = "Hasta " + money(a.budget_max, a.currency);
+      else if (a.budget_min != null) v = "Desde " + money(a.budget_min, a.currency);
+      const off = a.price_offer && a.price_offer.amount ? "Ofrece " + money(a.price_offer.amount, a.price_offer.currency) : "";
+      return (v || off ? `<span class="val">${esc(parts([v, off]))}</span>` : ask("presupuesto")) + (a.notes ? `<span class="nt">${esc(a.notes)}</span>` : ""); },
+    como: () => { const a = Q.como, m = missing([[a.payment_method,"forma de pago"],[a.bank,"banco"],[a.credit_status,"estado del crédito"]]);
+      if (["contado","fovipol"].includes(a.payment_method)) { const i = m.indexOf("banco"); if (i >= 0) m.splice(i, 1); const j = m.indexOf("estado del crédito"); if (j >= 0) m.splice(j, 1); }
+      const v = parts([PAY_L[a.payment_method] || cap(a.payment_method), a.bank, CREDIT_L[a.credit_status] || (a.credit_status ? cap(String(a.credit_status).replace(/_/g, " ")) : "")]);
+      return (v ? `<span class="val">${esc(v)}</span>` : "") + (m.length ? (v ? " · " : "") + ask(m.join(", ")) : "") + (a.notes ? `<span class="nt">${esc(a.notes)}</span>` : ""); },
+    cuando: () => (Q.cuando.purchase_timeline ? `<span class="val">${esc(cap(Q.cuando.purchase_timeline))}</span>` : ask("plazo")) + (Q.cuando.notes ? `<span class="nt">${esc(Q.cuando.notes)}</span>` : ""),
+  };
+  return `<div class="q5">${Q_GROUPS.map(([k, label]) => `<div class="qrow" data-q="${k}">
+      <div class="qk">${label}</div>
+      <div class="qv">${rows[k]()}${Q.adv[k] && Object.keys(Q.adv[k]).length ? '<span class="adv">editado</span>' : ""}</div>
+      <button class="qe" type="button" data-qedit="${k}">Editar</button></div>`).join("")}
+      ${Q.conflicts.length ? `<div class="qconf"><b>Para revisar:</b> ${Q.conflicts.map(c => `${esc({intent:"Operación",district:"Distrito",bedrooms:"Dormitorios",budget:"Presupuesto"}[c.field] || c.field)}: registro anterior «${esc(c.column)}» y filtro «${esc(c.json || "—")}»`).join(" · ")}</div>` : ""}</div>
+    <datalist id="bankList">${["BCP","BBVA","Interbank","Scotiabank","BanBif","Banco de la Nación","Fovipol","Caja Huancayo","Mivivienda"].map(b => `<option value="${b}">`).join("")}</datalist>
+    <datalist id="creditList"><option value="por_evaluar"><option value="en_tramite"><option value="preaprobado"><option value="aprobado"></datalist>`;
+}
+function bindQual(l, d){
+  const sec = $("qualSection"); if (!sec) return;
+  const Q = qualData(d);
+  sec.querySelectorAll("[data-qedit]").forEach(b => b.onclick = () => {
+    const k = b.dataset.qedit, row = sec.querySelector(`[data-q="${k}"]`), def = Q_GROUPS.find(g => g[0] === k);
+    if (row.querySelector(".qform")) { row.querySelector(".qform").remove(); return; }
+    const val = f => { const v = Q[k][f]; return Array.isArray(v) ? v.join(", ") : (v ?? ""); };
+    const field = ([f, name, type, opts, list]) => {
+      const w0 = typeof opts === "string" ? opts : "";
+      const id = `q_${k}_${f}`, w = w0 || (type === "txt" && f === "notes" ? "w2" : "");
+      if (type === "pay") { const cur = String(val(f)); opts = [["","—"], ...Object.entries(PAY_L)]; if (cur && !PAY_L[cur]) opts.push([cur, cur]); type = "sel"; }
+      const input = type === "sel" ? `<select id="${id}">${opts.map(([v, n]) => `<option value="${v}" ${String(val(f)) === v ? "selected" : ""}>${n}</option>`).join("")}</select>`
+        : `<input id="${id}" type="${type === "num" ? "number" : "text"}" ${type === "num" ? 'min="0" step="any"' : ""} ${list ? `list="${list}"` : ""} value="${esc(val(f))}">`;
+      return `<div class="${w}"><label for="${id}">${name}</label>${input}</div>`;
+    };
+    row.insertAdjacentHTML("beforeend", `<div class="qform">${def[2].map(field).join("")}
+      <div class="acts"><button class="btn btn-ghost" type="button" data-qcancel>Cancelar</button><button class="btn btn-gold" type="button" data-qsave>Guardar</button></div></div>`);
+    row.querySelector("[data-qcancel]").onclick = () => row.querySelector(".qform").remove();
+    row.querySelector("[data-qsave]").onclick = async () => {
+      const values = {}; let cleared = false;
+      def[2].forEach(([f, , type]) => {
+        const raw = $(`q_${k}_${f}`).value.trim();
+        if (raw === String(val(f)).trim()) return;                 // solo se guarda lo que el asesor cambió
+        if (raw === "") { cleared = true; return; }                  // un dato nunca se borra: se corrige escribiendo el valor nuevo
+        values[f] = raw === "" ? null : type === "num" ? Number(raw) : type === "list" ? raw.split(",").map(x => x.trim()).filter(Boolean) : raw;
+      });
+      if (!Object.keys(values).length) { return toast(cleared ? "Para no perder información, un dato no se borra: escribe el valor correcto." : "Sin cambios"); }
+      if (k === "cuanto" && (values.budget_min != null || values.budget_max != null) && !(values.currency || (values.currency === undefined && Q.cuanto.currency))) return toast("Elige la moneda del presupuesto.");
+      const r = await sb.rpc("crm_qualification_save", { p_lead_id: l.id, p_group: k, p_values: values });
+      if (r.error) return toast("No se guardó: " + r.error.message);
+      toast(cleared ? "Guardado. Los campos vaciados se conservan: un dato no se borra." : "Guardado"); openLead(l.id);
+    };
+  });
+}
+
+/* ---------- Fechas en hora de Lima (Perú: UTC-5, sin horario de verano) ---------- */
+const LIMA_OFF = 5;
+const DOW = ["dom","lun","mar","mié","jue","vie","sáb"], DOW_L = ["Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"];
+const MON = ["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"], MON_L = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
+function lp(d){ const x = new Date(new Date(d).getTime() - LIMA_OFF*3600e3); return { y:x.getUTCFullYear(), m:x.getUTCMonth(), d:x.getUTCDate(), h:x.getUTCHours(), mi:x.getUTCMinutes(), dow:x.getUTCDay() }; }
+function limaAt(y, m, d, h=0, mi=0){ return new Date(Date.UTC(y, m, d, h + LIMA_OFF, mi)); }
+function limaMidnight(d){ const p = lp(d); return limaAt(p.y, p.m, p.d); }
+function dayDiff(d){ return Math.round((limaMidnight(d) - limaMidnight(Date.now())) / 86400000); }
+const hm = d => { const p = lp(d); return p.h + ":" + String(p.mi).padStart(2,"0"); };
+function shortWhen(d){
+  const n = dayDiff(d), p = lp(d);
+  const day = n === 0 ? "hoy" : n === 1 ? "mañana" : n === -1 ? "ayer" : (Math.abs(n) < 7 ? `${DOW[p.dow]} ${p.d}` : `${p.d} ${MON[p.m]}`);
+  return day + " " + hm(d);
+}
+
+/* ---------- Parte 1: próxima acción en la tarjeta ---------- */
+function shortTitle(t, leadId){
+  let s = String(t || "").replace(/^Cadencia:\s*/i, "").trim();
+  const l = leadId && S.leads.find(x => x.id === leadId);
+  const m = s.match(/^(Seguimiento|Atender pedido de asesor):\s*(.+)$/i);       // «Seguimiento: <nombre o número del mismo cliente>» → «Seguimiento»
+  if (m && l) { const rest = m[2].replace(/\D/g, ""); if (m[2] === l.full_name || (rest.length >= 9 && String(l.phone).endsWith(rest.slice(-9)))) s = m[1]; }
+  return s;
+}
+function nextAction(l){
+  const open = S.tasks.filter(t => t.lead_id === l.id && !t.done_at && t.due_at).sort((a,b) => new Date(a.due_at) - new Date(b.due_at));
+  if (open.length) return { title: shortTitle(open[0].title, l.id), at: open[0].due_at, more: open.length - 1 };
+  if (l.next_action_at) return { title: shortTitle(l.next_action || "Próxima acción"), at: l.next_action_at, more: 0 };
+  return null;
+}
+function nextHTML(l){
+  const n = nextAction(l); if (!n) return "";
+  const late = new Date(n.at) < new Date(), today = dayDiff(n.at) === 0;
+  const cls = late ? "late" : today ? "today" : "later";
+  return `<div class="nxt ${cls}" title="${esc(n.title)} · ${esc(fmtDate(n.at))}${late ? " (vencida)" : ""}"><span class="w">${late ? "Vencida · " : ""}${esc(shortWhen(n.at))}</span><span class="t">${esc(n.title)}</span>${n.more ? `<span class="more">+${n.more}</span>` : ""}</div>`;
+}
+
+/* ---------- Parte 3: Calendario ---------- */
+const CAL_START = 7, CAL_END = 22, SLOT_PX = 18, MARGIN_MIN = 15;
+const CAL_TYPES = [["visita","Visita"],["llamada","Llamada acordada"],["seguimiento","Seguimiento"]];
+function taskType(t){
+  const s = String(t.title || "").toLowerCase();
+  if (/^visita|visita (depto|jr|al|a la|con)/.test(s) && !/reagendar|reprogramar|coordinar/.test(s)) return "visita";
+  if (/^llamada|^llamar|^volver a llamar|llamarl/.test(s)) return "llamada";
+  return "seguimiento";
+}
+function leadLabel(id){ const l = S.leads.find(x => x.id === id); return l ? (l.full_name || fmtPhone(l.phone)) : "Prospecto"; }
+function calVisibleTasks(){
+  const who = $("calWho").value, showDone = $("calDone").checked;
+  return S.tasks.filter(t => t.due_at && (showDone || !t.done_at) && (!who || t.assigned_to === who) &&
+    (() => { const l = S.leads.find(x => x.id === t.lead_id); return l && (!l.is_test || $("fTest").checked); })());
+}
+function evClass(t){ return t.done_at ? "done" : (new Date(t.due_at) < new Date() ? "late" : taskType(t)); }
+function openCal(){
+  if (!S.calInit) {
+    S.calInit = true; S.calDate = limaMidnight(Date.now()); S.calView = window.innerWidth < 820 ? "day" : "week";
+    $("calWho").innerHTML = '<option value="">Todas las agendas</option>' + S.users.map(u => `<option value="${u.id}">Agenda de ${esc(u.full_name)}</option>`).join("");
+    $("calWho").value = S.me.id;
+    document.querySelectorAll("#calView [data-v]").forEach(b => b.onclick = () => { S.calView = b.dataset.v; renderCal(); });
+    $("calPrev").onclick = () => calShift(-1); $("calNext").onclick = () => calShift(1);
+    $("calToday").onclick = () => { S.calDate = limaMidnight(Date.now()); renderCal(); };
+    $("calWho").oninput = renderCal; $("calDone").oninput = renderCal;
+    $("calNew").onclick = () => { const t = nextFreeSlots(new Date(), 1)[0]; openNewAppt(t ? t : new Date()); };
+  }
+  renderCal();
+}
+function calShift(n){
+  const p = lp(S.calDate);
+  S.calDate = S.calView === "month" ? limaAt(p.y, p.m + n, 1) : limaAt(p.y, p.m, p.d + n * (S.calView === "week" ? 7 : 1));
+  renderCal();
+}
+function weekStart(d){ const p = lp(d); const back = (p.dow + 6) % 7; return limaAt(p.y, p.m, p.d - back); }
+function renderCal(){
+  if (!S.calInit) return;
+  document.querySelectorAll("#calView [data-v]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === S.calView)));
+  const p = lp(S.calDate);
+  if (S.calView === "month") renderMonth(p);
+  else {
+    const start = S.calView === "week" ? weekStart(S.calDate) : limaMidnight(S.calDate);
+    const days = Array.from({ length: S.calView === "week" ? 7 : 1 }, (_, i) => { const q = lp(start); return limaAt(q.y, q.m, q.d + i); });
+    const a = lp(days[0]), z = lp(days[days.length - 1]);
+    $("calTitle").textContent = days.length === 1 ? `${DOW_L[a.dow]} ${a.d} de ${MON_L[a.m]}` :
+      (a.m === z.m ? `${a.d} – ${z.d} de ${MON_L[a.m]} ${a.y}` : `${a.d} ${MON[a.m]} – ${z.d} ${MON[z.m]} ${z.y}`);
+    renderGrid(days);
+  }
+  renderSide();
+}
+function renderGrid(days){
+  const tasks = calVisibleTasks(), cols = `56px repeat(${days.length}, minmax(${days.length > 1 ? 118 : 200}px, 1fr))`;
+  const hours = []; for (let h = CAL_START; h < CAL_END; h++) hours.push(h);
+  const todayKey = limaMidnight(Date.now()).getTime();
+  const byDay = days.map(d => {
+    const k = d.getTime();
+    const list = tasks.filter(t => limaMidnight(t.due_at).getTime() === k).sort((x, y) => new Date(x.due_at) - new Date(y.due_at));
+    const inRange = [], off = [];
+    list.forEach(t => { const q = lp(t.due_at); (q.h >= CAL_START && q.h < CAL_END ? inRange : off).push(t); });
+    return { d, k, inRange, off };
+  });
+  const anyOff = byDay.some(x => x.off.length);
+  const evHTML = (t, style) => `<div class="ev ${evClass(t)} ${style ? "" : "off"}" data-task="${t.id}" ${style ? `style="${style}"` : ""} title="${esc(hm(t.due_at) + " · " + leadLabel(t.lead_id) + " · " + t.title + (t.detail ? "\n" + t.detail : ""))}">
+      <button class="ck" type="button" data-done="${t.id}" aria-label="${t.done_at ? "Reabrir" : "Marcar como hecha"}">${t.done_at ? "✓" : ""}</button>
+      <b>${hm(t.due_at)}</b> <span class="who">${esc(leadLabel(t.lead_id))}</span><span class="tt">${esc(shortTitle(t.title, t.lead_id))}</span></div>`;
+  const maxLanes = days.length > 1 ? 2 : 4;
+  const colHTML = ({ d, k, inRange }) => {
+    // Citas que se superponen (bloques de 30 min) van lado a lado; si son muchas, se agrupan en «+N».
+    const clusters = []; let cur = null;
+    inRange.forEach(t => {
+      const q = lp(t.due_at), start = (q.h - CAL_START) * 60 + q.mi, end = start + 30;
+      if (!cur || start >= cur.end) { cur = { end, items: [] }; clusters.push(cur); }
+      cur.end = Math.max(cur.end, end); cur.items.push({ t, start, end });
+    });
+    let evs = "";
+    clusters.forEach(c => {
+      const lanes = [];
+      c.items.forEach(it => { let lane = lanes.findIndex(e => e <= it.start); if (lane < 0) { lane = lanes.length; lanes.push(it.end); } else lanes[lane] = it.end; it.lane = lane; });
+      const n = Math.min(lanes.length, maxLanes), over = lanes.length > maxLanes;
+      const shown = over ? c.items.filter(it => it.lane < n - 1) : c.items;
+      const hidden = over ? c.items.filter(it => it.lane >= n - 1) : [];
+      const pos = (start, lane) => `top:${start / 15 * SLOT_PX}px;height:${2 * SLOT_PX - 2}px;left:calc(${lane * 100 / n}% + 2px);width:calc(${100 / n}% - 4px)`;
+      evs += shown.map(it => evHTML(it.t, pos(it.start, it.lane))).join("");
+      if (hidden.length) {
+        const first = Math.min(...hidden.map(h => h.start)), late = hidden.some(h => !h.t.done_at && new Date(h.t.due_at) < new Date());
+        evs += `<button type="button" class="ev more ${late ? "late" : "seguimiento"}" data-more="${hidden.map(h => h.t.id).join(",")}" style="${pos(first, n - 1)}"><b>+${hidden.length}</b> más</button>`;
+      }
+    });
+    let now = "";
+    if (k === todayKey) { const q = lp(Date.now()); const m = (q.h - CAL_START) * 60 + q.mi; if (m >= 0 && m <= (CAL_END - CAL_START) * 60) now = `<div class="cal-now" style="top:${m / 15 * SLOT_PX}px"></div>`; }
+    return `<div class="cal-col ${k === todayKey ? "today" : ""}" data-day="${k}" style="height:${(CAL_END - CAL_START) * 4 * SLOT_PX}px">${now}${evs}</div>`;
+  };
+  $("calMain").innerHTML = `<div class="cal-grid" style="--slot:${SLOT_PX}px;grid-template-columns:${cols}">
+    <div class="cal-head" style="grid-column:1/-1;grid-template-columns:${cols}"><div class="corner"></div>${days.map(d => { const q = lp(d); return `<div class="${d.getTime() === todayKey ? "today" : ""}">${DOW[q.dow]}<b>${q.d}</b></div>`; }).join("")}</div>
+    ${anyOff ? `<div class="cal-off" style="grid-column:1/-1;grid-template-columns:${cols}"><div class="lbl">Fuera de 7–22 h</div>${byDay.map(x => `<div>${x.off.map(t => evHTML(t, "")).join("")}</div>`).join("")}</div>` : ""}
+    <div class="cal-body" style="grid-column:1/-1;grid-template-columns:${cols}">
+      <div class="cal-times">${hours.map(h => `<div>${h}:00</div>`).join("")}</div>
+      ${byDay.map(colHTML).join("")}
+    </div></div>`;
+  bindGrid();
+  $("calMain").querySelectorAll("[data-more]").forEach(b => b.onclick = e => { e.stopPropagation(); showTaskList(b.dataset.more.split(",")); });
+  if (!S.calScrolled) { S.calScrolled = true; const q = lp(Date.now()); const m = Math.max(0, (q.h - CAL_START - 3) * 60); $("calMain").scrollTop = m / 15 * SLOT_PX; }
+}
+function renderMonth(p){
+  $("calTitle").textContent = `${MON_L[p.m][0].toUpperCase() + MON_L[p.m].slice(1)} ${p.y}`;
+  const first = limaAt(p.y, p.m, 1), start = weekStart(first), todayKey = limaMidnight(Date.now()).getTime(), tasks = calVisibleTasks();
+  const cells = Array.from({ length: 42 }, (_, i) => { const q = lp(start); return limaAt(q.y, q.m, q.d + i); });
+  $("calMain").innerHTML = `<div class="cal-month">${["lun","mar","mié","jue","vie","sáb","dom"].map(d => `<div class="dh">${d}</div>`).join("")}
+    ${cells.map(d => { const q = lp(d), k = d.getTime();
+      const list = tasks.filter(t => limaMidnight(t.due_at).getTime() === k).sort((x, y) => new Date(x.due_at) - new Date(y.due_at));
+      return `<div class="dc ${q.m !== p.m ? "out" : ""} ${k === todayKey ? "today" : ""}" data-goday="${k}"><span class="n">${q.d}</span>
+        ${list.slice(0, 3).map(t => `<div class="mi ${evClass(t)}">${hm(t.due_at)} ${esc(leadLabel(t.lead_id))}</div>`).join("")}
+        ${list.length > 3 ? `<div class="more">+${list.length - 3} más</div>` : ""}</div>`; }).join("")}</div>`;
+  $("calMain").querySelectorAll("[data-goday]").forEach(c => c.onclick = () => { S.calDate = new Date(+c.dataset.goday); S.calView = "day"; renderCal(); });
+}
+/* Huecos libres: franjas de 30 min sin otra tarea abierta de esa agenda a menos de 15 min. */
+function agendaOwner(){ return $("calWho").value || S.me.id; }
+function clashes(when, owner, exceptId){
+  const t0 = new Date(when).getTime();
+  return S.tasks.filter(t => t.id !== exceptId && !t.done_at && t.due_at && t.assigned_to === owner && Math.abs(new Date(t.due_at).getTime() - t0) <= MARGIN_MIN * 60e3);
+}
+function freeSlotsForDay(day, owner){
+  const p = lp(day), out = [], now = Date.now() + 10 * 60e3;
+  for (let h = CAL_START; h < CAL_END; h++) for (const mi of [0, 30]) {
+    const t = limaAt(p.y, p.m, p.d, h, mi); if (t.getTime() < now) continue;
+    if (!clashes(t, owner).length) out.push(t);
+  }
+  return out;
+}
+function nextFreeSlots(from, n){ const owner = agendaOwner(); const a = freeSlotsForDay(from, owner); const p = lp(from); return a.concat(freeSlotsForDay(limaAt(p.y, p.m, p.d + 1), owner)).slice(0, n); }
+function renderSide(){
+  const owner = agendaOwner(), today = limaMidnight(Date.now()), p = lp(today), tomorrow = limaAt(p.y, p.m, p.d + 1);
+  const chip = t => `<button type="button" data-slot="${t.getTime()}">${hm(t)}</button>`;
+  const ft = freeSlotsForDay(today, owner), fm = freeSlotsForDay(tomorrow, owner);
+  $("calSide").innerHTML = `<div class="cal-card"><h4>Próximos huecos libres</h4>
+      <p class="hist" style="margin:0">Agenda de ${esc((S.users.find(u => u.id === owner) || {}).full_name || "")} · franjas de 30 min sin otra tarea a menos de 15 min. Toca una para agendar.</p>
+      <h5>Hoy</h5><div class="slots">${ft.slice(0, 12).map(chip).join("") || '<span class="hist">Sin huecos hoy.</span>'}</div>
+      <h5>Mañana · ${DOW[lp(tomorrow).dow]} ${lp(tomorrow).d}</h5><div class="slots">${fm.slice(0, 12).map(chip).join("") || '<span class="hist">Sin huecos.</span>'}</div></div>
+    <div class="cal-card legend-card"><h4>Colores</h4><div class="legend">
+      <span><i style="background:#F4EBCB;border-color:#C9A227"></i>Visita</span>
+      <span><i style="background:#E4ECF8;border-color:#2563EB"></i>Llamada acordada</span>
+      <span><i style="background:#EEE8F8;border-color:#7A5AC8"></i>Seguimiento</span>
+      <span><i style="background:#FBEAEA;border-color:#C83A3A"></i>Vencida</span>
+      <span><i style="background:#F1F2F4;border-color:#B8BEC8"></i>Hecha</span></div>
+      <p class="hist">Toca una franja libre para crear una cita. Arrastra una cita para cambiarla de hora. ☐ la marca como hecha.</p></div>`;
+  $("calSide").querySelectorAll("[data-slot]").forEach(b => b.onclick = () => openNewAppt(new Date(+b.dataset.slot)));
+}
+function slotFromPoint(col, clientY){
+  const r = col.getBoundingClientRect(), m = Math.max(0, Math.min((CAL_END - CAL_START) * 60 - 15, Math.floor((clientY - r.top) / SLOT_PX) * 15));
+  const q = lp(new Date(+col.dataset.day));
+  return limaAt(q.y, q.m, q.d, CAL_START + Math.floor(m / 60), m % 60);
+}
+function bindGrid(){
+  const main = $("calMain");
+  main.querySelectorAll(".cal-col").forEach(col => col.onclick = e => { if (e.target !== col || S.calJustDragged) return; openNewAppt(slotFromPoint(col, e.clientY)); });
+  main.querySelectorAll("[data-done]").forEach(b => b.onclick = async e => {
+    e.stopPropagation();
+    const t = S.tasks.find(x => x.id === b.dataset.done); if (!t) return;
+    const { error } = await sb.from("crm_tasks").update({ done_at: t.done_at ? null : new Date().toISOString() }).eq("id", t.id);
+    if (error) return toast("No se actualizó: " + error.message);
+    toast(t.done_at ? "Tarea reabierta" : "Tarea hecha"); await refresh(false); renderCal();
+  });
+  main.querySelectorAll(".ev").forEach(ev => {
+    ev.addEventListener("pointerdown", e => {
+      if (e.target.closest("[data-done]")) return;
+      const off = ev.classList.contains("off"), x0 = e.clientX, y0 = e.clientY, r0 = ev.getBoundingClientRect();
+      let moved = false; ev.setPointerCapture(e.pointerId);
+      const move = m => {
+        if (!moved && Math.hypot(m.clientX - x0, m.clientY - y0) < 8) return;
+        if (!moved) { moved = true; S.calDrag = true; ev.classList.add("dragging"); if (off) { ev.style.position = "fixed"; ev.style.width = r0.width + "px"; ev.style.left = r0.left + "px"; ev.style.top = r0.top + "px"; } }
+        ev.style.transform = `translate(${m.clientX - x0}px, ${m.clientY - y0}px)`;
+      };
+      const up = async u => {
+        ev.removeEventListener("pointermove", move); ev.removeEventListener("pointerup", up); ev.removeEventListener("pointercancel", up);
+        if (!moved) { const t = S.tasks.find(x => x.id === ev.dataset.task); if (t) openLead(t.lead_id); return; }
+        S.calJustDragged = true; setTimeout(() => S.calJustDragged = false, 50);
+        ev.style.visibility = "hidden"; const under = document.elementFromPoint(u.clientX, u.clientY); ev.style.visibility = "";
+        const col = under && under.closest(".cal-col");
+        S.calDrag = false;
+        if (!col || u.type === "pointercancel") { renderCal(); return; }
+        const t = S.tasks.find(x => x.id === ev.dataset.task);
+        const topY = u.clientY - (e.clientY - r0.top);                   // la hora se toma del borde superior de la cita
+        const when = slotFromPoint(col, off ? u.clientY : topY + 2);
+        moveTask(t, when);
+      };
+      ev.addEventListener("pointermove", move); ev.addEventListener("pointerup", up); ev.addEventListener("pointercancel", up);
+    });
+  });
+}
+async function moveTask(t, when){
+  if (!t || Math.abs(new Date(t.due_at) - when) < 60e3) { renderCal(); return; }
+  const owner = t.assigned_to || S.me.id, cl = clashes(when, owner, t.id);
+  const go = async () => {
+    const { error } = await sb.from("crm_tasks").update({ due_at: when.toISOString() }).eq("id", t.id);
+    if (error) { toast("No se movió: " + error.message); renderCal(); return; }
+    const l = S.leads.find(x => x.id === t.lead_id);
+    if (l && l.next_action_task_id === t.id) await sb.from("crm_leads").update({ next_action_at: when.toISOString() }).eq("id", l.id);
+    closeDlg(); toast(`Movida a ${shortWhen(when)}`); await refresh(false); renderCal();
+  };
+  if (!cl.length) return go();
+  showDlg(`Choque de horario`, `<div class="clash"><b>Ya hay ${cl.length === 1 ? "otra tarea" : cl.length + " tareas"} a menos de ${MARGIN_MIN} min de ${shortWhen(when)}:</b>${cl.map(c => `${hm(c.due_at)} · ${esc(leadLabel(c.lead_id))} · ${esc(shortTitle(c.title, c.lead_id))}`).join("<br>")}</div>
+    <div class="actions"><button class="btn btn-ghost" type="button" id="dCancel">Cancelar</button><button class="btn btn-primary" type="button" id="dGo">Mover igual</button></div>`);
+  $("dCancel").onclick = () => { closeDlg(); renderCal(); }; $("dGo").onclick = go;
+}
+function showDlg(title, body){
+  const d = $("dlg");
+  d.innerHTML = `<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgT"><header><h3 id="dlgT">${esc(title)}</h3><button type="button" aria-label="Cerrar" id="dlgX">×</button></header><div class="body">${body}</div></div>`;
+  d.classList.remove("hidden");
+  $("dlgX").onclick = () => { closeDlg(); renderCal(); };
+  d.onclick = e => { if (e.target === d) { closeDlg(); renderCal(); } };
+}
+function showTaskList(ids){
+  const list = ids.map(id => S.tasks.find(t => t.id === id)).filter(Boolean).sort((a, b) => new Date(a.due_at) - new Date(b.due_at));
+  showDlg(`${list.length} tareas en este horario`, list.map(t => `<div class="task ${t.done_at ? "done" : ""} ${!t.done_at && new Date(t.due_at) < new Date() ? "overdue" : ""}" style="margin-top:8px">
+      <input type="checkbox" data-ldone="${t.id}" ${t.done_at ? "checked" : ""} aria-label="Marcar como hecha">
+      <div><div class="t">${esc(hm(t.due_at))} · ${esc(leadLabel(t.lead_id))}</div><div class="d">${esc(shortTitle(t.title, t.lead_id))}</div>
+      <button class="linky" type="button" data-lopen="${t.lead_id}">Abrir ficha</button></div></div>`).join(""));
+  document.querySelectorAll("#dlg [data-lopen]").forEach(b => b.onclick = () => { closeDlg(); openLead(b.dataset.lopen); });
+  document.querySelectorAll("#dlg [data-ldone]").forEach(cb => cb.onchange = async () => {
+    const { error } = await sb.from("crm_tasks").update({ done_at: cb.checked ? new Date().toISOString() : null }).eq("id", cb.dataset.ldone);
+    if (error) { cb.checked = !cb.checked; return toast("No se actualizó: " + error.message); }
+    toast(cb.checked ? "Tarea hecha" : "Tarea reabierta"); await refresh(false); renderCal();
+  });
+}
+function closeDlg(){ $("dlg").classList.add("hidden"); $("dlg").innerHTML = ""; }
+const toLimaInput = d => { const q = lp(d); const z = n => String(n).padStart(2, "0"); return `${q.y}-${z(q.m + 1)}-${z(q.d)}T${z(q.h)}:${z(q.mi)}`; };
+const fromLimaInput = v => { const [a, b] = v.split("T"); const [y, m, d] = a.split("-").map(Number); const [h, mi] = b.split(":").map(Number); return limaAt(y, m - 1, d, h, mi); };
+function openNewAppt(when, leadId){
+  const leads = S.leads.filter(l => !l.is_test || $("fTest").checked).sort((a, b) => (a.full_name || "~" + a.phone).localeCompare(b.full_name || "~" + b.phone, "es"));
+  const optLabel = l => `${l.full_name || fmtPhone(l.phone)}${l.full_name ? " · " + fmtPhone(l.phone) : ""}`;
+  showDlg("Nueva cita", `
+    <label for="aLead">Prospecto</label>
+    <input id="aLead" type="text" list="aLeads" placeholder="Escribe el nombre o el número" autocomplete="off" value="${leadId ? esc(optLabel(S.leads.find(l => l.id === leadId))) : ""}">
+    <datalist id="aLeads">${leads.map(l => `<option value="${esc(optLabel(l))}"></option>`).join("")}</datalist>
+    <label>Tipo</label>
+    <div class="types">${CAL_TYPES.map(([k, n], i) => `<button type="button" data-type="${k}" aria-pressed="${i === 0}">${n}</button>`).join("")}</div>
+    <div class="two">
+      <div><label for="aWhen">Fecha y hora</label><input id="aWhen" type="datetime-local" step="900" value="${toLimaInput(when)}"></div>
+      <div><label for="aWho">Agenda de</label><select id="aWho">${S.users.map(u => `<option value="${u.id}">${esc(u.full_name)}</option>`).join("")}</select></div>
+    </div>
+    <label for="aDetail">Detalle</label>
+    <textarea id="aDetail" rows="2" placeholder="Ej.: visita depto Jr. Universo 305; traer DNI"></textarea>
+    <div id="aClash"></div>
+    <div class="actions"><button class="btn btn-ghost" type="button" id="aCancel">Cancelar</button><button class="btn btn-gold" type="button" id="aSave">Guardar cita</button></div>`);
+  $("aWho").value = agendaOwner();
+  let type = CAL_TYPES[0][0], forced = false;
+  const pickLead = () => { const v = $("aLead").value.trim(); return leads.find(l => optLabel(l) === v) || leads.find(l => (l.full_name || "").toLowerCase() === v.toLowerCase() || String(l.phone).endsWith(v.replace(/\D/g, "")) && v.replace(/\D/g, "").length >= 6); };
+  const check = () => {
+    forced = false; const v = $("aWhen").value; if (!v) { $("aClash").innerHTML = ""; return []; }
+    const cl = clashes(fromLimaInput(v), $("aWho").value);
+    $("aClash").innerHTML = cl.length ? `<div class="clash"><b>Choque de horario: ya hay ${cl.length === 1 ? "otra tarea" : cl.length + " tareas"} a menos de ${MARGIN_MIN} min.</b>${cl.map(c => `${hm(c.due_at)} · ${esc(leadLabel(c.lead_id))} · ${esc(shortTitle(c.title, c.lead_id))}`).join("<br>")}</div>` : "";
+    $("aSave").textContent = cl.length ? "Guardar igual" : "Guardar cita";
+    return cl;
+  };
+  $("aLead").oninput = () => { const l = pickLead(); if (l && l.assigned_to) { $("aWho").value = l.assigned_to; check(); } };
+  document.querySelectorAll("#dlg [data-type]").forEach(b => b.onclick = () => { type = b.dataset.type; document.querySelectorAll("#dlg [data-type]").forEach(x => x.setAttribute("aria-pressed", String(x === b))); });
+  $("aWhen").oninput = check; $("aWho").oninput = check; check();
+  $("aCancel").onclick = () => { closeDlg(); renderCal(); };
+  $("aSave").onclick = async () => {
+    const l = pickLead(); if (!l) return toast("Elige el prospecto de la lista.");
+    if (!$("aWhen").value) return toast("Elige la fecha y la hora.");
+    const at = fromLimaInput($("aWhen").value), owner = $("aWho").value, detail = $("aDetail").value.trim();
+    const typeName = CAL_TYPES.find(x => x[0] === type)[1];
+    const title = `${typeName} con ${l.full_name || fmtPhone(l.phone)}`;
+    $("aSave").disabled = true;
+    const r = await sb.from("crm_tasks").insert({ lead_id: l.id, assigned_to: owner, title, detail: detail || null, due_at: at.toISOString(), created_by: S.me.id }).select("id").single();
+    if (r.error) { $("aSave").disabled = false; return toast("No se guardó: " + r.error.message); }
+    // La próxima acción del prospecto pasa a ser esta cita si es la más cercana (no se pisa una acción anterior aún pendiente).
+    const cur = l.next_action_at ? new Date(l.next_action_at) : null;
+    if (!cur || cur < new Date() || at < cur) {
+      const u = await sb.from("crm_leads").update({ next_action: `${typeName}${detail ? ": " + detail : ""}`, next_action_at: at.toISOString(), next_action_task_id: r.data.id }).eq("id", l.id);
+      if (u.error) toast("Cita guardada; no se actualizó la próxima acción: " + u.error.message);
+    }
+    closeDlg(); toast(`Cita guardada · ${shortWhen(at)}`); await refresh(false); renderCal();
+  };
+  setTimeout(() => { if (!leadId) $("aLead").focus(); }, 50);
+}
+
 /* ---------- Tareas ---------- */
 function taskHTML(t, withLead){
   const lead = S.leads.find(l=>l.id===t.lead_id);
@@ -1387,7 +1943,8 @@ function renderResults(){
 /* ---------- Pestañas ---------- */
 document.querySelectorAll("nav.tabs button").forEach(b => b.onclick = () => {
   document.querySelectorAll("nav.tabs button").forEach(x => x.setAttribute("aria-selected", x===b));
-  ["board","tasks","cadence","clients","campaigns","results"].forEach(v => $("view-"+v).classList.toggle("hidden", v !== b.dataset.view));
+  ["board","tasks","cal","cadence","clients","campaigns","results"].forEach(v => $("view-"+v).classList.toggle("hidden", v !== b.dataset.view));
+  if (b.dataset.view === "cal") openCal();
   if (b.dataset.view === "clients") loadClients();
   if (b.dataset.view === "results") loadResults();
   if (b.dataset.view === "cadence") loadCadence();
