@@ -159,6 +159,16 @@ aside.sheet{position:fixed;top:0;right:0;bottom:0;width:min(760px,100%);backgrou
 .reply textarea{min-height:60px}
 .tag.paused{background:var(--gold-soft);color:#6E5610;font-weight:600}
 .tag.stop{background:#FBEAEA;color:var(--danger);font-weight:600}
+/* Estado de atención (según el último contacto registrado por el asesor) */
+.tag.att-none{background:#FBEAEA;color:#B42318;font-weight:700}
+.tag.att-today{background:#E6F4EA;color:#1E7B3A;font-weight:700}
+.tag.att-old{background:#FDF1D8;color:#8A5A00;font-weight:700}
+.tag.att-replied{background:#E4ECF8;color:var(--navy);font-weight:700;display:inline-flex;align-items:center;gap:5px}
+.tag.att-replied i{width:7px;height:7px;border-radius:50%;background:#2563EB;box-shadow:0 0 0 3px rgba(37,99,235,.18)}
+.card.replied{border-left:3px solid #2563EB}
+.attn{padding:0 20px 2px}
+.attn .seg button .n{display:inline-block;min-width:18px;margin-left:6px;padding:0 6px;border-radius:10px;background:var(--mist);color:var(--muted);font-size:12px}
+.attn .seg button[aria-pressed=true] .n{background:rgba(255,255,255,.2);color:#fff}
 .perm{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px}
 .perm .fact b.ok{color:var(--ok)} .perm .fact b.no{color:var(--danger)}
 .consent-form{display:grid;grid-template-columns:1.3fr 1fr 1fr 1.6fr auto;gap:8px;align-items:end;margin-top:6px}
@@ -333,6 +343,12 @@ table.mini select{padding:4px 6px;font-size:12px}
       <label class="chk"><input type="checkbox" id="fTest"> Ver pruebas</label>
       <span class="sync" id="syncInfo"></span>
     </div>
+    <div class="attn"><div class="seg" id="fAttn" role="group" aria-label="Estado de atención">
+      <button type="button" data-attn="" aria-pressed="true">Todos</button>
+      <button type="button" data-attn="none" aria-pressed="false">Sin atender<span class="n" data-n="none"></span></button>
+      <button type="button" data-attn="replied" aria-pressed="false">Respondió sin contestar<span class="n" data-n="replied"></span></button>
+      <button type="button" data-attn="today" aria-pressed="false">Atendidos hoy<span class="n" data-n="today"></span></button>
+    </div></div>
     <div class="board" id="board"></div>
   </div>
 
@@ -551,9 +567,26 @@ async function refresh(sync){
 }
 
 /* ---------- Embudo ---------- */
-function filteredLeads(){
+/* Estado de atención: solo con last_contact_at (último contacto que registró el asesor por llamada o WhatsApp).
+   No se usa updated_at, que cambia con cualquier edición de la ficha. Los días se cuentan en hora de Lima. */
+const limaDay = d => new Date(d).toLocaleDateString("en-CA", { timeZone: "America/Lima" });
+function attention(l){
+  if (!("last_contact_at" in l)) return null;                       // el servidor aún no envía el dato
+  const replied = !!(l.last_contact_at && l.last_inbound_at && new Date(l.last_inbound_at) > new Date(l.last_contact_at));
+  if (!l.last_contact_at) return { key:"none", label:"Sin atender", cls:"att-none", replied:false };
+  const days = Math.round((Date.parse(limaDay(Date.now())) - Date.parse(limaDay(l.last_contact_at))) / 86400000);
+  if (days <= 0) return { key:"today", label:"Atendido hoy", cls:"att-today", replied };
+  return { key:"old", label:`Contactado hace ${days} día${days===1?"":"s"}`, cls:"att-old", replied };
+}
+function attnMatch(l, f){
+  if (!f) return true;
+  const a = attention(l); if (!a) return false;
+  return f === "replied" ? a.replied : a.key === f;
+}
+function filteredLeads(withAttn = true){
   const q = $("q").value.trim().toLowerCase(), a = $("fAssigned").value, c = $("fCampaign").value;
   return S.leads.filter(l =>
+    (!withAttn || attnMatch(l, S.attn)) &&
     ($("fTest").checked || !l.is_test) &&
     (!a || l.assigned_to === a) && (!c || l.campaign_code === c) &&
     (!$("fNoResp").checked || l.no_response) &&
@@ -562,7 +595,9 @@ function filteredLeads(){
 }
 function critLine(l){ return [l.district, l.budget, l.bedrooms ? l.bedrooms+" dorm." : null].filter(Boolean).map(esc).join(" · ") || "Sin criterios aún"; }
 function renderBoard(){
-  const leads = filteredLeads();
+  const base = filteredLeads(false), leads = filteredLeads();
+  document.querySelectorAll("#fAttn [data-n]").forEach(el => { const n = base.filter(l => attnMatch(l, el.dataset.n)).length; el.textContent = n; });
+  document.querySelectorAll("#fAttn [data-attn]").forEach(b => b.setAttribute("aria-pressed", String((S.attn||"") === b.dataset.attn)));
   $("funnel").innerHTML = S.stages.map(s => {
     const n = leads.filter(l=>l.stage_code===s.code).length;
     return `<button class="f-step ${s.owner==="humano"?"human":""}" data-stage="${s.code}" aria-pressed="${S.stageFilter===s.code}"><b>${n}</b><span>${esc(s.name)}</span></button>`;
@@ -582,7 +617,9 @@ function renderBoard(){
   $("board").scrollLeft = boardLeft; window.scrollTo(0, pageY);
 }
 function cardHTML(l){
-  const tags = [];
+  const tags = [], att = attention(l);
+  if (att) tags.push(`<span class="tag ${att.cls}" title="Último contacto registrado: ${att.key==="none" ? "ninguno" : esc(fmtDate(l.last_contact_at))}">${att.label}</span>`);
+  if (att && att.replied) tags.push(`<span class="tag att-replied" title="El cliente escribió ${esc(fmtDate(l.last_inbound_at))}, después del último contacto: hay que contestarle"><i></i>Respondió</span>`);
   tags.push(`<span class="tag">${esc(l.campaign_code)}</span>`);
   if (l.open_tasks) tags.push(`<span class="tag gold">${l.open_tasks} tarea${l.open_tasks>1?"s":""}</span>`);
   if (l.no_response) tags.push(`<span class="tag warn">Sin respuesta</span>`);
@@ -593,13 +630,14 @@ function cardHTML(l){
   else if (l.follow_up === "no") tags.push(`<span class="tag">Seguimiento: no</span>`);
   else if (l.no_response) tags.push(`<span class="tag decide">Decidir seguimiento</span>`);
   if (l.assigned_to !== S.me.id && l.assigned_name) tags.push(`<span class="tag">${esc(l.assigned_name)}</span>`);
-  return `<button class="card" data-id="${l.id}">
+  return `<button class="card ${att && att.replied ? "replied" : ""}" data-id="${l.id}">
     <div class="ph">${esc(l.full_name || fmtPhone(l.phone))}</div>
     <div class="crit">${critLine(l)}</div>
     <div class="meta">${tags.join("")}<span class="tag">${ago(l.last_activity)}</span></div>
   </button>`;
 }
 ["q","fAssigned","fCampaign","fNoResp","fDecide","fTest"].forEach(id => $(id).addEventListener("input", renderBoard));
+document.querySelectorAll("#fAttn [data-attn]").forEach(b => b.onclick = () => { S.attn = (S.attn||"") === b.dataset.attn ? "" : b.dataset.attn; renderBoard(); });
 
 /* ---------- Ficha ---------- */
 async function openLead(id, focus){
