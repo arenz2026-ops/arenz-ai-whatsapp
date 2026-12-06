@@ -231,7 +231,7 @@ class GuionDeCampanaTest(unittest.TestCase):
         turnos = [(ANUNCIO, banco.ia("new_search", "")), ("Ana", banco.ia("confirmation", "")),
                   ("No, necesito cochera", banco.ia("property_search", "", parking_required=True))]
         salida, registros = self.conversar(turnos, "on")
-        self.assertIn("otra opción", "\n".join(salida[2][1]))
+        self.assertIn("no tiene estacionamiento", "\n".join(salida[2][1]))  # respuesta específica (06/12)
         self.assertNotIn("campaign", registros[-1]["p_session"]["state"], "fuera del guion, sigue el flujo normal")
 
     def test_pregunta_en_cualquier_paso_y_retoma(self):
@@ -272,6 +272,51 @@ class GuionDeCampanaTest(unittest.TestCase):
                 self.assertNotIn("confirma un asesor", alquiler)
                 self.assertEqual(registros[1]["p_session"]["stage"], "awaiting_customer")
                 self.assertNotIn("presupuesto", "\n".join(m for _, b in salida for m in b))
+
+    def test_sara_si_con_pregunta_de_requisitos(self):
+        """06/12 (…4383): "Si claro cuales son los requisitos" — el bot tomó el sí e ignoró la pregunta."""
+        turnos = [(ANUNCIO, banco.ia("new_search", "")), ("Sara jimenez", banco.ia("confirmation", "")),
+                  ("Si claro cuales son los requisitos", banco.ia("confirmation", ""))]
+        for modo in ("on", "off"):
+            with self.subTest(modo=modo):
+                salida, registros = self.conversar(turnos, modo)
+                respuesta = "\n".join(salida[2][1])
+                self.assertIn("requisitos", respuesta)
+                self.assertIn("Bono MiVivienda", respuesta)
+                self.assertTrue(respuesta.endswith(app.CAMPAIGN_TIMELINE_QUESTION), "dijo que sí: avanza al plazo")
+
+    def test_daria_quiere_cochera_y_la_unidad_no_tiene(self):
+        """04/12 (…3178): "Quiero con cochera" se tomó como "sí, se adapta" en una unidad sin estacionamiento."""
+        turnos = [(ANUNCIO, banco.ia("new_search", "")), ("Daria", banco.ia("confirmation", "")),
+                  ("Quiero con cochera", banco.ia("property_search", "", parking_required=True))]
+        for modo in ("on", "off"):
+            with self.subTest(modo=modo):
+                salida, registros = self.conversar(turnos, modo)
+                respuesta = "\n".join(salida[2][1])
+                self.assertIn("no tiene estacionamiento", respuesta)
+                self.assertNotIn(app.CAMPAIGN_TIMELINE_QUESTION, respuesta)
+                self.assertNotIn("campaign", registros[-1]["p_session"]["state"], "sale del guion")
+                self.assertTrue(registros[-1]["p_search"]["state"]["criteria"].get("parking_required"))
+
+    def test_daria_precisa_el_plazo_en_el_paso_del_pago(self):
+        turnos = [(ANUNCIO, banco.ia("new_search", "")), ("Daria", banco.ia("confirmation", "")),
+                  ("Si me interesa", banco.ia("confirmation", "")), ("Enero", banco.ia("property_search", "")),
+                  ("O afines de diciembre", banco.ia("property_search", "")), ("Credito", banco.ia("property_search", ""))]
+        for modo in ("on", "off"):
+            with self.subTest(modo=modo):
+                salida, registros = self.conversar(turnos, modo)
+                self.assertTrue("\n".join(salida[4][1]).endswith(app.CAMPAIGN_PAYMENT_QUESTION), "vuelve a preguntar el pago")
+                criterios = registros[-1]["p_search"]["state"]["criteria"]
+                self.assertEqual(criterios["purchase_timeline"], "Enero; O afines de diciembre")
+                self.assertEqual(criterios["payment_method"], "credito")
+
+    def test_pregunta_por_la_cochera_se_responde(self):
+        turnos = [(ANUNCIO, banco.ia("new_search", "")), ("Daria", banco.ia("confirmation", "")),
+                  ("¿Tiene cochera?", banco.ia("general_question", ""))]
+        salida, _ = self.conversar(turnos, "off")
+        respuesta = "\n".join(salida[2][1])
+        self.assertIn("No tiene estacionamiento", respuesta)
+        self.assertTrue(respuesta.endswith(app.CAMPAIGN_FIT_QUESTION), "es una pregunta: responde y retoma")
 
     def test_pago(self):
         for texto, valor in (("Con crédito hipotecario", "credito"), ("al contado", "contado"),
