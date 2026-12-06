@@ -84,6 +84,10 @@ nav.tabs button[aria-selected=true]{color:#fff;background:rgba(255,255,255,.1);b
 .toolbar select{width:auto}
 .chk{display:inline-flex;gap:6px;align-items:center;font-size:14px;color:var(--muted)}
 .sync{margin-left:auto;font-size:12px;color:var(--muted)}
+.sync .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:1px}
+.sync .dot.on{background:#1E9E4A;box-shadow:0 0 0 3px rgba(30,158,74,.18)}
+.sync .dot.off{background:#C98A00}
+.live-note{display:flex;gap:10px;align-items:center;justify-content:space-between;background:#E4ECF8;color:var(--navy);border-radius:var(--r-s);padding:8px 12px;margin:0 0 12px;font-size:13px;font-weight:600}
 
 /* Tablero */
 .board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(250px,1fr);gap:12px;padding:0 20px 24px;overflow-x:auto;align-items:start}
@@ -707,7 +711,10 @@ async function start(){
   $("fAssigned").innerHTML = '<option value="">Todos los responsables</option>' + S.users.map(x=>`<option value="${x.id}">${esc(x.full_name)}</option>`).join("");
   fillCampaignFilter();
   await refresh(true);
-  clearInterval(S.timer); S.timer = setInterval(() => refresh(true), 60000);
+  startRealtime();
+  // Respaldo: si el tiempo real está caído, refresca cada 30 s; si está conectado, igual revisa cada 2 min por seguridad.
+  clearInterval(S.timer); S.tick = 0;
+  S.timer = setInterval(() => { if (document.hidden) return; if (S.rtStatus !== "SUBSCRIBED" || ++S.tick % 4 === 0) refresh(true); }, 30000);
 }
 function fillCampaignFilter(){
   const cur = $("fCampaign").value;
@@ -715,14 +722,83 @@ function fillCampaignFilter(){
   $("fCampaign").value = cur;
 }
 async function refresh(sync){
-  if (sync) { const r = await sb.rpc("crm_sync_from_bot"); if (r.error) console.warn(r.error); }
-  const [b, t] = await Promise.all([ sb.rpc("crm_board"), sb.from("crm_tasks").select("*").order("due_at",{ascending:true,nullsFirst:false}) ]);
-  if (b.error) { toast("No se pudo cargar el embudo: "+b.error.message); return; }
-  S.leads = b.data || []; S.tasks = t.data || [];
-  $("syncInfo").textContent = "Actualizado " + new Date().toLocaleTimeString("es-PE",{hour:"2-digit",minute:"2-digit"});
-  renderBoard(); renderTasks(); renderCampaigns();
-  if (!$("view-cal").classList.contains("hidden") && !S.calDrag) renderCal();
+  // Una sola recarga a la vez; si llegan más cambios mientras tanto, se hace otra al terminar.
+  if (S.refreshing) { S.refreshAgain = S.refreshAgain || (sync ? "sync" : "plain"); return; }
+  S.refreshing = true;
+  try {
+    if (sync) { const r = await sb.rpc("crm_sync_from_bot"); if (r.error) console.warn(r.error); }
+    const [b, t] = await Promise.all([ sb.rpc("crm_board"), sb.from("crm_tasks").select("*").order("due_at",{ascending:true,nullsFirst:false}) ]);
+    if (b.error) { toast("No se pudo cargar el embudo: "+b.error.message); return; }
+    S.leads = b.data || []; S.tasks = t.data || [];
+    S.lastRefresh = new Date(); liveBadge();
+    renderBoard(); renderTasks(); renderCampaigns();
+    if (!$("view-cal").classList.contains("hidden") && !S.calDrag) renderCal();
+  } finally {
+    S.refreshing = false;
+    if (S.refreshAgain) { const again = S.refreshAgain; S.refreshAgain = null; refresh(again === "sync"); }
+  }
 }
+
+/* ---------- Tiempo real (Supabase Realtime) ----------
+   Cada cambio en estas tablas avisa a la pantalla. Se juntan los avisos de un segundo y se recarga el tablero con una sola
+   consulta (contadores, tarjetas y columnas salen de ahí), sin perder filtros ni la posición del scroll.
+   Un mensaje de WhatsApp o un cambio del bot primero se sincroniza al CRM (crm_sync_from_bot). Si la ficha abierta es la
+   del lead que cambió, se actualiza ahí mismo, salvo que estés escribiendo en ella: entonces aparece un aviso. */
+const LIVE_TABLES = ["crm_leads", "crm_tasks", "crm_notes", "crm_touches", "lead_profiles", "conversation_messages"];
+function liveBadge(){
+  const on = S.rtStatus === "SUBSCRIBED";
+  const at = S.lastRefresh ? S.lastRefresh.toLocaleTimeString("es-PE",{hour:"2-digit",minute:"2-digit"}) : "—";
+  $("syncInfo").innerHTML = `<i class="dot ${on ? "on" : "off"}"></i>${on ? "En vivo" : "Reconectando (se actualiza cada 30 s)"} · Actualizado ${at}`;
+  $("syncInfo").title = on ? "Los cambios aparecen solos, sin recargar." : "Sin conexión en vivo: el CRM reintenta solo y mientras tanto se actualiza cada 30 segundos.";
+}
+function startRealtime(){
+  if (S.rt) { sb.removeChannel(S.rt); S.rt = null; }
+  clearTimeout(S.rtRetryT);
+  S.livePend = S.livePend || { leads: new Set(), sync: false };
+  const ch = sb.channel("crm-live-" + Date.now());
+  LIVE_TABLES.forEach(t => ch.on("postgres_changes", { event: "*", schema: "public", table: t }, payload => onLive(t, payload)));
+  ch.subscribe(status => {
+    if (S.rt !== ch) return;
+    const was = S.rtStatus; S.rtStatus = status; liveBadge();
+    if (status === "SUBSCRIBED") { S.rtTries = 0; if (was && was !== "SUBSCRIBED") refresh(true); }   // al volver, ponerse al día
+    else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+      const wait = Math.min(30000, 2000 * 2 ** (S.rtTries = (S.rtTries || 0) + 1));
+      clearTimeout(S.rtRetryT); S.rtRetryT = setTimeout(startRealtime, wait);
+    }
+  });
+  S.rt = ch;
+}
+function onLive(table, payload){
+  const row = (payload.new && Object.keys(payload.new).length ? payload.new : payload.old) || {};
+  let leadId = table === "crm_leads" ? row.id : row.lead_id;
+  if (!leadId && row.phone) { const l = S.leads.find(x => x.phone === row.phone); leadId = l && l.id; }
+  if (table === "conversation_messages" || table === "lead_profiles") S.livePend.sync = true;   // pasa por el bot: sincronizar
+  if (leadId) S.livePend.leads.add(leadId);
+  clearTimeout(S.liveT); S.liveT = setTimeout(flushLive, 1000);
+}
+async function flushLive(){
+  if (document.hidden) { S.liveStale = true; return; }          // en otra pestaña: se pone al día al volver
+  const p = S.livePend; S.livePend = { leads: new Set(), sync: false };
+  await refresh(p.sync);
+  if (S.openId && p.leads.has(S.openId)) refreshOpenLead();
+  if (!$("view-cadence").classList.contains("hidden")) loadCadence();
+  if (!$("view-clients").classList.contains("hidden") && !typingIn(document.getElementById("view-clients"))) loadClients();
+}
+function typingIn(el){ const a = document.activeElement; return !!(el && a && el.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)); }
+function refreshOpenLead(){
+  const sh = $("sheet"); if (sh.classList.contains("hidden") || !S.openId) return;
+  if (!S.sheetDirty && !typingIn(sh)) return openLead(S.openId);
+  if (sh.querySelector(".live-note")) return;
+  const body = sh.querySelector(".sheet-body") || sh;
+  const n = document.createElement("div"); n.className = "live-note";
+  n.innerHTML = `<span>Hay novedades en esta ficha.</span><button type="button" class="btn btn-ghost">Actualizar ficha</button>`;
+  n.querySelector("button").onclick = () => { S.sheetDirty = false; openLead(S.openId); };
+  body.prepend(n);
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !S.me) return;
+  if (S.liveStale || S.rtStatus !== "SUBSCRIBED") { S.liveStale = false; refresh(true); if (S.openId) refreshOpenLead(); }
+});
 
 /* ---------- Embudo ---------- */
 /* Estado de atención: solo con last_contact_at (último contacto que registró el asesor por llamada o WhatsApp).
@@ -838,6 +914,7 @@ async function openLead(id, focus){
   const sh = $("sheet");
   // Si la ficha de este cliente ya está abierta (por ejemplo, tras guardar algo), se recarga en el mismo lugar.
   const reopen = !sh.classList.contains("hidden") && S.openId === id;
+  S.sheetDirty = false;
   const keepY = reopen ? ((sh.querySelector(".sheet-body") || {}).scrollTop || 0) : 0;
   const keepChat = reopen && $("chat") ? $("chat").scrollTop : null;
   S.openId = id;
@@ -922,6 +999,7 @@ function startLiveChat(id, msgs){
   }, 8000);
 }
 $("scrim").onclick = closeLead;
+$("sheet").addEventListener("input", () => { S.sheetDirty = true; });   // algo escrito en la ficha: el tiempo real no la recarga sola
 document.addEventListener("keydown", e => { if (e.key==="Escape") closeLead(); });
 
 function renderLead(l, d, notes){
