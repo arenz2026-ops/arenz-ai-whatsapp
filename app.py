@@ -1765,6 +1765,7 @@ AD_FACT_TOPICS = (
     (r"bono|mi\s*vivienda|\bafp\b|cr[eé]dito|financ|hipotecari|pr[eé]stamo|\bbanco", r"mi\s*vivienda|\bafp\b"),
     (r"amobl|amuebl|mueble|equipad", r"amoblado|muebles"),
     (r"cocher|estacionamiento|parking|garaje", r"estacionamiento"),
+    (r"requisit|documentos|qu[eé] necesito para", r"mi\s*vivienda|\bafp\b"),
     (r"\bpiso\b|\bnivel\b", r"^piso\b"),
     (r"cocina", r"cocina"),
     (r"balc[oó]n|terraza|\bsala\b", r"balc[oó]n"),
@@ -1869,6 +1870,9 @@ def unit_facts_asked(item, user_text):
         if address:
             sentences.append(f"Queda en {address}." + (f" Ubicación en el mapa: {maps.group(0)}" if maps else ""))
     sentences += ad_lines_for(public.get("public_reference"), text)
+    if re.search(r"requisit|documentos", text, re.IGNORECASE):
+        sentences.append(f"Un asesor de {COMMERCIAL_BRAND} te explica los requisitos y documentos según cómo vayas a "
+                         "comprarlo (crédito hipotecario o contado).")
     if LEGAL_WORDS.search(text):
         # La situación legal nunca la afirma el bot (FICHA_RULES); si hay una carga registrada, se avisa.
         sentences.append(CHARGE_NOTICE if unit_has_charge(public.get("public_reference")) else
@@ -4089,11 +4093,19 @@ CAMPAIGN_QUESTION_START = re.compile(r"^\s*[¿¡]?\s*(?:y\s+)?(?:qu[eé]|c[oó]m
                                      re.IGNORECASE)
 
 
+# 06/12 (Sara): "Si claro cuales son los requisitos" — la pregunta va después del "sí" y sin signo de interrogación.
+CAMPAIGN_QUESTION_INSIDE = re.compile(r"\b(?:cu[aá]l(?:es)?\s+(?:son|es)|qu[eé]\s+(?:necesito|requisitos|documentos|hay|incluye)|"
+                                      r"c[oó]mo\s+(?:puedo|hago|es|ser[ií]a)|requisitos)\b", re.IGNORECASE)
+# 04/12 (Daria): "Quiero con cochera" en una unidad sin estacionamiento se tomó como "sí, se adapta".
+CAMPAIGN_PARKING_WANTED = re.compile(r"\b(?:quiero|necesito|busco|deseo|tiene que|debe|con|me gustar[ií]a)\b[^?]{0,25}"
+                                     r"\b(?:cocher\w*|estacionamiento\w*|parking|garaje)", re.IGNORECASE)
+
+
 def campaign_answer(item, previous, text, observation):
     """Respuesta a una pregunta sobre la unidad en medio del guion, o None si el mensaje no pregunta nada.
 
     Solo cuenta lo que tiene forma de pregunta: "Con crédito hipotecario" responde el guion, no pregunta por el Bono."""
-    if not ("?" in (text or "") or CAMPAIGN_QUESTION_START.search(text or "")):
+    if not ("?" in (text or "") or CAMPAIGN_QUESTION_START.search(text or "") or CAMPAIGN_QUESTION_INSIDE.search(text or "")):
         return None
     facts = unit_facts_asked(item, text) if item else None
     if facts:
@@ -4156,7 +4168,19 @@ def campaign_turn(sender, previous, text, observation, store, campaign):
     reply_class = customer_reply(observation) or {}
     answer = campaign_answer(item, previous, text, observation)
     question = CAMPAIGN_STEP_QUESTIONS.get(step)
-    if answer and question and not (step == "fit" and CAMPAIGN_FIT_YES.search(text or "") and "?" not in text):
+    no_parking = bool(item) and (item["public"].get("parking_spaces") in (0, None)
+                                 or "sin estacionamiento" in (item["public"].get("public_description") or "").casefold())
+    if no_parking and CAMPAIGN_PARKING_WANTED.search(text or "") and "?" not in (text or ""):
+        reply = ("Te cuento que este departamento no tiene estacionamiento 🚗 Si la cochera es indispensable para ti, te "
+                 "ayudo a buscar otras opciones con estacionamiento. ¿En qué distrito y con qué presupuesto lo buscas?")
+        return campaign_result(previous, text, observation, reference, "done", reply, "qualification",
+                               f"Lead de la campaña {reference}: necesita cochera y la unidad no tiene; se ofrece otra búsqueda.",
+                               {"parking_required": True})
+    if answer and step == "fit" and CAMPAIGN_FIT_YES.search(text or "") and not CAMPAIGN_FIT_NO.search(text or ""):
+        # "Sí claro, ¿cuáles son los requisitos?": se responde la pregunta y se avanza, porque dijo que sí.
+        return campaign_result(previous, text, observation, reference, "timeline", f"{answer} {CAMPAIGN_TIMELINE_QUESTION}",
+                               "property_detail", f"Lead de la campaña {reference}: el departamento se adapta; consulta respondida.")
+    if answer and question:
         return campaign_result(previous, text, observation, reference, step, f"{answer} {question}", "property_detail",
                                f"Lead de la campaña {reference}: consulta sobre la unidad; se retoma el guion.")
     if step == "fit":
@@ -4177,6 +4201,14 @@ def campaign_turn(sender, previous, text, observation, store, campaign):
                                f"Lead de la campaña {reference}: lo necesita para {when}.", {"purchase_timeline": when})
     if step == "payment":
         payment = campaign_payment(text, observation)
+        if payment == "por_definir" and TIMELINE_IN_TEXT.search(text or "") and not CAMPAIGN_UNDECIDED.search(text or ""):
+            # 04/12 (Daria): "O afines de diciembre" precisaba el plazo, no el pago: se anota y se repite la pregunta.
+            state_criteria = (conversation_state(previous) or {})
+            when = "; ".join(v for v in (state_criteria.get("purchase_timeline"), (text or "").strip()[:80]) if v)
+            return campaign_result(previous, text, observation, reference, "payment",
+                                   f"Perfecto, lo anoto 👍 {CAMPAIGN_PAYMENT_QUESTION}", "property_detail",
+                                   f"Lead de la campaña {reference}: precisa el plazo ({(text or '')[:60]}).",
+                                   {"purchase_timeline": when})
         updates = {"payment_method": payment}
         if payment in ("credito", "mixto"):
             updates["credit_status"] = "por_evaluar"

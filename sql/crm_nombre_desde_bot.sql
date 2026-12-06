@@ -2,7 +2,7 @@
 -- crm_leads.full_name. Antes no lo copiaba nada: Sheyla Chirinos y María Guevara dieron su nombre, el bot lo guardó
 -- y la ficha del CRM quedó solo con el número hasta que un asesor lo escribió a mano.
 -- Nunca pisa un nombre ya cargado (solo si full_name está vacío) y solo copia nombres con letras y espacios.
--- PENDIENTE DE CONFIRMACIÓN: no aplicado en producción.
+-- Aplicado en Supabase el 06/12 (migración crm_nombre_desde_bot), tras la confirmación de ARENZ.
 do $$
 declare d text; n text;
 begin
