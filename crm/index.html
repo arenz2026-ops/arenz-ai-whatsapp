@@ -74,6 +74,10 @@ nav.tabs button[aria-selected=true]{color:#fff;background:rgba(255,255,255,.1);b
 .f-step span{font-size:12px;color:var(--muted);white-space:nowrap}
 .f-step.human b{color:#8C6F12}
 .f-step[aria-pressed=true] span{color:var(--navy);font-weight:600}
+.f-step.total{border-right:2px solid var(--line);margin-right:2px}
+.f-step.total span{font-weight:600;color:var(--navy)}
+.col.tests{opacity:.85}
+.col.tests h3{color:var(--muted)}
 
 .toolbar{display:flex;gap:10px;align-items:center;padding:12px 20px;flex-wrap:wrap}
 .toolbar input[type=text]{max-width:280px}
@@ -734,14 +738,17 @@ function filteredLeads(withAttn = true){
 }
 function critLine(l){ return [l.district, l.budget, l.bedrooms ? l.bedrooms+" dorm." : null].filter(Boolean).map(esc).join(" · ") || "Sin criterios aún"; }
 function renderBoard(){
-  const base = filteredLeads(false), leads = filteredLeads();
+  // Los leads de prueba nunca cuentan: ni en el total, ni por etapa, ni en el estado de atención.
+  // Con «Ver pruebas» se muestran aparte, en la columna «Pruebas».
+  const base = filteredLeads(false).filter(l => !l.is_test), all = filteredLeads();
+  const leads = all.filter(l => !l.is_test), tests = all.filter(l => l.is_test);
   document.querySelectorAll("#fAttn [data-n]").forEach(el => { const n = base.filter(l => attnMatch(l, el.dataset.n)).length; el.textContent = n; });
   document.querySelectorAll("#fAttn [data-attn]").forEach(b => b.setAttribute("aria-pressed", String((S.attn||"") === b.dataset.attn)));
-  $("funnel").innerHTML = S.stages.map(s => {
+  $("funnel").innerHTML = `<button class="f-step total" data-stage="" aria-pressed="${!S.stageFilter}" title="Prospectos visibles con los filtros activos (sin pruebas)"><b>${leads.length}</b><span>Total</span></button>` + S.stages.map(s => {
     const n = leads.filter(l=>l.stage_code===s.code).length;
     return `<button class="f-step ${s.owner==="humano"?"human":""}" data-stage="${s.code}" aria-pressed="${S.stageFilter===s.code}"><b>${n}</b><span>${esc(s.name)}</span></button>`;
   }).join("");
-  $("funnel").querySelectorAll(".f-step").forEach(b => b.onclick = () => { S.stageFilter = S.stageFilter===b.dataset.stage ? null : b.dataset.stage; renderBoard(); });
+  $("funnel").querySelectorAll(".f-step").forEach(b => b.onclick = () => { S.stageFilter = !b.dataset.stage || S.stageFilter===b.dataset.stage ? null : b.dataset.stage; renderBoard(); });
   const stages = S.stageFilter ? S.stages.filter(s=>s.code===S.stageFilter) : S.stages;
   const boardLeft = $("board").scrollLeft, pageY = window.scrollY;
   $("board").innerHTML = stages.map(s => {
@@ -751,7 +758,11 @@ function renderBoard(){
       <div class="who-moves">${s.owner==="bot" ? "La mueve el bot" : "La mueven tú o Cecilia"}</div>
       ${items.map(cardHTML).join("") || '<div class="empty">Sin prospectos en esta etapa.</div>'}
     </div>`;
-  }).join("");
+  }).join("") + (tests.length && !S.stageFilter ? `<div class="col tests">
+      <h3><span>Pruebas</span><span>${tests.length}</span></h3>
+      <div class="who-moves">No cuentan en los contadores</div>
+      ${tests.map(cardHTML).join("")}
+    </div>` : "");
   $("board").querySelectorAll(".card").forEach(c => c.onclick = () => openLead(c.dataset.id));
   $("board").scrollLeft = boardLeft; window.scrollTo(0, pageY);
 }
@@ -955,14 +966,23 @@ function renderLead(l, d, notes){
   bindNotes(l, notes);
   if (S.searchCache && S.searchCache[l.id]) bindSearch(l, S.searchCache[l.id]);
   loadSearch(l);
+  // «Es una prueba» se guarda al marcarlo (antes solo con «Guardar cambios» y se perdía si no se pulsaba).
+  $("dTest").onchange = async () => {
+    const val = $("dTest").checked;
+    const { data, error } = await sb.from("crm_leads").update({ is_test: val }).eq("id", l.id).select("id, is_test");
+    if (error || !data || !data.length || data[0].is_test !== val) { $("dTest").checked = !val; return toast("No se guardó: " + (error ? error.message : "no tienes permiso para cambiar este prospecto.")); }
+    toast(val ? "Marcado como prueba: ya no cuenta en el tablero" : "Ya no es prueba: vuelve a contar en el tablero");
+    await refresh(false); openLead(l.id);
+  };
   $("dStage").onchange = () => $("lostWrap").classList.toggle("hidden", $("dStage").value !== "cerrado_perdido");
   $("dSave").onclick = async () => {
     const stage = $("dStage").value, lost = $("dLost").value || null;
     if (stage === "cerrado_perdido" && !lost) return toast("Elige el motivo de pérdida.");
     const upd = { stage_code:stage, assigned_to:$("dAssigned").value, campaign_code:$("dCampaign").value,
                   lost_reason_code: stage==="cerrado_perdido" ? lost : null, full_name:$("dName").value.trim()||null, is_test:$("dTest").checked };
-    const { error } = await sb.from("crm_leads").update(upd).eq("id", l.id);
+    const { data, error } = await sb.from("crm_leads").update(upd).eq("id", l.id).select("id");
     if (error) return toast("No se guardó: "+error.message);
+    if (!data || !data.length) return toast("No se guardó: no tienes permiso para cambiar este prospecto.");
     toast("Cambios guardados"); await refresh(false); openLead(l.id);
   };
   $("followBox").querySelectorAll("[data-fu]").forEach(b => b.onclick = async () => {
@@ -1842,7 +1862,7 @@ function renderTasks(){
   const who = $("tWho").value, showDone = $("tDone").checked;
   const visibleLead = id => { const l = S.leads.find(x=>x.id===id); return l && !l.is_test; };
   const list = S.tasks.filter(t => (showDone || !t.done_at) && (!who || t.assigned_to === S.me.id) && (visibleLead(t.lead_id) || $("fTest").checked));
-  const mineOpen = S.tasks.filter(t => !t.done_at && t.assigned_to === S.me.id).length;
+  const mineOpen = S.tasks.filter(t => !t.done_at && t.assigned_to === S.me.id && visibleLead(t.lead_id)).length;
   $("taskCount").textContent = mineOpen ? "("+mineOpen+")" : "";
   $("taskList").innerHTML = list.map(t=>taskHTML(t,true)).join("") || '<div class="empty" style="margin-top:12px">No tienes tareas pendientes.</div>';
   bindTaskChecks($("taskList"));
