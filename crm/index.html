@@ -775,29 +775,31 @@ function renderBoard(){
 /* Tarjeta con orden fijo, igual en todas:
    1) nombre · 2) lo que busca · 3) próxima acción ·
    4) estado: atención, «Respondió», filtro de los 5 ·
-   5) alertas, solo si aplican y siempre en este orden: No contactar, Sin respuesta, seguimiento, Bot en pausa, Prueba ·
-   6) pie: responsable · campaña · última actividad. */
+   5) alertas, solo si aplican y siempre en este orden: No contactar, Sin respuesta, seguimiento, Bot en pausa ·
+   6) pie, solo si aporta: responsable (si no eres tú) · campaña (si no la estás filtrando). */
 function cardHTML(l){
   const att = attention(l), state = [], alerts = [];
   if (att) state.push(`<span class="tag ${att.cls}" title="Último contacto registrado: ${att.key==="none" ? "ninguno" : esc(fmtDate(l.last_contact_at))}">${att.label}</span>`);
   if (att && att.replied) state.push(`<span class="tag att-replied" title="El cliente escribió ${esc(fmtDate(l.last_inbound_at))}, después del último contacto: hay que contestarle"><i></i>Respondió</span>`);
   if ("qualification" in l) { const sc = qualScore(l.qualification); state.push(`<span class="tag ${sc.n === 5 ? "qok" : "qmiss"}" title="${sc.n === 5 ? "Filtro de los 5 completo" : "Falta: " + sc.missing.join(", ")}">Filtro ${sc.n}/5</span>`); }
   if (l.opted_out) alerts.push(`<span class="tag stop">No contactar</span>`);
-  if (l.no_response) alerts.push(`<span class="tag warn">Sin respuesta</span>`);
+  // «Sin respuesta» y «Decidir seguimiento» decían lo mismo: una sola etiqueta.
+  if (l.no_response && !l.follow_up) alerts.push(`<span class="tag warn">Sin respuesta · decidir seguimiento</span>`);
+  else if (l.no_response) alerts.push(`<span class="tag warn">Sin respuesta</span>`);
   if (l.follow_up === "si") alerts.push(`<span class="tag">Seguimiento: sí</span>`);
   else if (l.follow_up === "no") alerts.push(`<span class="tag">Seguimiento: no</span>`);
-  else if (l.no_response) alerts.push(`<span class="tag decide">Decidir seguimiento</span>`);
   if (l.bot_paused) alerts.push(`<span class="tag paused">Bot en pausa</span>`);
-  if (l.is_test) alerts.push(`<span class="tag test">Prueba</span>`);
-  const who = l.assigned_to === S.me.id ? "Tú" : (l.assigned_name || "Sin responsable");
-  const foot = [who, l.campaign_code || "Sin campaña", "Actividad " + (ago(l.last_activity) || "sin registro")].map(esc).join(" · ");
+  // Pie solo con lo que no se ve en pantalla: el responsable si no eres tú, y la campaña si no la estás filtrando.
+  // («Prueba» ya lo dice su columna; la hora de actividad repetía «Contactado hace…».)
+  const foot = [l.assigned_to !== S.me.id ? (l.assigned_name || "Sin responsable") : null,
+                $("fCampaign").value ? null : (l.campaign_code || "Sin campaña")].filter(Boolean).map(esc).join(" · ");
   return `<button class="card ${att && att.replied ? "replied" : ""}" data-id="${l.id}">
     <div class="ph">${esc(l.full_name || fmtPhone(l.phone))}</div>
     <div class="crit">${critLine(l)}</div>
     ${nextHTML(l) || '<div class="nxt none"><span class="t">Sin próxima acción</span></div>'}
     ${state.length ? `<div class="meta">${state.join("")}</div>` : ""}
     ${alerts.length ? `<div class="meta">${alerts.join("")}</div>` : ""}
-    <div class="foot">${foot}</div>
+    ${foot ? `<div class="foot">${foot}</div>` : ""}
   </button>`;
 }
 ["q","fAssigned","fCampaign","fNoResp","fDecide","fTest"].forEach(id => $(id).addEventListener("input", renderBoard));
@@ -1552,21 +1554,40 @@ function shortWhen(d){
 }
 
 /* ---------- Parte 1: próxima acción en la tarjeta ---------- */
+// Texto de la tarea sin lo que la tarjeta ya muestra: nombre del cliente, su teléfono, la campaña y etiquetas
+// genéricas como «(asesor)». «Llamar a Guadalupe Carpio (16:00 o 18:00)» → «Llamar (16:00 o 18:00)».
+const ACCENT = { a:"[aá]", e:"[eé]", i:"[ií]", o:"[oó]", u:"[uúü]", n:"[nñ]" };
+function nameRx(name){
+  return String(name).trim().split(/\s+/).map(w => [...w.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()]
+    .map(ch => ACCENT[ch] || ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("")).join("\\s+");
+}
 function shortTitle(t, leadId){
   let s = String(t || "").replace(/^Cadencia:\s*/i, "").trim();
   const l = leadId && S.leads.find(x => x.id === leadId);
-  const m = s.match(/^(Seguimiento|Atender pedido de asesor):\s*(.+)$/i);       // «Seguimiento: <nombre o número del mismo cliente>» → «Seguimiento»
-  if (m && l) { const rest = m[2].replace(/\D/g, ""); if (m[2] === l.full_name || (rest.length >= 9 && String(l.phone).endsWith(rest.slice(-9)))) s = m[1]; }
-  // Sin números de teléfono: el número ya está en la ficha («Llamar al 942 871 136 (lead …)» → «Llamar (lead …)»).
-  s = s.replace(/\s*\b(?:al|a|del|de)?\s*\+?(?:51[\s-]?)?9\d{2}[\s-]?\d{3}[\s-]?\d{3}\b/gi, "")
+  // Teléfono (ya está en la ficha).
+  s = s.replace(/(?:\s*\b(?:al|a|del|de)\b)?\s*\+?(?<!\d)(?:51[\s-]?)?9\d{2}[\s-]?\d{3}[\s-]?\d{3}(?!\d)/gi, "");
+  // Nombre del cliente (ya es el título de la tarjeta): completo, dos primeras palabras o solo el primer nombre.
+  if (l && l.full_name) {
+    const words = l.full_name.trim().split(/\s+/);
+    const forms = [...new Set([words.join(" "), words.slice(0, 2).join(" "), words[0]].filter(w => w.length >= 3))];
+    for (const f of forms) {
+      const n = nameRx(f);
+      s = s.replace(new RegExp(`\\s*\\b(?:a|al|con|por|para)\\s+${n}(?![\\p{L}])`, "giu"), "")
+           .replace(new RegExp(`^${n}\\s*:\\s*`, "iu"), "")
+           .replace(new RegExp(`\\s*:\\s*${n}\\s*$`, "iu"), "");
+    }
+  }
+  // Campaña y etiquetas genéricas.
+  s = s.replace(/\s*[-–]?\s*\(?\s*lead\s+(?:jr\.?\s*universo|org[aá]nico)\s*\)?/gi, "")
+       .replace(/\s*\((?:jr\.?\s*universo|asesor|cliente)\)/gi, "")
        .replace(/\(\s*\)/g, "").replace(/\s{2,}/g, " ").replace(/^[\s:·,-]+|[\s:·,-]+$/g, "").trim();
   if (!s) s = "Seguimiento";
-  return s;
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 function nextAction(l){
   const open = S.tasks.filter(t => t.lead_id === l.id && !t.done_at && t.due_at).sort((a,b) => new Date(a.due_at) - new Date(b.due_at));
   if (open.length) return { title: shortTitle(open[0].title, l.id), at: open[0].due_at, more: open.length - 1 };
-  if (l.next_action_at) return { title: shortTitle(l.next_action || "Próxima acción"), at: l.next_action_at, more: 0 };
+  if (l.next_action_at) return { title: shortTitle(l.next_action || "Próxima acción", l.id), at: l.next_action_at, more: 0 };
   return null;
 }
 function nextHTML(l){
