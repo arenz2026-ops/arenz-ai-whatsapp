@@ -376,7 +376,7 @@ table.mini select{padding:4px 6px;font-size:12px}
 }
 /* Lo que busca: filtro de los 5 */
 .q5{display:grid;gap:8px}
-.q5 .qrow{display:grid;grid-template-columns:78px minmax(0,1fr) auto;gap:10px;align-items:start;border:1px solid var(--line);border-radius:var(--r-s);padding:9px 12px;background:#fff}
+.q5 .qrow{display:grid;grid-template-columns:78px minmax(0,1fr);gap:10px;align-items:start;border:1px solid var(--line);border-radius:var(--r-s);padding:9px 12px;background:#fff}
 .q5 .qk{font-family:var(--narrow);font-weight:700;color:var(--navy);font-size:15px;letter-spacing:.03em;padding-top:1px}
 .q5 .qv{font-size:14px;line-height:1.45}
 .q5 .qv .val{font-weight:600}
@@ -387,11 +387,13 @@ table.mini select{padding:4px 6px;font-size:12px}
 .q5 .qform{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;align-items:end;margin-top:4px}
 .q5 .qform label{margin:0 0 4px}
 .q5 .qform .w2{grid-column:span 2} .q5 .qform .w4{grid-column:1/-1}
+.note .nb{white-space:pre-line}
+.note textarea{width:100%;min-height:80px}
 .q5 .qconf{background:#FDF1D8;border:1px solid #E7C27A;color:#6B4600;border-radius:var(--r-s);padding:8px 12px;font-size:13px}
 .tag.qok{background:#E6F4EA;color:#1E7B3A;font-weight:600}
 .tag.qmiss{background:var(--mist);color:#5B6B82;font-weight:600}
 .q5 .qform .acts{grid-column:1/-1;display:flex;gap:8px;justify-content:flex-end}
-@media (max-width:820px){ .q5 .qrow{grid-template-columns:64px minmax(0,1fr) auto} .q5 .qform{grid-template-columns:1fr 1fr} .q5 .qform .w2{grid-column:1/-1} }
+@media (max-width:820px){ .q5 .qrow{grid-template-columns:64px minmax(0,1fr)} .q5 .qform{grid-template-columns:1fr 1fr} .q5 .qform .w2{grid-column:1/-1} }
 </style>
 </head>
 <body>
@@ -814,18 +816,30 @@ function ptype(t){
            duplex:"Dúplex", "dúplex":"Dúplex", penthouse:"Penthouse", studio:"Minidepartamento", loft:"Loft",
            parking:"Estacionamiento", warehouse:"Almacén"})[k] || (k.charAt(0).toUpperCase() + k.slice(1));
 }
+/* Criterios para Cadencia y Clientes: la calificación (lead_profiles → qualification) manda; la búsqueda activa del bot completa lo que falte. */
+function mergedCriteria(r){
+  const c = Object.assign({}, r.criteria || {}), q = (r.qualification && typeof r.qualification === "object") ? r.qualification : {};
+  const g = k => (q[k] && typeof q[k] === "object") ? q[k] : {};
+  const set = (k, v) => { if (v !== undefined && v !== null && v !== "" && !(Array.isArray(v) && !v.length)) c[k] = v; };
+  set("operation", g("que").operation); set("property_type", g("que").property_type); set("bedrooms", g("que").bedrooms);
+  set("districts", g("donde").districts); set("currency", g("cuanto").currency); set("budget_max", g("cuanto").budget_max); set("budget_min", g("cuanto").budget_min);
+  set("payment_method", g("como").payment_method); set("credit_status", g("como").credit_status); set("bank", g("como").bank);
+  set("purchase_timeline", g("cuando").purchase_timeline);
+  return c;
+}
 function fiveFilters(c, p){
   const cap = t => t ? t.charAt(0).toUpperCase() + t.slice(1) : "";
   const que = [cap(c.operation||p.intent||""), ptype(c.property_type), c.bedrooms!=null ? `${c.bedrooms} dorm.` : (p.bedrooms ? `${p.bedrooms} dorm.` : ""),
                c.area_min_m2 ? `desde ${c.area_min_m2} m²` : "", c.parking_required===true ? "con estacionamiento" : ""].filter(Boolean).join(" · ");
   const donde = (c.districts||[]).join(", ") || p.district || "";
-  let cuanto = c.budget_max!=null ? "Hasta " + money(c.budget_max, c.currency) : (p.budget || "");
+  let cuanto = (c.budget_min!=null && c.budget_max!=null) ? money(c.budget_min, c.currency) + " – " + money(c.budget_max, c.currency)
+             : c.budget_max!=null ? "Hasta " + money(c.budget_max, c.currency) : (p.budget || "");
   if (c.price_offer && c.price_offer.amount) cuanto += (cuanto ? " · " : "") + "Ofrece " + money(c.price_offer.amount, c.price_offer.currency);
-  const pago = {contado:"Al contado", credito:"Crédito hipotecario", mixto:"Contado y crédito", por_definir:"Por definir", prefiere_no_indicar:"Prefiere no decirlo"}[c.payment_method] || "";
+  const pago = PAY_SHORT[c.payment_method] || (c.payment_method ? cap(String(c.payment_method)) : "");
   const credito = {por_evaluar:"crédito por evaluar", aprobado:"crédito aprobado", preaprobado:"crédito preaprobado", en_tramite:"crédito en trámite"}[c.credit_status] || (c.credit_status ? String(c.credit_status).replace(/_/g," ") : "");
-  const como = [pago, credito].filter(Boolean).join(" · ");
+  const como = (pago + (c.bank ? (pago ? " - " : "") + c.bank : "") + (credito ? ((pago || c.bank) ? ", " : "") + credito : "")).trim();
   const entrega = {inmediata:"entrega inmediata", futura:"acepta entrega futura"}[c.delivery_preference] || "";
-  const cuando = [cap(c.purchase_timeline||""), entrega].filter(Boolean).join(" · ");
+  const cuando = [c.purchase_timeline || "", entrega].filter(Boolean).join(" · ");
   return [["Qué", que], ["Dónde", donde], ["Cuánto", cuanto], ["Cómo", como], ["Cuándo", cuando]];
 }
 /* El bot guarda "Ref. C2-…" como memoria de la unidad; el cliente nunca lo ve por WhatsApp. Aquí tampoco se muestra,
@@ -915,7 +929,7 @@ function renderLead(l, d, notes){
     <div class="section"><h4>Notas</h4>
       <textarea id="noteText" placeholder="Qué conversaste, acuerdos, objeciones…"></textarea>
       <div class="row" style="margin:8px 0 12px"><button class="btn btn-gold" id="noteAdd">Guardar nota</button></div>
-      ${notes.map(n=>`<div class="note">${esc(n.body)}<br><small>${esc(userName(n.author_id))} · ${fmtDate(n.created_at)}</small></div>`).join("") || '<div class="empty">Sin notas.</div>'}
+      <div id="noteList">${notes.map(noteHTML).join("") || '<div class="empty">Sin notas.</div>'}</div>
     </div>
 
     <div class="section"><h4>Conversación</h4>
@@ -938,7 +952,7 @@ function renderLead(l, d, notes){
   bindAttend(l);
   bindPerms(l);
   bindCadence(l, d);
-  bindQual(l, d);
+  bindNotes(l, notes);
   if (S.searchCache && S.searchCache[l.id]) bindSearch(l, S.searchCache[l.id]);
   loadSearch(l);
   $("dStage").onchange = () => $("lostWrap").classList.toggle("hidden", $("dStage").value !== "cerrado_perdido");
@@ -1019,7 +1033,7 @@ function autoSituation(r){
   return parts.filter(Boolean).join(". ");
 }
 function fiveCell(r){
-  const f = fiveFilters(r.criteria || {}, {});
+  const f = fiveFilters(mergedCriteria(r), {});
   const filled = f.filter(([,v])=>v).length;
   return f.map(([k,v])=>`<div><small>${k}</small> ${v ? esc(v) : '<span class="auto">Pendiente</span>'}</div>`).join("") + `<div class="hist">${filled}/5 filtros</div>`;
 }
@@ -1132,7 +1146,7 @@ async function loadClients(){
   const r = await sb.rpc("crm_cadence");
   if (r.error) { toast("No se pudo cargar la base de clientes: "+r.error.message); return; }
   S.cadence = r.data || [];
-  const crit = x => x.criteria || {};
+  const crit = x => mergedCriteria(x);
   const uniq = arr => [...new Set(arr.filter(Boolean))].sort((a,b)=>a.localeCompare(b,"es"));
   const keep = (id, html) => { const el=$(id), v=el.value; el.innerHTML = html; el.value = v; };
   keep("xType", '<option value="">Cualquier tipo</option>' + uniq(S.cadence.map(x=>ptype(crit(x).property_type))).map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join(""));
@@ -1148,7 +1162,7 @@ function clientRows(){
   const min = v("xMin") === "" ? null : Number(v("xMin")), max = v("xMax") === "" ? null : Number(v("xMax"));
   const q = fold(v("xQ")), dist = fold(v("xDist")), whenText = fold(v("xWhenText"));
   return (S.cadence||[]).filter(r => {
-    const c = r.criteria || {};
+    const c = mergedCriteria(r);
     if (!$("xTest").checked && r.is_test) return false;
     if (!$("xOptOut").checked && r.opted_out) return false;
     if ($("xConsent").checked && !r.marketing_consent) return false;
@@ -1175,7 +1189,7 @@ function renderClients(){
   const rows = clientRows(), stageName = c => (S.stages.find(s=>s.code===c)||{}).name || c || "—";
   $("xCount").textContent = rows.length + (rows.length === 1 ? " cliente" : " clientes");
   $("xRows").innerHTML = rows.map(r => {
-    const f = Object.fromEntries(fiveFilters(r.criteria || {}, {}));
+    const f = Object.fromEntries(fiveFilters(mergedCriteria(r), {}));
     const ofertas = r.opted_out ? '<span class="tag stop">No contactar</span>' : r.marketing_consent ? '<span class="tag gold">Autorizó</span>' : '<span class="tag">Sin preguntar</span>';
     return `<tr class="click" data-lead="${r.id}"><td><b>${esc(r.full_name || fmtPhone(r.phone))}</b><br><span class="hist">${esc(fmtPhone(r.phone))}</span></td>
       ${["Qué","Dónde","Cuánto","Cómo","Cuándo"].map(k=>`<td>${f[k] ? esc(f[k]) : '<span class="auto">Pendiente</span>'}</td>`).join("")}
@@ -1189,7 +1203,7 @@ $("xClear").onclick = () => { ["xOp","xType","xBeds","xDist","xMin","xMax","xPay
 $("xCsv").onclick = () => {
   const rows = clientRows(), stageName = c => (S.stages.find(s=>s.code===c)||{}).name || c || "";
   const head = ["Cliente","Teléfono","Qué","Dónde","Cuánto","Cómo","Cuándo","Etapa","Última actividad","Ofertas"];
-  const lines = rows.map(r => { const f = Object.fromEntries(fiveFilters(r.criteria || {}, {}));
+  const lines = rows.map(r => { const f = Object.fromEntries(fiveFilters(mergedCriteria(r), {}));
     return [r.full_name||"", r.phone, f["Qué"], f["Dónde"], f["Cuánto"], f["Cómo"], f["Cuándo"], stageName(r.stage_code), fmtDate(r.last_activity),
             r.opted_out ? "No contactar" : r.marketing_consent ? "Autorizó" : "Sin preguntar"]; });
   const csv = [head, ...lines].map(cols => cols.map(x => '"' + String(x ?? "").replace(/"/g,'""') + '"').join(",")).join("\r\n");
@@ -1393,6 +1407,35 @@ async function loadAlertAdmin(){
 
 
 
+
+/* ---------- Notas publicadas: se pueden corregir (autor o administrador) ---------- */
+function canEditNote(n){ return S.me && (n.author_id === S.me.id || S.me.role === "admin"); }
+function noteHTML(n){
+  return `<div class="note" data-note="${n.id}"><div class="nb">${esc(n.body)}</div>
+    <small>${esc((S.users.find(u => u.id === n.author_id) || {}).full_name || "—")} · ${fmtDate(n.created_at)}${n.updated_at ? ` · editada ${fmtDate(n.updated_at)}` : ""}</small>
+    ${canEditNote(n) ? ` <button class="linky" type="button" data-editnote="${n.id}">Editar</button>` : ""}</div>`;
+}
+function bindNotes(l, notes){
+  const list = $("noteList"); if (!list) return;
+  list.querySelectorAll("[data-editnote]").forEach(b => b.onclick = () => {
+    const n = notes.find(x => x.id === b.dataset.editnote), box = list.querySelector(`[data-note="${n.id}"]`);
+    if (box.querySelector("textarea")) return;
+    box.innerHTML = `<textarea aria-label="Editar nota" rows="4">${esc(n.body)}</textarea>
+      <div class="row" style="margin-top:6px;gap:8px"><button class="btn btn-gold" type="button" data-save>Guardar cambios</button><button class="btn btn-ghost" type="button" data-cancel>Cancelar</button></div>`;
+    const ta = box.querySelector("textarea"); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+    box.querySelector("[data-cancel]").onclick = () => { box.outerHTML = noteHTML(n); bindNotes(l, notes); };
+    box.querySelector("[data-save]").onclick = async () => {
+      const body = ta.value.trim();
+      if (!body) return toast("La nota no puede quedar vacía.");
+      if (body === n.body) { box.outerHTML = noteHTML(n); bindNotes(l, notes); return; }
+      const r = await sb.from("crm_notes").update({ body }).eq("id", n.id).select("id, body, updated_at");
+      if (r.error) return toast("No se guardó: " + r.error.message);
+      if (!r.data || !r.data.length) return toast("No tienes permiso para editar esta nota.");
+      toast("Nota actualizada"); openLead(l.id);
+    };
+  });
+}
+
 /* ---------- Lo que busca: filtro de los 5 (lead_profiles.conversation → qualification) ----------
    El bot escribe qualification; lo que corrige el asesor se guarda también en qualification_advisor, y la base
    lo vuelve a aplicar cada vez que el bot actualiza el perfil, para que no se pierda. */
@@ -1404,7 +1447,8 @@ const Q_GROUPS = [
   ["cuando", "CUÁNDO", [["purchase_timeline","Plazo","txt","w2"],["notes","Notas","txt","w2"]]],
 ];
 const PAY_L = {"contado":"Al contado", "credito":"Crédito hipotecario", "contado o credito":"Contado o crédito", "credito + contado":"Crédito + contado", "fovipol":"Fovipol", "por_definir":"Por definir", "prefiere_no_indicar":"Prefiere no decirlo", "mixto":"Crédito + contado"};
-const CREDIT_L = {por_evaluar:"Crédito por evaluar", aprobado:"Crédito aprobado", preaprobado:"Crédito preaprobado", en_tramite:"Crédito en trámite"};
+const CREDIT_L = {por_evaluar:"crédito por evaluar", aprobado:"crédito aprobado", preaprobado:"crédito preaprobado", en_tramite:"crédito en trámite"};
+const PAY_SHORT = {"contado":"Contado", "credito":"Crédito", "contado o credito":"Contado o crédito", "credito + contado":"Crédito + contado", "fovipol":"Fovipol", "mixto":"Crédito + contado", "por_definir":"Por definir", "prefiere_no_indicar":"Prefiere no decirlo"};
 /* Fuente única: lead_profiles.conversation → qualification (la base sincroniza las columnas sueltas). */
 function qualData(d){
   const p = d.profile || {}, q = (p.qualification && typeof p.qualification === "object") ? p.qualification : {};
@@ -1447,53 +1491,18 @@ function qualHTML(d){
       return (v || off ? `<span class="val">${esc(parts([v, off]))}</span>` : ask("presupuesto")) + (a.notes ? `<span class="nt">${esc(a.notes)}</span>` : ""); },
     como: () => { const a = Q.como, m = missing([[a.payment_method,"forma de pago"],[a.bank,"banco"],[a.credit_status,"estado del crédito"]]);
       if (["contado","fovipol"].includes(a.payment_method)) { const i = m.indexOf("banco"); if (i >= 0) m.splice(i, 1); const j = m.indexOf("estado del crédito"); if (j >= 0) m.splice(j, 1); }
-      const v = parts([PAY_L[a.payment_method] || cap(a.payment_method), a.bank, CREDIT_L[a.credit_status] || (a.credit_status ? cap(String(a.credit_status).replace(/_/g, " ")) : "")]);
+      const pay = PAY_SHORT[a.payment_method] || cap(a.payment_method || ""), cred = CREDIT_L[a.credit_status] || (a.credit_status ? String(a.credit_status).replace(/_/g, " ") : "");
+      const v = (pay + (a.bank ? (pay ? " - " : "") + a.bank : "") + (cred ? ((pay || a.bank) ? ", " : "") + cred : "")).trim();
       return (v ? `<span class="val">${esc(v)}</span>` : "") + (m.length ? (v ? " · " : "") + ask(m.join(", ")) : "") + (a.notes ? `<span class="nt">${esc(a.notes)}</span>` : ""); },
-    cuando: () => (Q.cuando.purchase_timeline ? `<span class="val">${esc(cap(Q.cuando.purchase_timeline))}</span>` : ask("plazo")) + (Q.cuando.notes ? `<span class="nt">${esc(Q.cuando.notes)}</span>` : ""),
+    cuando: () => (Q.cuando.purchase_timeline ? `<span class="val">${esc(Q.cuando.purchase_timeline)}</span>` : ask("plazo")) + (Q.cuando.notes ? `<span class="nt">${esc(Q.cuando.notes)}</span>` : ""),
   };
   return `<div class="q5">${Q_GROUPS.map(([k, label]) => `<div class="qrow" data-q="${k}">
       <div class="qk">${label}</div>
-      <div class="qv">${rows[k]()}${Q.adv[k] && Object.keys(Q.adv[k]).length ? '<span class="adv">editado</span>' : ""}</div>
-      <button class="qe" type="button" data-qedit="${k}">Editar</button></div>`).join("")}
+      <div class="qv">${rows[k]()}</div></div>`).join("")}
       ${Q.conflicts.length ? `<div class="qconf"><b>Para revisar:</b> ${Q.conflicts.map(c => `${esc({intent:"Operación",district:"Distrito",bedrooms:"Dormitorios",budget:"Presupuesto"}[c.field] || c.field)}: registro anterior «${esc(c.column)}» y filtro «${esc(c.json || "—")}»`).join(" · ")}</div>` : ""}</div>
     <datalist id="bankList">${["BCP","BBVA","Interbank","Scotiabank","BanBif","Banco de la Nación","Fovipol","Caja Huancayo","Mivivienda"].map(b => `<option value="${b}">`).join("")}</datalist>
     <datalist id="creditList"><option value="por_evaluar"><option value="en_tramite"><option value="preaprobado"><option value="aprobado"></datalist>`;
 }
-function bindQual(l, d){
-  const sec = $("qualSection"); if (!sec) return;
-  const Q = qualData(d);
-  sec.querySelectorAll("[data-qedit]").forEach(b => b.onclick = () => {
-    const k = b.dataset.qedit, row = sec.querySelector(`[data-q="${k}"]`), def = Q_GROUPS.find(g => g[0] === k);
-    if (row.querySelector(".qform")) { row.querySelector(".qform").remove(); return; }
-    const val = f => { const v = Q[k][f]; return Array.isArray(v) ? v.join(", ") : (v ?? ""); };
-    const field = ([f, name, type, opts, list]) => {
-      const w0 = typeof opts === "string" ? opts : "";
-      const id = `q_${k}_${f}`, w = w0 || (type === "txt" && f === "notes" ? "w2" : "");
-      if (type === "pay") { const cur = String(val(f)); opts = [["","—"], ...Object.entries(PAY_L)]; if (cur && !PAY_L[cur]) opts.push([cur, cur]); type = "sel"; }
-      const input = type === "sel" ? `<select id="${id}">${opts.map(([v, n]) => `<option value="${v}" ${String(val(f)) === v ? "selected" : ""}>${n}</option>`).join("")}</select>`
-        : `<input id="${id}" type="${type === "num" ? "number" : "text"}" ${type === "num" ? 'min="0" step="any"' : ""} ${list ? `list="${list}"` : ""} value="${esc(val(f))}">`;
-      return `<div class="${w}"><label for="${id}">${name}</label>${input}</div>`;
-    };
-    row.insertAdjacentHTML("beforeend", `<div class="qform">${def[2].map(field).join("")}
-      <div class="acts"><button class="btn btn-ghost" type="button" data-qcancel>Cancelar</button><button class="btn btn-gold" type="button" data-qsave>Guardar</button></div></div>`);
-    row.querySelector("[data-qcancel]").onclick = () => row.querySelector(".qform").remove();
-    row.querySelector("[data-qsave]").onclick = async () => {
-      const values = {}; let cleared = false;
-      def[2].forEach(([f, , type]) => {
-        const raw = $(`q_${k}_${f}`).value.trim();
-        if (raw === String(val(f)).trim()) return;                 // solo se guarda lo que el asesor cambió
-        if (raw === "") { cleared = true; return; }                  // un dato nunca se borra: se corrige escribiendo el valor nuevo
-        values[f] = raw === "" ? null : type === "num" ? Number(raw) : type === "list" ? raw.split(",").map(x => x.trim()).filter(Boolean) : raw;
-      });
-      if (!Object.keys(values).length) { return toast(cleared ? "Para no perder información, un dato no se borra: escribe el valor correcto." : "Sin cambios"); }
-      if (k === "cuanto" && (values.budget_min != null || values.budget_max != null) && !(values.currency || (values.currency === undefined && Q.cuanto.currency))) return toast("Elige la moneda del presupuesto.");
-      const r = await sb.rpc("crm_qualification_save", { p_lead_id: l.id, p_group: k, p_values: values });
-      if (r.error) return toast("No se guardó: " + r.error.message);
-      toast(cleared ? "Guardado. Los campos vaciados se conservan: un dato no se borra." : "Guardado"); openLead(l.id);
-    };
-  });
-}
-
 /* ---------- Fechas en hora de Lima (Perú: UTC-5, sin horario de verano) ---------- */
 const LIMA_OFF = 5;
 const DOW = ["dom","lun","mar","mié","jue","vie","sáb"], DOW_L = ["Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"];
