@@ -55,7 +55,7 @@ class NombreDelClienteTest(unittest.TestCase):
     def test_extrae_el_nombre(self):
         casos = {("me llamo Ana Pérez", False): "Ana Pérez", ("Hola, soy Joanna, agente inmobiliaria", False): "Joanna",
                  ("mi nombre es luis", False): "Luis", ("Juan", True): "Juan", ("Hola, María", True): "María",
-                 ("Juan Carlos Pérez", True): "Juan Carlos"}
+                 ("Juan Carlos Pérez", True): "Juan Carlos Pérez"}  # nombre completo para el CRM (05/12)
         for (texto, pedido), esperado in casos.items():
             self.assertEqual(app.name_from_text(texto, asked=pedido), esperado, texto)
         for texto, pedido in (("soy de Lima", True), ("soy agente inmobiliaria", True), ("busco en Surco", True),

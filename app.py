@@ -2712,6 +2712,12 @@ def commit_consistent_turn(memory, claim_token, sender, message_id, inbound, out
         session_state["customer_name"] = name
     if search_state.get("pending_question"):
         session_state["pending_question"] = search_state["pending_question"]
+    # El bot ya pidió el nombre (y si ya lo volvió a pedir una vez): sobreviven a la ventana de 4 turnos.
+    for flag in ("name_asked", "name_reasked"):
+        if search_state.get(flag) or (isinstance(prior_state, dict) and prior_state.get(flag)):
+            session_state[flag] = True
+    if NAME_ASK_MARK in (outbound or "") and not name:
+        session_state["name_asked"] = True
     # El mensaje del anuncio sale de la ventana de 4 turnos: se recuerda hasta que se envía su ficha ("" lo borra).
     ad_text = search_state["ad_text"] if "ad_text" in search_state else (
         prior_state.get("ad_text") if isinstance(prior_state, dict) else None)
@@ -3639,11 +3645,72 @@ def name_from_text(text, asked=False):
             if name:
                 return name
     if asked:
-        bare = re.sub(r"^(?:hola|buenas|buenos días|buenas tardes|buenas noches)[\s,!.]*", "", text, flags=re.IGNORECASE)
-        bare = bare.strip(" .!¡,😊🙂👋")
-        if re.fullmatch(rf"{NAME_WORD}(?:\s+{NAME_WORD}){{0,2}}", bare):
-            return _clean_name(bare.split()[:2])
+        # El mismo filtro que en cualquier otro momento: "Precio" o "Genial" no son nombres (05/12, …1136 quedó "Precio").
+        return bare_name(text)
     return None
+
+
+# Palabras que no son nombres aunque lleguen solas: respuestas a otras preguntas del bot (pago, plazo, sí/no, números).
+NOT_A_NAME_EXTRA = {
+    "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "cien", "mil", "millón", "millon",
+    "ahora", "pronto", "mañana", "manana", "hoy", "año", "ano", "años", "mes", "meses", "semana", "semanas", "antes",
+    "posible", "apuro", "inmediata", "inmediato", "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+    "agosto", "setiembre", "septiembre", "octubre", "noviembre", "diciembre", "hipotecario", "hipoteca", "banco", "bono",
+    "afp", "efectivo", "mixto", "evaluando", "sip", "nop", "nel", "okey", "genial", "excelente", "chevere", "chévere",
+    "super", "súper", "bacán", "bacan", "interesa", "gusta", "encanta", "sirve", "puedo", "podria", "podría", "visita",
+    "visitar", "verlo", "fotos", "foto", "precio", "costo", "cuanto", "cuánto", "donde", "dónde", "cual", "cuál",
+    "como", "cómo", "cuando", "cuándo", "qué", "quien", "quién", "alquiler", "venta", "compra", "comprar", "soles",
+    "dolares", "dólares", "lucas", "dormitorios", "baños", "cochera", "estacionamiento", "piso", "zona", "parte",
+    "chorrillos", "surco", "miraflores", "barranco", "lince", "también", "tambien", "igual", "entiendo", "exacto",
+    "correcto", "seguro", "obvio", "porfa", "favor", "pues", "ps", "nomas", "nomás", "hasta", "aún", "aun", "este", "esta",
+}
+NAME_CONNECTORS = {"de", "del", "la", "las", "los", "y"}
+BARE_NAME_LEAD = re.compile(r"^(?:hola|buenas|buenos días|buenas tardes|buenas noches|buen día)?[\s,!.]*"
+                            r"(?:(?:me llamo|mi nombre es|soy|le saluda|te saluda|habla)\s+)?", re.IGNORECASE)
+NAME_ASK_MARK = "tu nombre"
+
+
+def bare_name(text):
+    """'Guadalupe Carpio', 'sheyla chirinos', 'María de los Ángeles' -> el nombre; None si el mensaje no es solo un nombre
+    propio (1 a 4 palabras con letras, sin números ni preguntas, sin palabras de otras respuestas)."""
+    text = (text or "").strip()
+    if not text or re.search(r"[\d?¿@/:]", text):
+        return None
+    words = BARE_NAME_LEAD.sub("", text).strip(" .!¡,😊🙂👋🙏").split()
+    folded = [w.casefold() for w in words]
+    real = [w for w in folded if w not in NAME_CONNECTORS]
+    if not 1 <= len(real) <= 4 or len(words) > 6 or not all(re.fullmatch(NAME_WORD, w) for w in words):
+        return None
+    if folded[0] in NAME_CONNECTORS or folded[-1] in NAME_CONNECTORS:
+        return None
+    if any(w in NOT_A_NAME or w in NOT_A_NAME_EXTRA for w in folded if w not in NAME_CONNECTORS):
+        return None
+    if district_in_phrase(text):
+        return None
+    return " ".join(w.casefold() if w.casefold() in NAME_CONNECTORS else w[:1].upper() + w[1:].lower() for w in words)
+
+
+def name_was_asked(previous):
+    """El bot ya pidió el nombre en esta conversación (queda en la sesión aunque salga de la ventana de 4 turnos)."""
+    state = (previous or {}).get("state") if isinstance(previous, dict) else None
+    if isinstance(state, dict) and state.get("name_asked"):
+        return True
+    turns = recent_conversation_turns(previous, limit=8, raw=True) if isinstance(previous, dict) else []
+    return any(t["direction"] == "assistant" and NAME_ASK_MARK in t["content"] for t in turns)
+
+
+def late_name(previous, text, observation):
+    """05/12: el nombre se toma en cualquier mensaje mientras el bot no lo conozca y ya lo haya pedido, aunque llegue
+    después de otra pregunta (Guadalupe Carpio) o mientras el bot espera otro dato (Jhon Campos Grados). Solo si el
+    mensaje es nada más que un nombre propio: ni montos, ni plazos, ni forma de pago, ni otros datos para la IA."""
+    if customer_name(previous) or not name_was_asked(previous):
+        return None
+    slots = validated_slot_updates((observation or {}).get("slot_updates")) if isinstance(observation, dict) else {}
+    if any(value not in (None, [], "") for value in slots.values()):
+        return None
+    if PAYMENT_IN_TEXT.search(text or "") or TIMELINE_IN_TEXT.search(text or ""):
+        return None
+    return bare_name(text)
 
 
 def asked_for_name(previous):
@@ -4060,10 +4127,28 @@ def campaign_turn(sender, previous, text, observation, store, campaign):
     if CAMPAIGN_RENT.search(text or "") or (isinstance(slots, dict) and slots.get("operation") == "alquiler"):
         return campaign_result(previous, text, observation, reference, "done", CAMPAIGN_RENT_REPLY.format(brand=COMMERCIAL_BRAND),
                                "awaiting_customer", f"Lead de la campaña {reference}: busca alquiler; solo hay venta.")
+    state = (previous or {}).get("state") if isinstance(previous, dict) else {}
     if step == "name":
-        said = name_from_text(text, asked=True)
+        said = bare_name(text) or name_from_text(text, asked=True)
         said = said if said and len((text or "").split()) <= 5 else None
+        if not said and not (state or {}).get("name_reasked"):
+            # Primero pregunta otra cosa ("¿Qué parte de Chorrillos?"): se responde y se pide el nombre una sola vez más.
+            try:
+                item = store.unit_item(reference)
+            except (requests.RequestException, ValueError, AttributeError):
+                item = None
+            answer = campaign_answer(item, previous, text, observation)
+            if answer:
+                reply = f"{answer} Antes de enviarte toda la información, ¿me dices tu nombre? 😊"
+                return campaign_result(previous, text, observation, reference, "name", reply, "qualification",
+                                       f"Lead de la campaña {reference}: pregunta antes de dar su nombre.", name_reasked=True)
         return campaign_ficha(sender, previous, text, observation, store, reference, said or name)
+    said = late_name(previous, text, observation)
+    if said and step in CAMPAIGN_STEP_QUESTIONS:
+        # 04/12 (Guadalupe Carpio): el nombre llegó cuando el guion esperaba "¿se adapta?" y se tomó como un sí.
+        reply = f"Mucho gusto, {said} 😊 {CAMPAIGN_STEP_QUESTIONS[step]}"
+        return campaign_result(previous, text, observation, reference, step, reply, (previous or {}).get("stage") or "property_detail",
+                               f"Lead de la campaña {reference}: se identifica como {said}.", customer_name=said)
     try:
         item = store.unit_item(reference)
     except (requests.RequestException, ValueError, AttributeError):
@@ -4160,17 +4245,19 @@ def plan_turn(sender, previous, text, observation, fallback, inventory_store, re
     asked = not known_name and asked_for_name(previous)
     # 01/12: "Jhon campos grados" llegó un mensaje después de la pregunta por el nombre y el bot respondió "no te
     # entendí". Solo si el mensaje no dice nada más (la IA no le encontró intención ni datos).
-    late = (not known_name and not asked and recent_name_question(previous) and isinstance(observation, dict)
-            and observation.get("intent") == "unknown" and not any(validated_slot_updates(observation.get("slot_updates")).values()))
+    late = None if asked else late_name(previous, text, observation)
     if late:
-        name = name_from_text(text, asked=True)
-        question = last_question(previous)
-        if name and question and not district_in_phrase(text):
-            result = _plan_turn(sender, previous, text, {**observation, "intent": "confirmation"}, fallback, inventory_store)
-            result = _with_reply(result, f"Mucho gusto, {name} 😊 {question}", customer_name=name)
-            return {**result, "stage": (previous or {}).get("stage") or result["stage"], "summary": f"Cliente se identifica como {name}."}
+        # Se guarda el nombre y se repite, con naturalidad, la pregunta que quedó pendiente (presupuesto, pago, plazo...).
+        last = last_question(previous)
+        question = ((pending_question(previous) or DISTRICT_QUESTION) if not last or NAME_ASK_MARK in last
+                    else last)
+        neutral = {**(observation or {}), "intent": "confirmation", "slot_updates": {}, "criteria_actions": [],
+                   "criteria_change": False, "handoff": False}
+        result = _plan_turn(sender, previous, text, neutral, fallback, inventory_store)
+        result = _with_reply(result, f"Mucho gusto, {late} 😊 {question}", customer_name=late)
+        return {**result, "stage": (previous or {}).get("stage") or result["stage"], "summary": f"Cliente se identifica como {late}."}
     if asked:
-        name = name_from_text(text, asked=True)
+        name = bare_name(text) or name_from_text(text, asked=True)
         if name and len((text or "").split()) <= 5:
             neutral = {**(observation or {}), "intent": "confirmation", "slot_updates": {}, "criteria_actions": [],
                        "criteria_change": False, "handoff": False}
@@ -4193,6 +4280,15 @@ def plan_turn(sender, previous, text, observation, fallback, inventory_store, re
                 if plan.get(key) and not plan[key].startswith("Mucho gusto"):
                     plan[key] = f"Mucho gusto, {name} 😊 {plan[key]}"
             result = {**result, "plan": plan}
+    state = (previous or {}).get("state") if isinstance(previous, dict) else {}
+    if asked and not name and not (state or {}).get("name_reasked") and not result["plan"].get("photos"):
+        # Contestó con otra cosa (una pregunta, un dato): se responde y se pide el nombre una sola vez más.
+        reply = result["plan"].get("text") or ""
+        plain = reply[len(NEW_SEARCH_PREFIX):] if reply.startswith(NEW_SEARCH_PREFIX) else reply
+        if plain in QUALIFYING_REPLIES:
+            result = _with_reply(result, "Antes de seguir, ¿me dices tu nombre? 😊", pending_question=plain, name_reasked=True)
+        elif reply and "?" not in reply:
+            result = _with_reply(result, f"{reply} Antes de seguir, ¿me dices tu nombre? 😊", name_reasked=True)
     if is_broker_message(text) and not broker_terms_told(previous):
         generic = (INTRODUCTION, fallback, FREE_QUERY_REPLY, NEW_SEARCH_PREFIX + DISTRICT_QUESTION) + QUALIFYING_REPLIES
         plan = dict(result["plan"])
