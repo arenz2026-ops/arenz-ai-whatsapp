@@ -4381,6 +4381,43 @@ def record_ad_referral(memory, sender, message):
         return False
 
 
+def whatsapp_profile_rows(data, now=None):
+    """Nombre de perfil de WhatsApp (push name) que Meta envía con cada mensaje: value.contacts[].profile.name."""
+    if not isinstance(data, dict) or data.get("object") != "whatsapp_business_account":
+        return []
+    seen = (now or datetime.now(timezone.utc)).isoformat()
+    names = {}
+    for entry in data.get("entry") or []:
+        for change in (entry.get("changes") or []) if isinstance(entry, dict) else []:
+            value = change.get("value") if isinstance(change, dict) else None
+            if not isinstance(value, dict):
+                continue
+            senders = {m.get("from") for m in value.get("messages") or [] if isinstance(m, dict) and m.get("from")}
+            for contact in value.get("contacts") or []:
+                if not isinstance(contact, dict):
+                    continue
+                name = (contact.get("profile") or {}).get("name") if isinstance(contact.get("profile"), dict) else None
+                phone = contact.get("wa_id") or (next(iter(senders)) if len(senders) == 1 else None)
+                if isinstance(name, str) and name.strip() and isinstance(phone, str) and phone:
+                    names[phone] = " ".join(name.split())
+    return [{"phone": phone, "profile_name": name, "last_seen_at": seen} for phone, name in names.items()]
+
+
+def record_whatsapp_profiles(memory, data):
+    """Guarda el nombre de perfil para el CRM CREENZIA (completa la ficha si no tiene nombre). Nunca afecta la respuesta."""
+    rows = whatsapp_profile_rows(data)
+    if not rows or not memory:
+        return False
+    try:
+        response = requests.post(f"{memory.url}/rest/v1/crm_whatsapp_profiles?on_conflict=phone", timeout=5,
+                                 headers={**memory.headers, "Prefer": "resolution=merge-duplicates,return=minimal"}, json=rows)
+        response.raise_for_status()
+        return True
+    except Exception as error:  # cualquier falla aquí no puede dejar al lead sin respuesta
+        logger.warning("WhatsApp profile name not recorded: category=%s", type(error).__name__)
+        return False
+
+
 CRM_ORIGIN = os.getenv("CRM_ORIGIN", "https://creenzia-crm.onrender.com").rstrip("/")
 CRM_MAX_TEXT = 4096
 WHATSAPP_OUTSIDE_WINDOW_CODES = {131047, 131026, 470}
@@ -4841,6 +4878,7 @@ def receive_webhook():
     if not valid_meta_signature(raw, request.headers.get("X-Hub-Signature-256", "")):
         logger.warning("Rejected webhook with invalid signature"); return jsonify({"status":"invalid_signature"}), 401
     data = request.get_json(silent=True)
+    record_whatsapp_profiles(get_conversation_memory_store(), data)
     consent_replies = iter_consent_replies(data)
     if consent_replies:
         memory = get_conversation_memory_store()
