@@ -162,6 +162,14 @@ class RellenoTest(unittest.TestCase):
         self.assertEqual(self.r.proponer(leads, sesiones, {}), [], "'Precio' no es un nombre; los de prueba se omiten")
         self.assertEqual([n for _, n, _ in self.r.proponer(leads, sesiones, {}, incluir_pruebas=True)], ["Rildo"])
 
+    def test_el_nombre_del_chat_reemplaza_al_de_perfil_pero_no_al_manual(self):
+        leads = [{"id": 1, "phone": "51900000001", "full_name": "Sari 🌸", "full_name_source": "whatsapp_profile"},
+                 {"id": 2, "phone": "51900000002", "full_name": "Rosa", "full_name_source": "manual"},
+                 {"id": 3, "phone": "51900000003", "full_name": "Ana Díaz", "full_name_source": "whatsapp_profile"}]
+        sesiones = {"51900000001": "Sara Jiménez", "51900000002": "Rosa Díaz", "51900000003": "Ana Díaz"}
+        propuestas = {lead["phone"]: nombre for lead, nombre, _ in self.r.proponer(leads, sesiones, {})}
+        self.assertEqual(propuestas, {"51900000001": "Sara Jiménez"})
+
     def test_sin_pedir_el_nombre_no_toma_frases_sueltas(self):
         mensajes = [{"direction": "inbound", "content": "Genaro Pérez"}]
         self.assertEqual(self.r.proponer_nombre(None, mensajes), (None, None))
