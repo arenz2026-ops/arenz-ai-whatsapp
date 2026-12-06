@@ -87,6 +87,15 @@ nav.tabs button[aria-selected=true]{color:#fff;background:rgba(255,255,255,.1);b
 
 /* Tablero */
 .board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(250px,1fr);gap:12px;padding:0 20px 24px;overflow-x:auto;align-items:start}
+/* Barra horizontal fija abajo de la pantalla: mueve el tablero sin tener que bajar hasta el final (en computadora). */
+.board-bar{position:sticky;bottom:0;z-index:15;height:18px;overflow-x:auto;overflow-y:hidden;background:var(--paper);border-top:1px solid var(--line);margin:0 20px}
+.board-bar > div{height:1px}
+.board-bar::-webkit-scrollbar{height:14px}
+.board-bar::-webkit-scrollbar-thumb{background:#8A9AB5;border-radius:8px;border:3px solid var(--paper)}
+.board-bar::-webkit-scrollbar-thumb:hover{background:var(--navy)}
+.board-bar::-webkit-scrollbar-track{background:var(--paper)}
+.board.has-bar{scrollbar-width:none}
+.board.has-bar::-webkit-scrollbar{display:none}
 .col{background:#E3E8F0;border-radius:var(--r-m);padding:10px;min-height:120px;border-top:3px solid var(--navy)}
 .col.human{border-top-color:var(--gold)}
 .col h3{font-family:var(--narrow);font-size:16px;margin:2px 4px 2px;color:var(--navy);display:flex;justify-content:space-between}
@@ -475,6 +484,7 @@ table.mini select{padding:4px 6px;font-size:12px}
       <button type="button" data-attn="today" aria-pressed="false">Atendidos hoy<span class="n" data-n="today"></span></button>
     </div></div>
     <div class="board" id="board"></div>
+    <div class="board-bar hidden" id="boardBar" aria-hidden="true"><div></div></div>
   </div>
 
   <div id="view-tasks" class="hidden">
@@ -771,7 +781,24 @@ function renderBoard(){
     </div>` : "");
   $("board").querySelectorAll(".card").forEach(c => c.onclick = () => openLead(c.dataset.id));
   $("board").scrollLeft = boardLeft; window.scrollTo(0, pageY);
+  syncBoardBar();
 }
+// La barra de abajo y el tablero se mueven juntos. Solo aparece si las columnas no caben en la pantalla.
+function syncBoardBar(){
+  const b = $("board"), bar = $("boardBar"); if (!b || !bar) return;
+  const show = window.innerWidth >= 821 && b.scrollWidth > b.clientWidth + 2;
+  bar.classList.toggle("hidden", !show); b.classList.toggle("has-bar", show);
+  if (!show) return;
+  bar.style.width = b.clientWidth - 40 + "px";
+  bar.firstElementChild.style.width = (b.scrollWidth - 40) + "px";
+  bar.scrollLeft = b.scrollLeft;
+}
+(() => {
+  let lock = false;
+  const pair = (from, to) => from.addEventListener("scroll", () => { if (lock) return; lock = true; to.scrollLeft = from.scrollLeft; requestAnimationFrame(() => lock = false); }, { passive: true });
+  pair($("board"), $("boardBar")); pair($("boardBar"), $("board"));
+  window.addEventListener("resize", syncBoardBar);
+})();
 /* Tarjeta con orden fijo, igual en todas:
    1) nombre · 2) lo que busca · 3) próxima acción ·
    4) estado: atención, «Respondió», filtro de los 5 ·
@@ -2011,6 +2038,7 @@ function renderResults(){
 document.querySelectorAll("nav.tabs button").forEach(b => b.onclick = () => {
   document.querySelectorAll("nav.tabs button").forEach(x => x.setAttribute("aria-selected", x===b));
   ["board","tasks","cal","cadence","clients","campaigns","results"].forEach(v => $("view-"+v).classList.toggle("hidden", v !== b.dataset.view));
+  if (b.dataset.view === "board") syncBoardBar();
   if (b.dataset.view === "cal") openCal();
   if (b.dataset.view === "clients") loadClients();
   if (b.dataset.view === "results") loadResults();
