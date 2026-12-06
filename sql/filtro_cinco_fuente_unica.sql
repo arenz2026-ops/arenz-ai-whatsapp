@@ -280,13 +280,34 @@ declare d text := pg_get_functiondef('public.crm_board()'::regprocedure);
 begin
   if position('c.next_action_at' in d) = 0 then
     if position('c.last_contact_at,' in d) = 0 then raise exception 'patrón no encontrado en crm_board'; end if;
-    d := replace(d, 'c.last_contact_at,', 'c.last_contact_at, c.next_action, c.next_action_at, c.next_action_task_id,');
+    -- Solo la primera aparición (lista de columnas). OJO: un replace() global también tocaba greatest(...) y rompía el
+    -- tablero (incidente del 06/12, corregido en Supabase con la migración `crm_board_fix_greatest`).
+    d := regexp_replace(d, 'c\.last_contact_at,', 'c.last_contact_at, c.next_action, c.next_action_at, c.next_action_task_id,');
   end if;
   if position('as qualification' in d) = 0 then
     if position('lp.intent, lp.district, lp.budget, lp.bedrooms,' in d) = 0 then raise exception 'patrón lp no encontrado en crm_board'; end if;
     d := replace(d, 'lp.intent, lp.district, lp.budget, lp.bedrooms,', 'lp.intent, lp.district, lp.budget, lp.bedrooms, lp.conversation->''qualification'' as qualification,');
   end if;
   execute d;
+end $mig$;
+
+-- greatest() de last_activity solo con fechas (por si quedó con columnas de texto)
+do $mig$
+declare d text := pg_get_functiondef('public.crm_board()'::regprocedure);
+        bad text := 'greatest(c.last_inbound_at, c.last_outbound_at, c.last_contact_at, c.next_action, c.next_action_at, c.next_action_task_id, c.updated_at)';
+begin
+  if position(bad in d) > 0 then execute replace(d, bad, 'greatest(c.last_inbound_at, c.last_outbound_at, c.updated_at)'); end if;
+end $mig$;
+
+-- crm_cadence(): Cadencia y Clientes también leen la calificación (migración `crm_cadence_qualification`)
+do $mig$
+declare d text := pg_get_functiondef('public.crm_cadence()'::regprocedure);
+        a text := 'cr.criteria,';
+begin
+  if position('as qualification' in d) = 0 then
+    if (length(d) - length(replace(d, a, ''))) / length(a) <> 1 then raise exception 'patrón no único en crm_cadence'; end if;
+    execute replace(d, a, 'cr.criteria, (select lp2.conversation->''qualification'' from public.lead_profiles lp2 where lp2.phone = l.phone) as qualification,');
+  end if;
 end $mig$;
 
 -- crm_lead_detail(): el perfil trae la calificación, quién la corrigió y los conflictos pendientes
