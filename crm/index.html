@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="crm-version" content="2026-12-07a">
+<meta name="crm-version" content="2026-12-07b">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#0B1F3A">
@@ -1004,9 +1004,51 @@ function ptype(t){
            duplex:"Dúplex", "dúplex":"Dúplex", penthouse:"Penthouse", studio:"Minidepartamento", loft:"Loft",
            parking:"Estacionamiento", warehouse:"Almacén"})[k] || (k.charAt(0).toUpperCase() + k.slice(1));
 }
+/* El filtro de los 5 puede llegar con otros nombres de campo (lo escriben el bot, el asesor u otras herramientas):
+   «detalle», «plazo», «forma_pago», «max», «uso», «area_m2»… normQual los lleva a los nombres que usa el CRM y deja el
+   resto como texto visible, para que nada de lo registrado se pierda ni aparezca como «Por preguntar». */
+const Q_SYN = {
+  que:    { operation:["operacion","operación","tipo_operacion"], property_type:["tipo","tipo_inmueble","inmueble"], bedrooms:["dormitorios","habitaciones","dorm"], notes:["notas","nota","detalle","detalles"] },
+  donde:  { districts:["distritos","distrito","zona","zonas"], notes:["notas","nota","detalle","detalles"] },
+  cuanto: { budget_max:["max","maximo","máximo","presupuesto","presupuesto_max"], budget_min:["min","minimo","mínimo","presupuesto_min"], currency:["moneda"], notes:["notas","nota","detalle","detalles"] },
+  como:   { payment_method:["forma_pago","forma_de_pago","pago","metodo_pago","método_pago"], bank:["banco","entidad"], credit_status:["estado_credito","estado_del_credito","credito"], notes:["notas","nota","detalle","detalles"] },
+  cuando: { purchase_timeline:["plazo","timeline","fecha","cuando","cuándo","detalle","detalles"], notes:["notas","nota"] },
+};
+const Q_EXTRA_L = { uso:"Uso", area_m2:"Área", area:"Área", estacionamiento:"Estacionamiento", cochera:"Cochera", cuota_mensual:"Cuota mensual", inicial:"Inicial", piso:"Piso", preferences:"Preferencias", parking_required:"Estacionamiento" };
+function normQual(q){
+  q = (q && typeof q === "object") ? q : {};
+  const empty = x => x === undefined || x === null || x === "" || (Array.isArray(x) && !x.length) || (typeof x === "object" && !Array.isArray(x) && !Object.keys(x).length);
+  const out = {};
+  Object.keys(Q_SYN).forEach(g => {
+    const src = (q[g] && typeof q[g] === "object") ? q[g] : {}, syn = Q_SYN[g], used = new Set(), o = {};
+    Object.keys(src).forEach(k => { if (!empty(src[k])) o[k] = src[k]; });           // los nombres propios se respetan
+    Object.keys(syn).forEach(std => {
+      if (!empty(o[std])) { used.add(std); syn[std].forEach(x => { if (Q_SYN[g][x] === undefined && String(o[x]) === String(o[std])) delete o[x]; }); return; }   // sinónimo con el mismo dato: sobra
+      const alt = syn[std].find(a => !empty(src[a]) && !used.has(a));
+      if (alt) { o[std] = src[alt]; used.add(alt); delete o[alt]; }
+      used.add(std);
+    });
+    if (g === "donde" && typeof o.districts === "string") o.districts = o.districts.split(/\s*(?:,|\by\b|\/)\s*/).filter(Boolean);
+    if (g === "cuanto") ["budget_max","budget_min"].forEach(k => { if (typeof o[k] === "string" && /^\d[\d,.\s]*$/.test(o[k])) o[k] = Number(o[k].replace(/[^\d.]/g, "")); });
+    // Lo que no tiene casilla propia se muestra como texto junto al bloque.
+    const known = new Set([...Object.keys(syn), "currency", "price_offer", "budget_min", "budget_max", "bank", "credit_status"]);
+    const extra = Object.keys(o).filter(k => !known.has(k)).map(k => {
+      let v = o[k]; delete o[k];
+      if (typeof v === "boolean") v = v ? "sí" : "no";
+      if (Array.isArray(v)) v = v.join(", ");
+      if (typeof v === "object") v = Object.values(v).filter(x => !empty(x)).join(" ");
+      if (k === "area_m2" || k === "area") v = v + " m²";
+      if (k === "cuota_mensual" || k === "inicial") v = typeof money === "function" && !isNaN(Number(v)) ? money(Number(v), (src.currency || (q.cuanto||{}).currency || "PEN")) : v;
+      return (Q_EXTRA_L[k] || (k.charAt(0).toUpperCase() + k.slice(1)).replace(/_/g, " ")) + ": " + v;
+    });
+    if (extra.length) o.notes = [o.notes, extra.join(" · ")].filter(x => !empty(x)).join(" · ");
+    out[g] = o;
+  });
+  return out;
+}
 /* Criterios para Cadencia y Clientes: la calificación (lead_profiles → qualification) manda; la búsqueda activa del bot completa lo que falte. */
 function mergedCriteria(r){
-  const c = Object.assign({}, r.criteria || {}), q = (r.qualification && typeof r.qualification === "object") ? r.qualification : {};
+  const c = Object.assign({}, r.criteria || {}), q = normQual(r.qualification);
   const g = k => (q[k] && typeof q[k] === "object") ? q[k] : {};
   const set = (k, v) => { if (v !== undefined && v !== null && v !== "" && !(Array.isArray(v) && !v.length)) c[k] = v; };
   set("operation", g("que").operation); set("property_type", g("que").property_type); set("bedrooms", g("que").bedrooms);
@@ -1648,7 +1690,7 @@ const CREDIT_L = {por_evaluar:"crédito por evaluar", aprobado:"crédito aprobad
 const PAY_SHORT = {"contado":"Contado", "credito":"Crédito", "contado o credito":"Contado o crédito", "credito + contado":"Crédito + contado", "fovipol":"Fovipol", "mixto":"Crédito + contado", "por_definir":"Por definir", "prefiere_no_indicar":"Prefiere no decirlo"};
 /* Fuente única: lead_profiles.conversation → qualification (la base sincroniza las columnas sueltas). */
 function qualData(d){
-  const p = d.profile || {}, q = (p.qualification && typeof p.qualification === "object") ? p.qualification : {};
+  const p = d.profile || {}, q = normQual(p.qualification);
   const g = k => (q[k] && typeof q[k] === "object") ? q[k] : {};
   const v = (grp, key) => { const x = g(grp)[key]; return (x === undefined || x === "" || (Array.isArray(x) && !x.length)) ? null : x; };
   return {
@@ -1663,10 +1705,11 @@ function qualData(d){
 }
 /* «Filtro n/5»: un bloque cuenta cuando tiene su dato principal. */
 function qualScore(q){
-  q = (q && typeof q === "object") ? q : {};
+  q = normQual(q);
   const has = (grp, key) => { const x = (q[grp] || {})[key]; return x !== undefined && x !== null && x !== "" && !(Array.isArray(x) && !x.length); };
   const done = [["Qué", has("que","operation") && has("que","bedrooms")], ["Dónde", has("donde","districts")],
-                ["Cuánto", has("cuanto","budget_max") || has("cuanto","budget_min")], ["Cómo", has("como","payment_method")], ["Cuándo", has("cuando","purchase_timeline")]];
+                ["Cuánto", has("cuanto","budget_max") || has("cuanto","budget_min")], ["Cómo", has("como","payment_method") || has("como","credit_status") || has("como","bank") || has("como","notes")],
+                ["Cuándo", has("cuando","purchase_timeline") || has("cuando","notes")]];
   return { n: done.filter(x => x[1]).length, missing: done.filter(x => !x[1]).map(x => x[0]) };
 }
 function qualHTML(d){
@@ -1690,8 +1733,9 @@ function qualHTML(d){
       if (["contado","fovipol"].includes(a.payment_method)) { const i = m.indexOf("banco"); if (i >= 0) m.splice(i, 1); const j = m.indexOf("estado del crédito"); if (j >= 0) m.splice(j, 1); }
       const pay = PAY_SHORT[a.payment_method] || cap(a.payment_method || ""), cred = CREDIT_L[a.credit_status] || (a.credit_status ? String(a.credit_status).replace(/_/g, " ") : "");
       const v = (pay + (a.bank ? (pay ? " - " : "") + a.bank : "") + (cred ? ((pay || a.bank) ? ", " : "") + cred : "")).trim();
+      if (!v && a.notes) return `<span class="val">${esc(cap(a.notes))}</span>`;
       return (v ? `<span class="val">${esc(v)}</span>` : "") + (m.length ? (v ? " · " : "") + ask(m.join(", ")) : "") + (a.notes ? `<span class="nt">${esc(a.notes)}</span>` : ""); },
-    cuando: () => (Q.cuando.purchase_timeline ? `<span class="val">${esc(Q.cuando.purchase_timeline)}</span>` : ask("plazo")) + (Q.cuando.notes ? `<span class="nt">${esc(Q.cuando.notes)}</span>` : ""),
+    cuando: () => (Q.cuando.purchase_timeline ? `<span class="val">${esc(Q.cuando.purchase_timeline)}</span>` : (Q.cuando.notes ? "" : ask("plazo"))) + (Q.cuando.notes ? `<span class="nt">${esc(Q.cuando.notes)}</span>` : ""),
   };
   return `<div class="q5">${Q_GROUPS.map(([k, label]) => `<div class="qrow" data-q="${k}">
       <div class="qk">${label}</div>
