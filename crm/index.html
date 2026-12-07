@@ -632,11 +632,22 @@ table.mini select{padding:4px 6px;font-size:12px}
 <aside class="sheet hidden" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle"></aside>
 <div class="toast hidden" id="toast" role="status"></div>
 
+<script>
+/* Si el navegador no puede ejecutar el CRM (p. ej. un celular muy desactualizado), mostrarlo en vez de dejar la pantalla vacía. */
+window.addEventListener("error", function (e) {
+  if (window.__crmOk || document.getElementById("crmFail")) return;
+  var d = document.createElement("div"); d.id = "crmFail";
+  d.style.cssText = "position:fixed;left:12px;right:12px;bottom:12px;z-index:9999;background:#FDF1F0;color:#7A1B12;border:1px solid #F3C9C5;border-radius:10px;padding:12px 14px;font:14px/1.4 system-ui,sans-serif";
+  d.textContent = "El CRM no pudo cargar en este navegador. Actualiza el navegador o el sistema del celular, o ábrelo en Chrome. Detalle: " + (e.message || "error");
+  (document.body || document.documentElement).appendChild(d);
+});
+</script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
 const SUPABASE_URL = "https://gxywmiqmsesirkuwrsbs.supabase.co";
 const SUPABASE_KEY = "sb_publishable_EFyj-nnkH8ShrSnBNv7bog_QdBGOnoW";
 const BOT_URL = "https://arenz-ai-whatsapp-prod.onrender.com";
+window.__crmOk = true;
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 
 const S = { me:null, users:[], stages:[], reasons:[], campaigns:[], leads:[], tasks:[], stageFilter:null, signup:false, timer:null };
@@ -981,7 +992,7 @@ function chatHTML(msgs){
   return (msgs||[]).map(m=>`<div class="bubble ${m.dir==="inbound"?"in":"out"} ${m.human?"human":""}"><span class="who">${m.dir==="inbound"?"Cliente":m.human?"Equipo CREENZIA":m.followup?"Bot · recordatorio":"Bot"}</span>${esc(m.dir==="inbound"?m.text:sinRef(m.text))}<time>${fmtDate(m.at)}</time></div>`).join("") || '<div class="empty">Sin mensajes.</div>';
 }
 /* Conversación en vivo: mientras la ficha está abierta, trae los mensajes nuevos cada 8 segundos. */
-function chatKey(msgs){ const m = (msgs||[]).at(-1); return (msgs||[]).length + "|" + (m ? m.at : ""); }
+function chatKey(msgs){ const m = (msgs||[])[(msgs||[]).length - 1]; return (msgs||[]).length + "|" + (m ? m.at : ""); }
 function startLiveChat(id, msgs){
   clearInterval(S.live); S.liveKey = chatKey(msgs);
   S.live = setInterval(async () => {
@@ -1670,7 +1681,8 @@ function shortTitle(t, leadId){
   let s = String(t || "").replace(/^Cadencia:\s*/i, "").trim();
   const l = leadId && S.leads.find(x => x.id === leadId);
   // Teléfono (ya está en la ficha).
-  s = s.replace(/(?:\s*\b(?:al|a|del|de)\b)?\s*\+?(?<!\d)(?:51[\s-]?)?9\d{2}[\s-]?\d{3}[\s-]?\d{3}(?!\d)/gi, "");
+  // (Sin «lookbehind» (?<!…): Safari de iPhone anterior a iOS 16.4 no lo entiende y no cargaba nada del CRM.)
+  s = s.replace(/(^|[^\d+])(?:\s*\b(?:al|a|del|de)\b)?\s*\+?(?:51[\s-]?)?9\d{2}[\s-]?\d{3}[\s-]?\d{3}(?!\d)/gi, "$1");
   // Nombre del cliente (ya es el título de la tarjeta): completo, dos primeras palabras o solo el primer nombre.
   if (l && l.full_name) {
     const words = l.full_name.trim().split(/\s+/);
@@ -2093,7 +2105,7 @@ function renderResults(){
   $("rDaysNote").textContent = n ? `${n} prospecto${n===1?"":"s"} en ${span} días · promedio ${(n/span).toFixed(1)} por día. Pasa el cursor sobre una barra para ver el día.` : "Aún no hay prospectos en este periodo.";
 
   const byCamp = {};
-  rows.forEach(l => { (byCamp[l.campaign_code] ||= []).push(l); });
+  rows.forEach(l => { (byCamp[l.campaign_code] = byCamp[l.campaign_code] || []).push(l); });
   const codes = Object.keys(byCamp).sort((a,b)=>byCamp[b].length-byCamp[a].length);
   $("rCamp").innerHTML = codes.map(code => {
     const L = byCamp[code], c = S.campaigns.find(x=>x.code===code) || {};
