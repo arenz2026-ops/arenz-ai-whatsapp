@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="crm-version" content="2026-12-07b">
+<meta name="crm-version" content="2026-12-07c">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#0B1F3A">
@@ -1014,7 +1014,9 @@ const Q_SYN = {
   como:   { payment_method:["forma_pago","forma_de_pago","pago","metodo_pago","método_pago"], bank:["banco","entidad"], credit_status:["estado_credito","estado_del_credito","credito"], notes:["notas","nota","detalle","detalles"] },
   cuando: { purchase_timeline:["plazo","timeline","fecha","cuando","cuándo","detalle","detalles"], notes:["notas","nota"] },
 };
-const Q_EXTRA_L = { uso:"Uso", area_m2:"Área", area:"Área", estacionamiento:"Estacionamiento", cochera:"Cochera", cuota_mensual:"Cuota mensual", inicial:"Inicial", piso:"Piso", preferences:"Preferencias", parking_required:"Estacionamiento" };
+const Q_EXTRA_L = { uso:"Uso", area_m2:"Área", area:"Área", estacionamiento:"Estacionamiento", cochera:"Cochera", cuota_mensual:"Cuota mensual",
+  inicial:"Inicial", down_payment:"Inicial", piso:"Piso", preferences:"Preferencias", parking_required:"Estacionamiento", budget_note:"Nota",
+  area_min_m2:"Área mínima", bathrooms_min:"Baños mínimo" };
 function normQual(q){
   q = (q && typeof q === "object") ? q : {};
   const empty = x => x === undefined || x === null || x === "" || (Array.isArray(x) && !x.length) || (typeof x === "object" && !Array.isArray(x) && !Object.keys(x).length);
@@ -1034,11 +1036,12 @@ function normQual(q){
     const known = new Set([...Object.keys(syn), "currency", "price_offer", "budget_min", "budget_max", "bank", "credit_status"]);
     const extra = Object.keys(o).filter(k => !known.has(k)).map(k => {
       let v = o[k]; delete o[k];
+      if (k === "parking_required") v = v === true ? "indispensable" : v === false ? "no indispensable" : v;
       if (typeof v === "boolean") v = v ? "sí" : "no";
       if (Array.isArray(v)) v = v.join(", ");
       if (typeof v === "object") v = Object.values(v).filter(x => !empty(x)).join(" ");
-      if (k === "area_m2" || k === "area") v = v + " m²";
-      if (k === "cuota_mensual" || k === "inicial") v = typeof money === "function" && !isNaN(Number(v)) ? money(Number(v), (src.currency || (q.cuanto||{}).currency || "PEN")) : v;
+      if (k === "area_m2" || k === "area" || k === "area_min_m2") v = v + " m²";
+      if (k === "cuota_mensual" || k === "inicial" || k === "down_payment") v = typeof money === "function" && !isNaN(Number(v)) ? money(Number(v), (src.currency || (q.cuanto||{}).currency || "PEN")) : v;
       return (Q_EXTRA_L[k] || (k.charAt(0).toUpperCase() + k.slice(1)).replace(/_/g, " ")) + ": " + v;
     });
     if (extra.length) o.notes = [o.notes, extra.join(" · ")].filter(x => !empty(x)).join(" · ");
