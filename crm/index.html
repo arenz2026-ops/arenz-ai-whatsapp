@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="crm-version" content="2026-12-07d">
+<meta name="crm-version" content="2026-12-07e">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#0B1F3A">
@@ -83,6 +83,19 @@ nav.tabs button[aria-selected=true]{color:#fff;background:rgba(255,255,255,.1);b
 .toolbar{display:flex;gap:10px;align-items:center;padding:12px 20px;flex-wrap:wrap}
 .toolbar input[type=text]{max-width:280px}
 .toolbar select{width:auto}
+/* Filtro de campañas con casillas (una o varias) */
+.msel{position:relative}
+.msel > summary{list-style:none;cursor:pointer;border:1px solid var(--line);border-radius:var(--r-s);background:#fff;padding:9px 34px 9px 12px;min-width:240px;max-width:420px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:relative}
+.msel > summary::-webkit-details-marker{display:none}
+.msel > summary::after{content:"";position:absolute;right:12px;top:50%;width:7px;height:7px;border-right:2px solid var(--ink);border-bottom:2px solid var(--ink);transform:translateY(-70%) rotate(45deg)}
+.msel[open] > summary{border-color:var(--navy)}
+.msel .menu{position:absolute;z-index:40;top:calc(100% + 4px);left:0;min-width:100%;width:max-content;max-width:min(520px,92vw);max-height:340px;overflow:auto;background:#fff;border:1px solid var(--line);border-radius:var(--r-s);box-shadow:0 10px 28px rgba(16,32,64,.16);padding:6px}
+.msel .menu label{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:6px;cursor:pointer;font-size:14px}
+.msel .menu label:hover{background:#F1F4F9}
+.msel .menu label.all{font-weight:600;border-bottom:1px solid var(--line);border-radius:6px 6px 0 0;margin-bottom:4px}
+.msel .menu input{width:16px;height:16px;flex:none;accent-color:var(--navy)}
+.msel .menu .code{font-weight:600}
+.msel .menu .actions{display:flex;justify-content:flex-end;padding:6px 4px 2px}
 .chk{display:inline-flex;gap:6px;align-items:center;font-size:14px;color:var(--muted)}
 .sync{margin-left:auto;font-size:12px;color:var(--muted)}
 .sync .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:1px}
@@ -482,7 +495,11 @@ table.mini select{padding:4px 6px;font-size:12px}
     <div class="toolbar">
       <input type="text" id="q" placeholder="Buscar por número o distrito" aria-label="Buscar">
       <select id="fAssigned" aria-label="Responsable"><option value="">Todos los responsables</option></select>
-      <select id="fCampaign" aria-label="Campaña"><option value="">Todas las campañas</option></select>
+      <details class="msel" id="fCampaignBox">
+        <summary id="fCampaignLbl" aria-label="Campañas">Todas las campañas</summary>
+        <div class="menu" id="fCampaignMenu"></div>
+      </details>
+      <input type="hidden" id="fCampaign" value="">
       <label class="chk"><input type="checkbox" id="fNoResp"> Solo sin respuesta</label>
       <label class="chk"><input type="checkbox" id="fDecide"> Seguimiento por decidir</label>
       <label class="chk"><input type="checkbox" id="fTest"> Ver pruebas</label>
@@ -743,9 +760,7 @@ async function start(){
   }, 30000);
 }
 function fillCampaignFilter(){
-  const cur = $("fCampaign").value;
-  $("fCampaign").innerHTML = '<option value="">Todas las campañas</option>' + S.campaigns.map(c=>`<option value="${c.code}">${esc(c.code)} · ${esc(c.name)}</option>`).join("");
-  $("fCampaign").value = cur;
+  buildCampaignFilter();
 }
 async function refresh(sync){
   // Una sola recarga a la vez; si llegan más cambios mientras tanto, se hace otra al terminar.
@@ -876,11 +891,11 @@ function attnMatch(l, f){
   return f === "replied" ? a.replied : a.key === f;
 }
 function filteredLeads(withAttn = true){
-  const q = $("q").value.trim().toLowerCase(), a = $("fAssigned").value, c = $("fCampaign").value;
+  const q = $("q").value.trim().toLowerCase(), a = $("fAssigned").value, c = selCampaigns();
   return S.leads.filter(l =>
     (!withAttn || attnMatch(l, S.attn)) &&
     ($("fTest").checked || !l.is_test) &&
-    (!a || l.assigned_to === a) && (!c || l.campaign_code === c) &&
+    (!a || l.assigned_to === a) && (!c.length || c.includes(l.campaign_code)) &&
     (!$("fNoResp").checked || l.no_response) &&
     (!$("fDecide").checked || !l.follow_up) &&
     (!q || [l.phone,l.district,l.full_name,l.budget].join(" ").toLowerCase().includes(q)));
@@ -954,7 +969,7 @@ function cardHTML(l){
   // Pie solo con lo que no se ve en pantalla: el responsable si no eres tú, y la campaña si no la estás filtrando.
   // («Prueba» ya lo dice su columna; la hora de actividad repetía «Contactado hace…».)
   const foot = [l.assigned_to !== S.me.id ? (l.assigned_name || "Sin responsable") : null,
-                $("fCampaign").value ? null : (l.campaign_code || "Sin campaña")].filter(Boolean).map(esc).join(" · ");
+                selCampaigns().length === 1 ? null : (l.campaign_code || "Sin campaña")].filter(Boolean).map(esc).join(" · ");
   return `<button class="card ${att && att.replied ? "replied" : ""}" data-id="${l.id}">
     <div class="ph">${esc(l.full_name || fmtPhone(l.phone))}</div>
     <div class="crit">${critLine(l)}</div>
@@ -965,6 +980,42 @@ function cardHTML(l){
   </button>`;
 }
 ["q","fAssigned","fCampaign","fNoResp","fDecide","fTest"].forEach(id => $(id).addEventListener("input", renderBoard));
+
+/* ---------- Filtro de campañas con casillas ----------
+   «Todas las campañas» o una o varias marcadas. La selección se guarda en #fCampaign (códigos separados por coma)
+   y se recuerda en este navegador. */
+function selCampaigns(){ return ($("fCampaign").value || "").split(",").filter(Boolean); }
+function setCampaigns(list){
+  $("fCampaign").value = list.join(",");
+  try { localStorage.setItem("crm.campaigns", $("fCampaign").value); } catch (e) {}
+  paintCampaignFilter();
+  $("fCampaign").dispatchEvent(new Event("input"));
+}
+function buildCampaignFilter(){
+  let saved = selCampaigns();
+  if (!saved.length && !S.campRestored) { try { saved = (localStorage.getItem("crm.campaigns") || "").split(",").filter(Boolean); } catch (e) {} S.campRestored = true; }
+  saved = saved.filter(code => S.campaigns.some(c => c.code === code));
+  $("fCampaign").value = saved.join(",");
+  $("fCampaignMenu").innerHTML =
+    `<label class="all"><input type="checkbox" data-all> Todas las campañas</label>` +
+    S.campaigns.map(c => `<label><input type="checkbox" value="${esc(c.code)}"> <span><span class="code">${esc(c.code)}</span> · ${esc(c.name)}</span></label>`).join("") +
+    `<div class="actions"><button type="button" class="btn btn-ghost" id="fCampaignOk">Listo</button></div>`;
+  $("fCampaignMenu").querySelectorAll("input").forEach(i => i.onchange = () => {
+    if (i.dataset.all !== undefined) return setCampaigns([]);
+    setCampaigns([...$("fCampaignMenu").querySelectorAll("input[value]:checked")].map(x => x.value));
+  });
+  $("fCampaignOk").onclick = () => { $("fCampaignBox").open = false; };
+  paintCampaignFilter();
+}
+function paintCampaignFilter(){
+  const sel = selCampaigns();
+  $("fCampaignMenu").querySelectorAll("input[value]").forEach(i => { i.checked = sel.includes(i.value); });
+  const all = $("fCampaignMenu").querySelector("input[data-all]"); if (all) all.checked = !sel.length;
+  const names = sel.map(code => { const c = S.campaigns.find(x => x.code === code); return c ? `${c.code} · ${c.name}` : code; });
+  $("fCampaignLbl").textContent = !sel.length ? "Todas las campañas" : sel.length === 1 ? names[0] : `${sel.length} campañas: ${sel.join(", ")}`;
+  $("fCampaignLbl").title = names.join("\n") || "Todas las campañas";
+}
+document.addEventListener("click", e => { const b = $("fCampaignBox"); if (b && b.open && !b.contains(e.target)) b.open = false; });
 document.querySelectorAll("#fAttn [data-attn]").forEach(b => b.onclick = () => { S.attn = (S.attn||"") === b.dataset.attn ? "" : b.dataset.attn; renderBoard(); });
 
 /* ---------- Arrastrar tarjetas entre columnas ----------
