@@ -318,6 +318,20 @@ class GuionDeCampanaTest(unittest.TestCase):
         self.assertIn("No tiene estacionamiento", respuesta)
         self.assertTrue(respuesta.endswith(app.CAMPAIGN_FIT_QUESTION), "es una pregunta: responde y retoma")
 
+    def test_anuncio_nuevo_sin_metraje_activa_la_campana(self):
+        """07/12 (…3367, …4657, …2967): el anuncio "3D en Chorrillos a S/ 285,000" llegó con etiqueta pero sin metraje,
+        y los tres leads recibieron el saludo genérico ("el piso lo confirma un asesor", "¿cuál es tu presupuesto?")."""
+        turnos = [(ANUNCIO, banco.ia("new_search", "")), ("Karina", banco.ia("confirmation", "")),
+                  ("Hola en que piso esta", banco.ia("general_question", ""))]
+        for modo in ("on", "off"):
+            with self.subTest(modo=modo):
+                with UNIVERSO_EN_CAMPANA:
+                    salida = conversar(turnos, modo, referral=banco.ANUNCIO_SIN_METRAJE)
+                self.assertIn("Gracias por escribirnos por el anuncio", "\n".join(salida[0][1]))
+                self.assertIn("DEPARTAMENTO EN VENTA – UNIVERSO", "\n".join(salida[1][1]))
+                self.assertIn("piso 4", "\n".join(salida[2][1]))
+                self.assertNotIn("presupuesto", "\n".join(m for _, b in salida for m in b))
+
     def test_pago(self):
         for texto, valor in (("Con crédito hipotecario", "credito"), ("al contado", "contado"),
                              ("parte con mis ahorros y parte crédito", "mixto"), ("aún lo estoy evaluando", "por_definir")):

@@ -119,6 +119,7 @@ class InventarioFalso:
         p = hallados[0]["public"]
         entrega = "Entregado" if hallados[0]["delivery"] == "inmediata" else "Dic 2027"
         return {**p, "property_id": "id-" + p["public_reference"], "availability_confirmed_at": "2026-12-01T00:00:00+00:00",
+                "lifecycle_state": "active_confirmed",
                 "public_description": p["public_description"] + f" Entrega según fuente: {entrega}.", "source_name": "lista_precios"}
 
     def unit_item(self, reference):
@@ -131,6 +132,21 @@ class InventarioFalso:
 
     def ad_facts(self, reference):
         return list(AVISOS.get(reference, []))
+
+    def ad_unit_by_price(self, district, bedrooms, price):
+        hallados = [i for i in INVENTARIO if i["public"]["district"] == district and i["public"]["bedrooms"] == bedrooms
+                    and abs(i["public"]["price_amount"] - price) < 1]
+        return self.ad_unit(district, bedrooms, hallados[0]["public"]["area_m2"]) if len(hallados) == 1 else None
+
+    def active_campaign_references(self):
+        return sorted(self.campanas)
+
+    def unit_row(self, reference):
+        item = POR_REFERENCIA.get(reference)
+        if not item:
+            return None
+        p = item["public"]
+        return self.ad_unit(p["district"], p["bedrooms"], p["area_m2"])
 
     def recent_ads(self, days=30):
         return [ANUNCIO_UNIVERSO, ANUNCIO_UNIVERSO_2, ANUNCIO_UNIVERSO]
@@ -434,6 +450,9 @@ AVISOS = {"C2-D5ACE8F77103": [
     "Algunas imágenes tienen amoblado virtual referencial."]}
 ANUNCIO_UNIVERSO = {"source_id": "120255706022360536", "source_type": "ad", "headline": "3 dormitorios listo para mudarte",
                     "body": "Departamento remodelado en Chorrillos: 3 dorm., 2 baños, 72.9 m², piso 4 con balcón. Entrega inmediata."}
+# 06/12 18:24: el anuncio nuevo no dice el metraje (solo dormitorios, distrito y precio).
+ANUNCIO_SIN_METRAJE = {"source_id": "120255706187330536", "source_type": "ad", "headline": "3D en Chorrillos a S/ 285,000",
+                       "body": "3 dormitorios y 2 baños en La Campiña, Chorrillos. S/ 285,000, entrega inmediata. Escríbenos y te enviamos fotos."}
 ANUNCIO_UNIVERSO_2 = {"source_id": "120255706187320536", "source_type": "ad", "headline": "Todo claro desde el inicio",
                       "body": "3D, 72.9 m², vista interna, sin cochera, mantenimiento aprox. S/ 190 con agua. Chorrillos. ¿Te sirve? Escríbenos."}
 H_VISITA_FOTOS_PENDIENTES = historial("property_detail", CRITERIOS_CHORRILLOS, "1", "🏠 DEPARTAMENTO EN VENTA – UNIVERSO, CHORRILLOS\n💰 PRECIO DE VENTA: S/ 295,000\n\n¿Quieres que coordinemos una visita al departamento?\nRef. C2-D5ACE8F77103")
