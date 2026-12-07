@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="crm-version" content="2026-12-07c">
+<meta name="crm-version" content="2026-12-07d">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#0B1F3A">
@@ -107,6 +107,12 @@ nav.tabs button[aria-selected=true]{color:#fff;background:rgba(255,255,255,.1);b
 .col .who-moves{font-size:11px;color:var(--muted);margin:0 4px 10px}
 .card{background:#fff;border-radius:var(--r-s);padding:10px 12px;margin-bottom:8px;border:1px solid var(--line);cursor:pointer;display:block;width:100%;text-align:left}
 .card:hover{border-color:var(--navy)}
+/* Arrastrar tarjetas entre columnas (como en Trello) */
+.card[draggable=true]{cursor:grab}
+.card[draggable=true]:active{cursor:grabbing}
+.card.dragging{opacity:.35}
+.col.drop-ok{outline:2px dashed var(--gold);outline-offset:-2px;background:#EEF2F8}
+.col.drop-ok .empty{visibility:hidden}
 .card .ph{font-family:var(--narrow);font-weight:600;font-size:16px;color:var(--navy)}
 .card .crit{font-size:13px;color:var(--ink);margin-top:2px}
 .card .meta{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
@@ -897,7 +903,7 @@ function renderBoard(){
   const boardLeft = $("board").scrollLeft, pageY = window.scrollY;
   $("board").innerHTML = stages.map(s => {
     const items = leads.filter(l=>l.stage_code===s.code);
-    return `<div class="col ${s.owner==="humano"?"human":""}">
+    return `<div class="col ${s.owner==="humano"?"human":""}" data-stage="${s.code}">
       <h3><span>${esc(s.name)}</span><span>${items.length}</span></h3>
       <div class="who-moves">${s.owner==="bot" ? "La mueve el bot" : "La mueven tú o Cecilia"}</div>
       ${items.map(cardHTML).join("") || '<div class="empty">Sin prospectos en esta etapa.</div>'}
@@ -908,6 +914,7 @@ function renderBoard(){
       ${tests.map(cardHTML).join("")}
     </div>` : "");
   $("board").querySelectorAll(".card").forEach(c => c.onclick = () => openLead(c.dataset.id));
+  bindBoardDrag();
   $("board").scrollLeft = boardLeft; window.scrollTo(0, pageY);
   syncBoardBar();
 }
@@ -959,6 +966,58 @@ function cardHTML(l){
 }
 ["q","fAssigned","fCampaign","fNoResp","fDecide","fTest"].forEach(id => $(id).addEventListener("input", renderBoard));
 document.querySelectorAll("#fAttn [data-attn]").forEach(b => b.onclick = () => { S.attn = (S.attn||"") === b.dataset.attn ? "" : b.dataset.attn; renderBoard(); });
+
+/* ---------- Arrastrar tarjetas entre columnas ----------
+   Con el mouse: tomas la tarjeta, la llevas a otra columna y la sueltas; la etapa se guarda al instante. Cerca de los
+   bordes el tablero se desplaza solo. A «Cerrado perdido» pide el motivo. Un clic sin arrastrar abre la ficha. */
+function bindBoardDrag(){
+  const board = $("board");
+  board.querySelectorAll(".card").forEach(c => {
+    c.draggable = true;
+    c.ondragstart = e => { S.dragId = c.dataset.id; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", c.dataset.id); requestAnimationFrame(() => c.classList.add("dragging")); };
+    c.ondragend = () => { c.classList.remove("dragging"); board.querySelectorAll(".col.drop-ok").forEach(x => x.classList.remove("drop-ok")); S.dragId = null; };
+  });
+  board.querySelectorAll(".col[data-stage]").forEach(col => {
+    col.ondragover = e => { if (!S.dragId) return; e.preventDefault(); e.dataTransfer.dropEffect = "move";
+      board.querySelectorAll(".col.drop-ok").forEach(x => { if (x !== col) x.classList.remove("drop-ok"); }); col.classList.add("drop-ok"); };
+    col.ondragleave = e => { if (!col.contains(e.relatedTarget)) col.classList.remove("drop-ok"); };
+    col.ondrop = e => { e.preventDefault(); col.classList.remove("drop-ok"); const id = S.dragId || e.dataTransfer.getData("text/plain"); S.dragId = null; moveLeadStage(id, col.dataset.stage); };
+  });
+  board.ondragover = e => {           // desplazamiento automático cerca de los bordes
+    if (!S.dragId) return;
+    const r = board.getBoundingClientRect();
+    if (e.clientX < r.left + 70) board.scrollLeft -= 24; else if (e.clientX > r.right - 70) board.scrollLeft += 24;
+  };
+}
+async function moveLeadStage(id, stage){
+  const l = S.leads.find(x => x.id === id); if (!l || !stage || l.stage_code === stage) return;
+  const st = S.stages.find(x => x.code === stage) || { name: stage };
+  let lost = null;
+  if (stage === "cerrado_perdido") {
+    lost = await askLostReason(l); if (!lost) return;
+  }
+  const prev = { stage_code: l.stage_code, lost_reason_code: l.lost_reason_code };
+  l.stage_code = stage; l.lost_reason_code = lost; renderBoard();                 // se ve al instante
+  const { data, error } = await sb.from("crm_leads").update({ stage_code: stage, lost_reason_code: lost }).eq("id", id).select("id");
+  if (error || !data || !data.length) {
+    Object.assign(l, prev); renderBoard();
+    return toast("No se pudo mover: " + (error ? error.message : "no tienes permiso para cambiar este prospecto."));
+  }
+  toast(`${l.full_name || fmtPhone(l.phone)} → ${st.name}`);
+  await refresh(false); if (S.openId === id) openLead(id);
+}
+function askLostReason(l){
+  return new Promise(resolve => {
+    showDlg("Motivo de pérdida", `<p class="hist" style="margin:0 0 10px">${esc(l.full_name || fmtPhone(l.phone))} pasa a «Cerrado perdido».</p>
+      <select id="mvLost" style="width:100%"><option value="">Elige un motivo</option>${S.reasons.map(r => `<option value="${r.code}">${esc(r.name)}</option>`).join("")}</select>
+      <div class="row" style="margin-top:14px;gap:8px"><button class="btn btn-primary" id="mvOk" type="button">Mover</button><button class="btn btn-ghost" id="mvNo" type="button">Cancelar</button></div>`);
+    let done = false; const finish = v => { if (done) return; done = true; closeDlg(); resolve(v); };
+    $("mvOk").onclick = () => { const v = $("mvLost").value; if (!v) return toast("Elige el motivo de pérdida."); finish(v); };
+    $("mvNo").onclick = () => finish(null);
+    $("dlgX").onclick = () => finish(null);
+    $("dlg").onclick = e => { if (e.target === $("dlg")) finish(null); };
+  });
+}
 
 /* ---------- Ficha ---------- */
 async function openLead(id, focus, opts){
