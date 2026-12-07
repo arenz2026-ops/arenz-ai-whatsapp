@@ -2,6 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
+<meta name="crm-version" content="2026-12-07a">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#0B1F3A">
@@ -725,7 +726,15 @@ async function start(){
   startRealtime();
   // Respaldo: si el tiempo real está caído, refresca cada 30 s; si está conectado, igual revisa cada 2 min por seguridad.
   clearInterval(S.timer); S.tick = 0;
-  S.timer = setInterval(() => { if (document.hidden) return; if (S.rtStatus !== "SUBSCRIBED" || ++S.tick % 4 === 0) refresh(true); }, 30000);
+  S.timer = setInterval(() => {
+    if (document.hidden) return;
+    const live = S.rtStatus === "SUBSCRIBED"; S.tick++;
+    if (!live || S.tick % 4 === 0) refresh(true);
+    // Ficha abierta: se vuelve a leer cada 30 s si el vivo está caído y cada 60 s aunque esté conectado (respaldo).
+    if (!live || S.tick % 2 === 0) refreshOpenLead();
+    if (!live && !S.rtRetryT) startRealtime();
+    if (S.tick % 10 === 0) checkNewVersion();
+  }, 30000);
 }
 function fillCampaignFilter(){
   const cur = $("fCampaign").value;
@@ -754,7 +763,8 @@ async function refresh(sync){
    Cada cambio en estas tablas avisa a la pantalla. Se juntan los avisos de un segundo y se recarga el tablero con una sola
    consulta (contadores, tarjetas y columnas salen de ahí), sin perder filtros ni la posición del scroll.
    Un mensaje de WhatsApp o un cambio del bot primero se sincroniza al CRM (crm_sync_from_bot). Si la ficha abierta es la
-   del lead que cambió, se actualiza ahí mismo, salvo que estés escribiendo en ella: entonces aparece un aviso. */
+   del lead que cambió, se actualiza ahí mismo y conserva lo que escribiste sin guardar; si el cursor está en un campo, espera
+   a que salgas de él. Respaldo: la ficha se vuelve a leer cada 60 s (cada 30 s si el vivo está caído). */
 const LIVE_TABLES = ["crm_leads", "crm_tasks", "crm_notes", "crm_touches", "lead_profiles", "conversation_messages"];
 function liveBadge(){
   const on = S.rtStatus === "SUBSCRIBED";
@@ -771,7 +781,7 @@ function startRealtime(){
   ch.subscribe(status => {
     if (S.rt !== ch) return;
     const was = S.rtStatus; S.rtStatus = status; liveBadge();
-    if (status === "SUBSCRIBED") { S.rtTries = 0; if (was && was !== "SUBSCRIBED") refresh(true); }   // al volver, ponerse al día
+    if (status === "SUBSCRIBED") { S.rtTries = 0; clearTimeout(S.rtRetryT); S.rtRetryT = null; if (was && was !== "SUBSCRIBED") { refresh(true); refreshOpenLead(); } }   // al volver, ponerse al día
     else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
       const wait = Math.min(30000, 2000 * 2 ** (S.rtTries = (S.rtTries || 0) + 1));
       clearTimeout(S.rtRetryT); S.rtRetryT = setTimeout(startRealtime, wait);
@@ -798,18 +808,49 @@ async function flushLive(){
 function typingIn(el){ const a = document.activeElement; return !!(el && a && el.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)); }
 function refreshOpenLead(){
   const sh = $("sheet"); if (sh.classList.contains("hidden") || !S.openId) return;
-  if (!S.sheetDirty && !typingIn(sh)) return openLead(S.openId);
-  if (sh.querySelector(".live-note")) return;
-  const body = sh.querySelector(".sheet-body") || sh;
-  const n = document.createElement("div"); n.className = "live-note";
-  n.innerHTML = `<span>Hay novedades en esta ficha.</span><button type="button" class="btn btn-ghost">Actualizar ficha</button>`;
-  n.querySelector("button").onclick = () => { S.sheetDirty = false; openLead(S.openId); };
-  body.prepend(n);
+  // Con el cursor dentro de un campo, espera a que salgas de él (no se interrumpe lo que estás escribiendo).
+  if (typingIn(sh)) { S.fichaPending = true; return; }
+  S.fichaPending = false;
+  openLead(S.openId, null, { keepEdits: true });
+}
+// Al salir de un campo de la ficha, aplica la actualización que quedó esperando.
+$("sheet").addEventListener("focusout", () => setTimeout(() => { if (S.fichaPending && !typingIn($("sheet"))) refreshOpenLead(); }, 250));
+// Campos que escribiste o cambiaste y aún no guardaste: se conservan cuando la ficha se actualiza sola.
+$("sheet").addEventListener("input", e => { if (e.target && e.target.id) (S.edits = S.edits || {})[e.target.id] = true; });
+$("sheet").addEventListener("change", e => { if (e.target && e.target.id) (S.edits = S.edits || {})[e.target.id] = true; });
+function snapshotEdits(){
+  const out = {};
+  Object.keys(S.edits || {}).forEach(id => { const el = document.getElementById(id); if (el) out[id] = { v: el.value, c: el.checked }; });
+  return out;
+}
+function restoreEdits(snap){
+  Object.keys(snap).forEach(id => {
+    const el = document.getElementById(id); if (!el) return;
+    if (el.type === "checkbox" || el.type === "radio") el.checked = snap[id].c; else el.value = snap[id].v;
+  });
+}
+// Una versión nueva del CRM publicada mientras la pestaña seguía abierta: avisar para recargar.
+async function checkNewVersion(){
+  try {
+    const r = await fetch(location.pathname + "?v=" + Date.now(), { cache: "no-store" });
+    const m = (await r.text()).match(/name="crm-version" content="([^"]+)"/);
+    const mine = (document.querySelector('meta[name="crm-version"]') || {}).content;
+    if (m && mine && m[1] !== mine && !document.getElementById("newVer")) {
+      const d = document.createElement("div"); d.id = "newVer"; d.className = "live-note";
+      d.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);top:62px;z-index:60;box-shadow:0 6px 20px rgba(0,0,0,.15)";
+      d.innerHTML = `<span>Hay una versión nueva del CRM.</span><button type="button" class="btn btn-ghost">Recargar</button>`;
+      d.querySelector("button").onclick = () => location.reload();
+      document.body.appendChild(d);
+    }
+  } catch (e) { /* sin conexión: se intenta de nuevo luego */ }
 }
 document.addEventListener("visibilitychange", () => {
   if (document.hidden || !S.me) return;
+  if (S.rtStatus !== "SUBSCRIBED") startRealtime();
   if (S.liveStale || S.rtStatus !== "SUBSCRIBED") { S.liveStale = false; refresh(true); if (S.openId) refreshOpenLead(); }
+  checkNewVersion();
 });
+window.addEventListener("online", () => { if (S.me) { startRealtime(); refresh(true); refreshOpenLead(); } });
 
 /* ---------- Embudo ---------- */
 /* Estado de atención: solo con last_contact_at (último contacto que registró el asesor por llamada o WhatsApp).
@@ -920,12 +961,13 @@ function cardHTML(l){
 document.querySelectorAll("#fAttn [data-attn]").forEach(b => b.onclick = () => { S.attn = (S.attn||"") === b.dataset.attn ? "" : b.dataset.attn; renderBoard(); });
 
 /* ---------- Ficha ---------- */
-async function openLead(id, focus){
+async function openLead(id, focus, opts){
+  const keepEdits = !!(opts && opts.keepEdits);
   const l = S.leads.find(x=>x.id===id); if(!l) return;
   const sh = $("sheet");
   // Si la ficha de este cliente ya está abierta (por ejemplo, tras guardar algo), se recarga en el mismo lugar.
   const reopen = !sh.classList.contains("hidden") && S.openId === id;
-  S.sheetDirty = false;
+  if (!keepEdits || !reopen) S.edits = {};       // abrir o guardar algo: empieza limpio
   const keepY = reopen ? ((sh.querySelector(".sheet-body") || {}).scrollTop || 0) : 0;
   const keepChat = reopen && $("chat") ? $("chat").scrollTop : null;
   S.openId = id;
@@ -939,7 +981,12 @@ async function openLead(id, focus){
     sb.from("crm_leads").select("cadence_light,cadence_situation,next_action,next_action_at,next_action_reason,preferred_time,next_action_task_id,last_contact_channel,last_contact_result,last_contact_at").eq("id",id).single(),
     sb.from("crm_touches").select("*").eq("lead_id",id).order("created_at",{ascending:false}) ]);
   if (d.error) { toast(d.error.message); return; }
-  renderLead(l, { ...(d.data || {}), consents: cons.data || [], cadence: cad.data || {}, touches: tch.data || [] }, notes.data || []);
+  if (S.openId !== id) return;                      // se cerró o se abrió otra ficha mientras cargaba
+  if (keepEdits && typingIn(sh)) { S.fichaPending = true; return; }   // empezaste a escribir mientras cargaba: después
+  const snap = keepEdits ? snapshotEdits() : {};
+  const lNow = S.leads.find(x=>x.id===id) || l;
+  renderLead(lNow, { ...(d.data || {}), consents: cons.data || [], cadence: cad.data || {}, touches: tch.data || [] }, notes.data || []);
+  restoreEdits(snap);
   startLiveChat(id, (d.data || {}).messages);
   if (reopen && !focus) { const body = sh.querySelector(".sheet-body"); if (body) body.scrollTop = keepY; if (keepChat != null && $("chat")) $("chat").scrollTop = keepChat; }
   if (focus === "chat") { const ch = $("chat"); if (ch) { const sec = ch.closest(".section"); sec.scrollIntoView({block:"start"}); sec.classList.add("flash"); setTimeout(()=>sec.classList.remove("flash"), 1600); const t = $("replyText"); if (t && !t.disabled) t.focus({preventScroll:true}); } }
@@ -1010,7 +1057,6 @@ function startLiveChat(id, msgs){
   }, 8000);
 }
 $("scrim").onclick = closeLead;
-$("sheet").addEventListener("input", () => { S.sheetDirty = true; });   // algo escrito en la ficha: el tiempo real no la recarga sola
 document.addEventListener("keydown", e => { if (e.key==="Escape") closeLead(); });
 
 function renderLead(l, d, notes){
