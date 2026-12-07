@@ -38,6 +38,28 @@ class AdUnitTest(unittest.TestCase):
         self.assertEqual((params["bedrooms"], params["lifecycle_state"]), ("eq.3", "eq.active_confirmed"))
         self.assertEqual(params["and"], "(area_m2.gte.72.85,area_m2.lte.72.95)")
 
+    def test_anuncio_sin_metraje_por_precio(self):
+        """07/12: "3D en Chorrillos a S/ 285,000" sin metraje; con el precio exacto basta (si es única)."""
+        store = mock.Mock()
+        store.ad_unit_by_price.return_value = {"public_reference": "C2-D5ACE8F77103"}
+        self.assertEqual(app.ad_unit_row(store, banco.ANUNCIO_SIN_METRAJE), {"public_reference": "C2-D5ACE8F77103"})
+        store.ad_unit_by_price.assert_called_with("Chorrillos", 3, 285000.0)
+        store.ad_unit.assert_not_called()
+
+    def test_anuncio_sin_metraje_ni_precio_unico_usa_la_campana(self):
+        inventario = banco.InventarioFalso()
+        with mock.patch.object(banco.InventarioFalso, "campanas", frozenset({"C2-D5ACE8F77103"})):
+            fila = app.ad_unit_row(inventario, banco.ANUNCIO_SIN_METRAJE)
+        self.assertEqual(fila["public_reference"], "C2-D5ACE8F77103")
+        self.assertIsNone(app.ad_unit_row(inventario, banco.ANUNCIO_SIN_METRAJE), "sin campaña activa no se adivina")
+
+    def test_un_anuncio_que_no_se_resuelve_no_bloquea_a_los_demas(self):
+        """07/12: el anuncio nuevo sin metraje hacía que el texto prellenado tampoco reconociera el anuncio anterior."""
+        inventario = banco.InventarioFalso()
+        with mock.patch.object(banco.InventarioFalso, "recent_ads", return_value=[banco.ANUNCIO_SIN_METRAJE, banco.ANUNCIO_UNIVERSO]):
+            fila = app.ad_unit_from_text(inventario, "Hola, vengo del anuncio del depa de 3 dormitorios en Chorrillos")
+        self.assertEqual(fila["public_reference"], "C2-D5ACE8F77103")
+
     def test_el_webhook_pasa_el_anuncio(self):
         mensaje = {"id": "wamid-1", "from": banco.TELEFONO, "type": "text", "text": {"body": "Hola, vengo del anuncio"},
                    "referral": banco.ANUNCIO_UNIVERSO}

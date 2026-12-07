@@ -1511,6 +1511,22 @@ class InventoryStore:
         media = self._approved_media([row["property_id"]]).get(row["property_id"], [])
         return {"property": row, "public": public_property_snapshot(row, media), "delivery": property_delivery(row)}
 
+    def ad_unit_by_price(self, district, bedrooms, price):
+        """La única unidad activa con ese distrito, dormitorios y precio exacto, o None."""
+        params = {"select": self.property_fields, "lifecycle_state": "eq.active_confirmed", "approved_at": "not.is.null",
+                  "district": "in.(" + ",".join(f'"{v}"' for v in district_variants(district)) + ")",
+                  "bedrooms": f"eq.{bedrooms}", "price_amount": f"eq.{price:.2f}"}
+        response = requests.get(f"{self.url}/rest/v1/inventory_properties", headers=self.headers, params=params, timeout=10)
+        response.raise_for_status()
+        rows = response.json()
+        return rows[0] if len(rows) == 1 else None
+
+    def active_campaign_references(self):
+        response = requests.get(f"{self.url}/rest/v1/crm_ad_campaigns", headers=self.headers, timeout=10,
+                                params={"select": "public_reference", "active": "eq.true"})
+        response.raise_for_status()
+        return [row["public_reference"] for row in response.json() if row.get("public_reference")]
+
     def campaign_active(self, reference):
         """True si la unidad tiene una campaña de anuncios activa (crm_ad_campaigns): su lead sigue el guion de campaña."""
         response = requests.get(f"{self.url}/rest/v1/crm_ad_campaigns", headers=self.headers, timeout=10,
@@ -3866,12 +3882,39 @@ def ad_unit_row(store, referral):
     if not store or not isinstance(referral, dict) or not referral.get("source_id"):
         return None
     ad = " ".join(str(referral.get(key) or "") for key in ("headline", "body"))
-    area, bedrooms, district = AD_AREA.search(ad), AD_BEDROOMS.search(ad), district_in_phrase(ad)
-    if not (area and bedrooms and district):
+    return unit_from_ad_text(store, ad)
+
+
+AD_PRICE = re.compile(r"(?:S/|s/\.?|US\$|\$)\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,7})(?![.,]?\d)")
+
+
+def unit_from_ad_text(store, ad):
+    """La unidad que describe el texto de un anuncio, por tres vías en orden (07/12: el anuncio "3D en Chorrillos a
+    S/ 285,000" no traía metraje y el bot dejó de reconocer la campaña):
+    1) distrito + dormitorios + metraje; 2) distrito + dormitorios + precio; 3) la unidad de una campaña activa que
+    coincida en distrito (y en dormitorios, si el anuncio los dice)."""
+    area, bedrooms, district = AD_AREA.search(ad or ""), AD_BEDROOMS.search(ad or ""), district_in_phrase(ad or "")
+    if not district:
         return None
+    beds = int(bedrooms.group(1)) if bedrooms else None
     try:
-        return store.ad_unit(district, int(bedrooms.group(1)), float(area.group(1).replace(",", ".")))
-    except (requests.RequestException, ValueError, AttributeError):
+        if area and beds:
+            row = store.ad_unit(district, beds, float(area.group(1).replace(",", ".")))
+            if row:
+                return row
+        price = AD_PRICE.search(ad or "")
+        if price and beds:
+            row = store.ad_unit_by_price(district, beds, float(re.sub(r"[.,]", "", price.group(1))))
+            if row:
+                return row
+        matches = []
+        for reference in store.active_campaign_references():
+            row = store.unit_row(reference)
+            if row and row.get("lifecycle_state") == "active_confirmed" and canonical_district(row.get("district")) == \
+                    canonical_district(district) and (beds is None or row.get("bedrooms") == beds):
+                matches.append(row)
+        return matches[0] if len(matches) == 1 else None
+    except (requests.RequestException, ValueError, AttributeError, TypeError):
         logger.warning("Ad unit lookup failed")
         return None
 
@@ -3899,10 +3942,12 @@ def ad_unit_from_text(store, text):
         beds = AD_BEDROOMS.search(body)
         if district_in_phrase(body) == district and beds and beds.group(1) == bedrooms.group(1):
             row = ad_unit_row(store, ad)
-            if not row:
-                return None  # un anuncio con esos datos que no se resuelve: no se adivina
-            rows[row["public_reference"]] = row
-    return next(iter(rows.values())) if len(rows) == 1 else None
+            if row:  # 07/12: un anuncio que no se resuelve ya no bloquea a los demás
+                rows[row["public_reference"]] = row
+    if len(rows) == 1:
+        return next(iter(rows.values()))
+    # Sin anuncios recientes que lo resuelvan: el texto prellenado contra la unidad de la campaña activa.
+    return None if rows else unit_from_ad_text(store, text)
 
 
 def ad_arrival_text(previous, text, observation):
@@ -4105,7 +4150,11 @@ def campaign_answer(item, previous, text, observation):
     """Respuesta a una pregunta sobre la unidad en medio del guion, o None si el mensaje no pregunta nada.
 
     Solo cuenta lo que tiene forma de pregunta: "Con crédito hipotecario" responde el guion, no pregunta por el Bono."""
-    if not ("?" in (text or "") or CAMPAIGN_QUESTION_START.search(text or "") or CAMPAIGN_QUESTION_INSIDE.search(text or "")):
+    # "Hola en que piso esta": el saludo no impide ver la pregunta (07/12, …2967).
+    sin_saludo = re.sub(r"^\s*(?:hola|buenas|buenos días|buenas tardes|buenas noches|buen día)[\s,!.]*", "", text or "",
+                        flags=re.IGNORECASE)
+    if not ("?" in sin_saludo or CAMPAIGN_QUESTION_START.search(sin_saludo) or CAMPAIGN_QUESTION_INSIDE.search(sin_saludo)
+            or re.match(r"^\s*en\s+qu[eé]\b", sin_saludo, re.IGNORECASE)):
         return None
     facts = unit_facts_asked(item, text) if item else None
     if facts:
