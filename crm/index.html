@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="crm-version" content="2026-12-07f">
+<meta name="crm-version" content="2026-12-07g">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#0B1F3A">
@@ -749,6 +749,7 @@ async function start(){
   fillCampaignFilter();
   await refresh(true);
   startRealtime();
+  startWatchdog();
   // Respaldo: si el tiempo real está caído, refresca cada 30 s; si está conectado, igual revisa cada 2 min por seguridad.
   clearInterval(S.timer); S.tick = 0;
   S.timer = setInterval(() => {
@@ -813,6 +814,7 @@ function startRealtime(){
   S.rt = ch;
 }
 function onLive(table, payload){
+  S.lastLiveEvent = Date.now();
   const row = (payload.new && Object.keys(payload.new).length ? payload.new : payload.old) || {};
   let leadId = table === "crm_leads" ? row.id : row.lead_id;
   if (!leadId && row.phone) { const l = S.leads.find(x => x.phone === row.phone); leadId = l && l.id; }
@@ -874,6 +876,37 @@ document.addEventListener("visibilitychange", () => {
   checkNewVersion();
 });
 window.addEventListener("online", () => { if (S.me) { startRealtime(); refresh(true); refreshOpenLead(); } });
+
+/* ---------- Vigilante de cambios (respaldo del tiempo real) ----------
+   El tiempo real puede quedar «conectado» pero sin entregar avisos (pestaña abierta por horas, sesión renovada, laptop
+   suspendida). Cada 10 s se pide a la base un sello liviano de cambios (crm_live_stamp: última modificación de leads,
+   tareas, notas, llamadas, perfiles y mensajes). Si cambió y el tiempo real no avisó, se actualiza la pantalla y la ficha
+   abierta, y se reconecta el tiempo real. Así nada depende del botón «Actualizar» ni de recargar. */
+function startWatchdog(){
+  clearInterval(S.watchT);
+  S.watchT = setInterval(watchTick, 10000);
+}
+async function watchTick(){
+  if (document.hidden || !S.me || S.watchBusy) return;
+  S.watchBusy = true;
+  try {
+    const { data, error } = await sb.rpc("crm_live_stamp");
+    if (error || !data) return;
+    const prev = S.stamp; S.stamp = data;
+    if (!prev) return;
+    const changed = Object.keys(data).filter(k => String(data[k]) !== String(prev[k]));
+    if (!changed.length) return;
+    const quiet = !S.lastLiveEvent || Date.now() - S.lastLiveEvent > 12000;   // el tiempo real no avisó de esto
+    if (!quiet) return;                                                         // ya lo está atendiendo el tiempo real
+    S.rtSilent = (S.rtSilent || 0) + 1;
+    if (S.rtStatus === "SUBSCRIBED") startRealtime();                          // estaba «conectado» pero mudo: reconectar
+    await refresh(changed.includes("messages") || changed.includes("profiles"));
+    refreshOpenLead();
+    if (!$("view-cadence").classList.contains("hidden")) loadCadence();
+    if (!$("view-clients").classList.contains("hidden") && !typingIn(document.getElementById("view-clients"))) loadClients();
+  } catch (e) { /* sin conexión: se intenta en el siguiente ciclo */ }
+  finally { S.watchBusy = false; }
+}
 
 /* ---------- Embudo ---------- */
 /* Estado de atención: solo con last_contact_at (último contacto que registró el asesor por llamada o WhatsApp).
@@ -2342,7 +2375,11 @@ document.querySelectorAll("nav.tabs button").forEach(b => b.onclick = () => {
   if (b.dataset.view === "tasks") loadAlertAdmin();
 });
 
-sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_OUT") { $("app").classList.add("hidden"); $("login").classList.remove("hidden"); } });
+sb.auth.onAuthStateChange((ev, session) => {
+  if (ev === "SIGNED_OUT") { $("app").classList.add("hidden"); $("login").classList.remove("hidden"); }
+  // Al renovarse la sesión (cada hora), el tiempo real debe usar el permiso nuevo; si no, deja de recibir avisos.
+  if (ev === "TOKEN_REFRESHED" && session && S.me) { try { sb.realtime.setAuth(session.access_token); } catch (e) {} startRealtime(); }
+});
 start();
 </script>
 </body>
