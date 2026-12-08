@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="crm-version" content="2026-12-07e">
+<meta name="crm-version" content="2026-12-07f">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#0B1F3A">
@@ -124,6 +124,8 @@ nav.tabs button[aria-selected=true]{color:#fff;background:rgba(255,255,255,.1);b
 .card[draggable=true]{cursor:grab}
 .card[draggable=true]:active{cursor:grabbing}
 .card.dragging{opacity:.35}
+.col[data-stage="seguimiento_largo"]{border-top-color:#6B5FA8;background:#E9E6F3}
+.col[data-stage="seguimiento_largo"] h3{color:#4B3F8A}
 .col.drop-ok{outline:2px dashed var(--gold);outline-offset:-2px;background:#EEF2F8}
 .col.drop-ok .empty{visibility:hidden}
 .card .ph{font-family:var(--narrow);font-weight:600;font-size:16px;color:var(--navy)}
@@ -920,7 +922,7 @@ function renderBoard(){
     const items = leads.filter(l=>l.stage_code===s.code);
     return `<div class="col ${s.owner==="humano"?"human":""}" data-stage="${s.code}">
       <h3><span>${esc(s.name)}</span><span>${items.length}</span></h3>
-      <div class="who-moves">${s.owner==="bot" ? "La mueve el bot" : "La mueven tú o Cecilia"}</div>
+      <div class="who-moves">${s.code==="seguimiento_largo" ? "En espera: se retoma en la fecha acordada" : s.owner==="bot" ? "La mueve el bot" : "La mueven tú o Cecilia"}</div>
       ${items.map(cardHTML).join("") || '<div class="empty">Sin prospectos en esta etapa.</div>'}
     </div>`;
   }).join("") + (tests.length && !S.stageFilter ? `<div class="col tests">
@@ -2288,7 +2290,8 @@ function renderResults(){
     ["Costo por prospecto", costLead, spend ? "Gasto registrado: "+money(spend) : "Registra el gasto en Campañas"],
   ].map(([t,v,sub]) => `<div class="kpi"><span>${t}</span><b>${v}</b><small>${sub||"&nbsp;"}</small></div>`).join("");
 
-  const steps = S.stages.filter(s => s.code !== "cerrado_perdido");
+  // «Seguimiento largo» es una espera, no un paso del embudo: no entra en la conversión (como «Cerrado perdido»).
+  const steps = S.stages.filter(s => s.code !== "cerrado_perdido" && s.code !== "seguimiento_largo");
   $("rFunnel").innerHTML = steps.map(s => {
     const v = s.code === "cerrado_ganado" ? won : reached(s.code);
     const w = n ? Math.max(v ? 1.5 : 0, v*100/n) : 0;
