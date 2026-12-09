@@ -1,0 +1,221 @@
+"""«Lo que busca» (filtro de los 5) regenerado desde TODAS las fuentes del lead.
+
+Hasta el 09/12 la calificación solo la escribía el bot con lo que el cliente le escribía por WhatsApp. Lo que el asesor
+sabía por una llamada (nota), por una tarea o por un mensaje que él mismo envió no llegaba al resumen: José Medina Vidal,
+Marujita Torres, Edgar y Leila Durand quedaron con el dato original del bot.
+
+Ahora cada nota, tarea o mensaje (cliente o asesor) pone al lead en una cola (sql/crm_lo_que_busca_automatico.sql).
+Supabase llama cada minuto a /tareas/lo-que-busca; aquí se toman los leads pendientes, se leen sus fuentes en orden de
+fecha (crm_qual_sources), la IA devuelve el filtro de los 5 completo y vigente, y crm_qual_apply_auto lo guarda: la
+versión anterior queda en el historial de la ficha.
+"""
+import json
+import logging
+import time
+
+import requests
+
+logger = logging.getLogger("arenz.qualification_auto")
+
+PAYMENT_METHODS = ["contado", "credito", "credito + contado", "contado o credito", "fovipol", "por_definir"]
+
+
+def _nullable(kind, extra=None):
+    schema = {"type": [kind, "null"]}
+    if extra:
+        schema.update(extra)
+    return schema
+
+
+def _group(properties):
+    return {"type": "object", "additionalProperties": False, "required": list(properties), "properties": properties}
+
+
+SCHEMA = _group({
+    "que": _group({
+        "operation": _nullable("string", {"enum": ["compra", "alquiler", None]}),
+        "property_type": _nullable("string", {"enum": ["departamento", "casa", "oficina", "terreno", "local", None]}),
+        "bedrooms": _nullable("integer"),
+        "bedrooms_min": _nullable("integer"),
+        "area_min_m2": _nullable("number"),
+        "parking_required": _nullable("boolean"),
+        "floor_max": _nullable("integer"),
+        "floor_pref": _nullable("string"),
+        "age_max_years": _nullable("integer"),
+        "age_pref": _nullable("string"),
+        "uso": _nullable("string"),
+        "notes": _nullable("string"),
+    }),
+    "donde": _group({
+        "districts": {"type": "array", "items": {"type": "string"}},
+        "notes": _nullable("string"),
+    }),
+    "cuanto": _group({
+        "currency": _nullable("string", {"enum": ["PEN", "USD", None]}),
+        "budget_min": _nullable("number"),
+        "budget_max": _nullable("number"),
+        "inicial": _nullable("number"),
+        "cuota_mensual": _nullable("number"),
+        "notes": _nullable("string"),
+    }),
+    "como": _group({
+        "payment_method": _nullable("string", {"enum": PAYMENT_METHODS + [None]}),
+        "bank": _nullable("string"),
+        "credit_status": _nullable("string"),
+        "notes": _nullable("string"),
+    }),
+    "cuando": _group({
+        "purchase_timeline": _nullable("string"),
+        "delivery_preference": _nullable("string", {"enum": ["inmediata", "futura", None]}),
+        "notes": _nullable("string"),
+    }),
+    "resumen_cambios": {"type": "string"},
+})
+
+INSTRUCTIONS = (
+    "Eres el registro comercial de una inmobiliaria en Lima. Recibes TODAS las fuentes de un cliente (lead): su perfil "
+    "actual, las notas que el asesor registró tras cada llamada, las tareas del asesor y la conversación de WhatsApp con "
+    "el cliente (mensajes del cliente, del bot y del asesor). Reconstruye el filtro de los 5 COMPLETO y vigente: QUÉ, "
+    "DÓNDE, CUÁNTO, CÓMO y CUÁNDO. Las notas y tareas las escribió el asesor con lo que el cliente le dijo por teléfono: "
+    "valen igual que lo que el cliente escribe.\n"
+    "Reglas:\n"
+    "- Lee todo en orden de fecha. Si el cliente cambió un dato, gana lo más reciente. Si amplió (por ejemplo, agregó "
+    "distritos), conserva todo lo que sigue aceptando.\n"
+    "- DÓNDE: TODOS los distritos que el cliente acepta, no solo el primero. Usa nombres de distrito de Lima o Callao "
+    "(Surco para Santiago de Surco, Magdalena para Magdalena del Mar, Cercado de Lima, San Juan de Miraflores, San "
+    "Martín de Porres). No incluyas distritos que descartó, donde vive o trabaja, ni los de inmuebles que solo se le "
+    "ofrecieron. Zonas, urbanizaciones o referencias (Matellini, Cedros de Villa, cerca de la playa) van en notes.\n"
+    "- CUÁNTO: el presupuesto del cliente, nunca el precio de una opción que se le ofreció. La cuota inicial va en "
+    "inicial y la cuota mensual en cuota_mensual, nunca como presupuesto. Montos como números (300 mil = 300000). "
+    "Moneda PEN o USD.\n"
+    "- QUÉ: bedrooms es el número de dormitorios que pide (si da un rango, el mayor) y bedrooms_min el mínimo que "
+    "acepta. parking_required: true si el estacionamiento es indispensable, false si no lo necesita, null si no se sabe. "
+    "floor_max es el piso más alto que acepta; floor_pref, la preferencia de piso en palabras. age_max_years es la "
+    "antigüedad máxima en años; age_pref, lo que dijo de la antigüedad (nuevo, seminuevo, no muy antiguo). area_min_m2, "
+    "el área mínima. uso: para vivir, inversión, etc.\n"
+    "- CÓMO: forma de pago (contado, credito, credito + contado, contado o credito, fovipol, por_definir), banco y "
+    "estado del crédito.\n"
+    "- CUÁNDO: el plazo de compra o mudanza en palabras breves; delivery_preference = inmediata si quiere entrega "
+    "inmediata o no acepta proyectos en construcción, futura si acepta en planos.\n"
+    "- notes: solo detalles útiles de ese bloque que no tienen campo propio, breves. Nunca nombres del asesor ni "
+    "teléfonos.\n"
+    "- No inventes: si un dato nunca se dio, null. Si el perfil actual tiene un dato que ninguna fuente contradice, "
+    "consérvalo (también los que estén con otros nombres de campo).\n"
+    "- resumen_cambios: una línea con lo que cambió respecto del perfil actual, o 'sin cambios'.\n"
+    "Devuelve únicamente el JSON del esquema."
+)
+
+
+def build_payload(sources, model):
+    return {
+        "model": model, "store": False, "max_output_tokens": 1500,
+        "instructions": INSTRUCTIONS,
+        "text": {"format": {"type": "json_schema", "name": "filtro_de_los_5", "strict": True, "schema": SCHEMA}},
+        "input": "Fuentes del lead (JSON):\n" + json.dumps(sources, ensure_ascii=False, default=str),
+    }
+
+
+def output_text(body):
+    for item in body.get("output", []) if isinstance(body, dict) else []:
+        for content in item.get("content", []) if isinstance(item, dict) else []:
+            if isinstance(content, dict) and content.get("type") == "output_text":
+                return content.get("text") or ""
+    return body.get("output_text", "") if isinstance(body, dict) else ""
+
+
+def clean(result, canonical_district=None):
+    """Del JSON de la IA, los cinco bloques listos para guardar: sin vacíos, con distritos canónicos."""
+    out = {}
+    for group in ("que", "donde", "cuanto", "como", "cuando"):
+        block = result.get(group) if isinstance(result.get(group), dict) else {}
+        kept = {}
+        for key, value in block.items():
+            if value is None or value == "" or value == []:
+                continue
+            if isinstance(value, str):
+                value = value.strip()
+                if not value:
+                    continue
+            kept[key] = value
+        if group == "donde" and kept.get("districts"):
+            districts, unknown = [], []
+            for name in kept["districts"]:
+                found = canonical_district(name) if canonical_district else name
+                if found and found not in districts:
+                    districts.append(found)
+                elif not found:
+                    unknown.append(str(name))
+            if districts:
+                kept["districts"] = districts
+            else:
+                kept.pop("districts")
+            if unknown:
+                kept["notes"] = "; ".join([x for x in [kept.get("notes"), ", ".join(unknown)] if x])
+        if group == "cuanto" and kept.get("budget_max") is not None and kept.get("budget_min") is not None \
+                and kept["budget_min"] > kept["budget_max"]:
+            kept["budget_min"], kept["budget_max"] = kept["budget_max"], kept["budget_min"]
+        if kept:
+            out[group] = kept
+    return out
+
+
+class Store:
+    """Acceso a Supabase con la clave de servicio (la de ConversationMemoryStore)."""
+
+    def __init__(self, memory):
+        self.memory = memory
+
+    def claim(self, limit):
+        return self.memory.rpc("crm_qual_queue_claim", {"p_limit": limit}) or []
+
+    def sources(self, phone):
+        return self.memory.rpc("crm_qual_sources", {"p_phone": phone}) or {}
+
+    def apply(self, phone, qualification, reasons):
+        return self.memory.rpc("crm_qual_apply_auto", {"p_phone": phone, "p_q": qualification, "p_reasons": reasons})
+
+    def done(self, phone, last_at, error=None):
+        self.memory.rpc("crm_qual_queue_done", {"p_phone": phone, "p_last_at": last_at, "p_error": error})
+
+
+def regenerate(store, phone, reasons, api_key, model, canonical_district=None, http=None):
+    sources = store.sources(phone)
+    has_text = sources.get("notas") or sources.get("tareas") or sources.get("whatsapp")
+    if not has_text:
+        return "sin_fuentes", None
+    response = (http or requests).post("https://api.openai.com/v1/responses", json=build_payload(sources, model), timeout=60,
+                                       headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"})
+    response.raise_for_status()
+    text = output_text(response.json())
+    result = json.loads(text)
+    qualification = clean(result, canonical_district)
+    if not qualification:
+        return "vacio", result.get("resumen_cambios")
+    store.apply(phone, qualification, list(reasons or []))
+    return "ok", result.get("resumen_cambios")
+
+
+def run(store, api_key, model, canonical_district=None, limit=4, budget_seconds=45, log=logger, http=None):
+    """Procesa la cola. Devuelve [(phone, resultado, resumen)]."""
+    started, results = time.monotonic(), []
+    if not api_key:
+        return results
+    for row in store.claim(limit):
+        phone, reasons, last_at = row.get("phone"), row.get("reasons") or [], row.get("last_at")
+        if time.monotonic() - started > budget_seconds:
+            store.done(phone, last_at, "sin tiempo en esta vuelta")
+            results.append((phone, "pospuesto", None))
+            continue
+        try:
+            outcome, summary = regenerate(store, phone, reasons, api_key, model, canonical_district, http)
+            store.done(phone, last_at)
+            results.append((phone, outcome, summary))
+            log.info("Lo que busca regenerado: outcome=%s reasons=%s", outcome, ",".join(reasons))
+        except (requests.RequestException, ValueError, KeyError, TypeError) as error:
+            log.warning("Lo que busca no regenerado: error=%s", type(error).__name__)
+            try:
+                store.done(phone, last_at, type(error).__name__)
+            except requests.RequestException:
+                pass
+            results.append((phone, "error", None))
+    return results

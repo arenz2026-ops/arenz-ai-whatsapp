@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="crm-version" content="2026-12-09a">
+<meta name="crm-version" content="2026-12-09b">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#0B1F3A">
@@ -1169,7 +1169,9 @@ const Q_SYN = {
 };
 const Q_EXTRA_L = { uso:"Uso", area_m2:"Área", area:"Área", estacionamiento:"Estacionamiento", cochera:"Cochera", cuota_mensual:"Cuota mensual",
   inicial:"Inicial", down_payment:"Inicial", piso:"Piso", preferences:"Preferencias", parking_required:"Estacionamiento", budget_note:"Nota",
-  area_min_m2:"Área mínima", bathrooms_min:"Baños mínimo" };
+  area_min_m2:"Área mínima", bathrooms_min:"Baños mínimo", bedrooms_min:"Dormitorios mínimo", floor_max:"Piso máximo",
+  floor_pref:"Piso", age_max_years:"Antigüedad máxima", age_pref:"Antigüedad", delivery_preference:"Entrega",
+  max_floor:"Piso máximo", min_area_m2:"Área mínima", max_age_years:"Antigüedad máxima" };
 function normQual(q){
   q = (q && typeof q === "object") ? q : {};
   const empty = x => x === undefined || x === null || x === "" || (Array.isArray(x) && !x.length) || (typeof x === "object" && !Array.isArray(x) && !Object.keys(x).length);
@@ -1193,7 +1195,10 @@ function normQual(q){
       if (typeof v === "boolean") v = v ? "sí" : "no";
       if (Array.isArray(v)) v = v.join(", ");
       if (typeof v === "object") v = Object.values(v).filter(x => !empty(x)).join(" ");
-      if (k === "area_m2" || k === "area" || k === "area_min_m2") v = v + " m²";
+      if (k === "area_m2" || k === "area" || k === "area_min_m2" || k === "min_area_m2") v = v + " m²";
+      if (k === "age_max_years" || k === "max_age_years") v = v + " años";
+      if (k === "floor_max" || k === "max_floor") v = v + ".º";
+      if (k === "delivery_preference") v = v === "inmediata" ? "inmediata" : v === "futura" ? "acepta entrega futura" : v;
       if (k === "cuota_mensual" || k === "inicial" || k === "down_payment") v = typeof money === "function" && !isNaN(Number(v)) ? money(Number(v), (src.currency || (q.cuanto||{}).currency || "PEN")) : v;
       return (Q_EXTRA_L[k] || (k.charAt(0).toUpperCase() + k.slice(1)).replace(/_/g, " ")) + ": " + v;
     });
@@ -1989,7 +1994,10 @@ async function checkNoteAgainstQual(l, body){
 }
 function qualHistHTML(h){
   if (!h || !h.length) return "";
-  const who = v => v.writer === "asesor" ? (v.by || "Asesor") : v.writer === "bot" ? "Bot" : v.writer === "registro inicial" ? "Registro inicial" : (v.writer.charAt(0).toUpperCase() + v.writer.slice(1));
+  const SRC = { nota:"nota", tarea:"tarea", whatsapp_asesor:"WhatsApp del asesor", whatsapp_cliente:"WhatsApp del cliente", "puesta al día":"puesta al día" };
+  const who = v => v.writer === "asesor" ? (v.by || "Asesor") : v.writer === "bot" ? "Bot"
+    : v.writer === "auto" ? "Automático" + (v.source ? " · desde " + String(v.source).split(/,\s*/).map(x => SRC[x] || x).join(", ") : "")
+    : v.writer === "registro inicial" ? "Registro inicial" : (v.writer.charAt(0).toUpperCase() + v.writer.slice(1));
   const line = q => fiveFilters(mergedCriteria({ qualification: q }), {}).filter(([, v]) => v).map(([k, v]) => `<b>${k}:</b> ${esc(v)}`).join(" · ") || "Sin criterios";
   return `<details class="qhist"><summary class="hist">Historial de «Lo que busca» (${h.length} ${h.length === 1 ? "versión" : "versiones"})</summary>
     ${h.map((v, i) => `<p class="hist">${fmtDate(v.at)} · ${esc(who(v))}${i === 0 ? ' · <span class="cur">vigente</span>' : ""}<br>${line(v.q)}</p>`).join("")}</details>`;
