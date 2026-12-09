@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="crm-version" content="2026-12-07g">
+<meta name="crm-version" content="2026-12-09a">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#0B1F3A">
@@ -437,6 +437,14 @@ table.mini select{padding:4px 6px;font-size:12px}
 .tag.qok{background:#E6F4EA;color:#1E7B3A;font-weight:600}
 .tag.qmiss{background:var(--mist);color:#5B6B82;font-weight:600}
 .q5 .qform .acts{grid-column:1/-1;display:flex;gap:8px;justify-content:flex-end}
+.gapbox{background:#FDF1D8;border:1px solid #E7C27A;color:#5A3D00;border-radius:var(--r-s);padding:10px 12px;margin-top:10px;font-size:13px}
+.gapbox p{margin:0 0 6px}
+.gapl{display:grid;gap:6px}
+.gapl .chk{display:flex;gap:8px;align-items:flex-start;margin:0;font-size:13px;line-height:1.4}
+.gapl .chk input{margin-top:3px}
+.gapl .was{color:#7A6A4A}
+.qhist{margin-top:10px}
+.qhist .cur{background:#E6F4EA;color:#1E7B3A;border-radius:10px;padding:0 7px;font-weight:600}
 @media (max-width:820px){ .q5 .qrow{grid-template-columns:64px minmax(0,1fr)} .q5 .qform{grid-template-columns:1fr 1fr} .q5 .qform .w2{grid-column:1/-1} }
 </style>
 </head>
@@ -1285,7 +1293,9 @@ function renderLead(l, d, notes){
 
     <div class="section" id="qualSection"><h4>Lo que busca</h4>
       ${qualHTML(d)}
+      ${gapBoxHTML(d.qual_gaps)}
       ${ses.summary ? `<div class="summary"><b>Resumen del bot:</b> ${esc(ses.summary)}</div>` : ""}
+      ${qualHistHTML(d.qual_history)}
     </div>
 
     <div class="section" id="srchSection"><h4>Búsqueda activa</h4>${S.searchCache && S.searchCache[l.id] ? searchHTML(l, S.searchCache[l.id]) : '<p class="hist">Cargando búsqueda…</p>'}</div>
@@ -1361,10 +1371,14 @@ function renderLead(l, d, notes){
   });
   $("noteAdd").onclick = async () => {
     const body = $("noteText").value.trim(); if (!body) return toast("Escribe la nota.");
+    const go = await checkNoteAgainstQual(l, body); if (go === null) return;
     const { error } = await sb.from("crm_notes").insert({ lead_id:l.id, author_id:S.me.id, body });
     if (error) return toast("No se guardó la nota: "+error.message);
-    toast("Nota guardada"); openLead(l.id);
+    if (go) { const ok = await applyQualChanges(l, go); toast(ok ? "Nota guardada y «Lo que busca» actualizado" : "Nota guardada"); }
+    else toast("Nota guardada");
+    openLead(l.id);
   };
+  bindGapBox(l, d.qual_gaps);
   $("ntAdd").onclick = async () => {
     const title = $("ntTitle").value.trim(); if (!title) return toast("Escribe la tarea.");
     const due = $("ntDue").value ? new Date($("ntDue").value).toISOString() : null;
@@ -1815,10 +1829,12 @@ function bindNotes(l, notes){
       const body = ta.value.trim();
       if (!body) return toast("La nota no puede quedar vacía.");
       if (body === n.body) { box.outerHTML = noteHTML(n); bindNotes(l, notes); return; }
+      const go = await checkNoteAgainstQual(l, body); if (go === null) return;
       const r = await sb.from("crm_notes").update({ body }).eq("id", n.id).select("id, body, updated_at");
       if (r.error) return toast("No se guardó: " + r.error.message);
       if (!r.data || !r.data.length) return toast("No tienes permiso para editar esta nota.");
-      toast("Nota actualizada"); openLead(l.id);
+      if (go && await applyQualChanges(l, go)) toast("Nota actualizada y «Lo que busca» actualizado"); else toast("Nota actualizada");
+      openLead(l.id);
     };
   });
 }
@@ -1891,6 +1907,92 @@ function qualHTML(d){
       ${Q.conflicts.length ? `<div class="qconf"><b>Para revisar:</b> ${Q.conflicts.map(c => `${esc({intent:"Operación",district:"Distrito",bedrooms:"Dormitorios",budget:"Presupuesto"}[c.field] || c.field)}: registro anterior «${esc(c.column)}» y filtro «${esc(c.json || "—")}»`).join(" · ")}</div>` : ""}</div>
     <datalist id="bankList">${["BCP","BBVA","Interbank","Scotiabank","BanBif","Banco de la Nación","Fovipol","Caja Huancayo","Mivivienda"].map(b => `<option value="${b}">`).join("")}</datalist>
     <datalist id="creditList"><option value="por_evaluar"><option value="en_tramite"><option value="preaprobado"><option value="aprobado"></datalist>`;
+}
+/* ---------- «Lo que busca» completo: revisión contra la nota e historial de versiones ----------
+   La base compara la nota con el filtro de los 5 (crm_qual_text_gaps): distritos aceptados que faltan, dormitorios,
+   presupuesto, y presupuesto que en realidad es la cuota inicial. Cada cambio guarda una versión nueva. */
+function gapItems(g){
+  if (!g) return [];
+  const it = [], list = a => (a || []).join(", ");
+  if (g.districts_missing && g.districts_missing.length)
+    it.push({ k:"donde", t:`<b>Dónde:</b> también acepta ${esc(list(g.districts_missing))}` + (g.districts_current && g.districts_current.length ? ` <span class="was">(registrado: ${esc(list(g.districts_current))})</span>` : "") });
+  if (g.bedrooms_note)
+    it.push({ k:"que", t:`<b>Qué:</b> ${esc(g.bedrooms_note)} dorm. <span class="was">(registrado: ${g.bedrooms_current ? esc(g.bedrooms_current) + " dorm." : "sin dato"})</span>` });
+  if (g.budget_note || g.budget_is_inicial) {
+    const b = g.budget_note, txt = b ? (b.budget_min != null ? `${money(b.budget_min, b.currency)} – ${money(b.budget_max, b.currency)}` : "Hasta " + money(b.budget_max, b.currency)) : "";
+    let t = "<b>Cuánto:</b> ";
+    if (b) t += esc(txt); else t += "presupuesto total por preguntar";
+    if (g.budget_is_inicial) t += ` · ${esc(money(g.inicial, "PEN"))} es la cuota inicial, no el presupuesto`;
+    t += ` <span class="was">(registrado: ${esc(g.budget_current || "sin dato")})</span>`;
+    it.push({ k:"cuanto", t });
+  }
+  return it;
+}
+function gapChanges(g, keys){
+  const ch = {};
+  if (keys.includes("donde") && g.districts_missing) ch.donde = { districts: [...(g.districts_current || []), ...g.districts_missing] };
+  if (keys.includes("que") && g.bedrooms_note) ch.que = { bedrooms: g.bedrooms_note };
+  if (keys.includes("cuanto")) {
+    const b = g.budget_note, c = {};
+    if (b) { c.budget_max = b.budget_max; c.budget_min = b.budget_min != null ? b.budget_min : null; c.currency = b.currency || "PEN"; }
+    else if (g.budget_is_inicial) { c.budget_max = null; c.budget_min = null; }
+    if (g.budget_is_inicial && g.inicial) c.inicial = g.inicial;
+    ch.cuanto = c;
+  }
+  return ch;
+}
+function gapListHTML(items){
+  return `<div class="gapl">${items.map(i => `<label class="chk"><input type="checkbox" data-gk="${i.k}" checked> <span>${i.t}</span></label>`).join("")}</div>`;
+}
+function gapBoxHTML(g){
+  const items = gapItems(g); if (!items.length) return "";
+  return `<div class="gapbox" id="gapBox"><p><b>La última nota menciona datos que no están en «Lo que busca».</b> Marca lo que corresponde:</p>
+    ${gapListHTML(items)}
+    <div class="row" style="gap:8px;margin-top:8px"><button class="btn btn-gold" type="button" id="gapApply">Actualizar «Lo que busca»</button><button class="btn btn-ghost" type="button" id="gapNo">No corresponde</button></div></div>`;
+}
+async function applyQualChanges(l, ch){
+  if (!ch || !Object.keys(ch).length) return false;
+  const r = await sb.rpc("crm_qualification_set", { p_lead_id: l.id, p_changes: ch });
+  if (r.error) { toast("No se actualizó «Lo que busca»: " + r.error.message); return false; }
+  return true;
+}
+function bindGapBox(l, g){
+  const box = document.getElementById("gapBox"); if (!box || !g) return;
+  $("gapApply").onclick = async () => {
+    const keys = [...box.querySelectorAll("[data-gk]:checked")].map(x => x.dataset.gk);
+    if (!keys.length) return toast("Marca al menos un dato, o usa «No corresponde».");
+    if (await applyQualChanges(l, gapChanges(g, keys))) { toast("«Lo que busca» actualizado; la versión anterior queda en el historial"); await refresh(false); openLead(l.id); }
+  };
+  $("gapNo").onclick = async () => {
+    const r = await sb.rpc("crm_qual_gaps_dismiss", { p_lead_id: l.id, p_note_id: g.note_id });
+    if (r.error) return toast("No se pudo marcar: " + r.error.message);
+    toast("Revisado"); openLead(l.id);
+  };
+}
+// Antes de guardar una nota: si menciona criterios que faltan, pregunta si se actualiza «Lo que busca».
+// Devuelve null (volver a editar), false (guardar solo la nota) o los cambios a aplicar.
+async function checkNoteAgainstQual(l, body){
+  const r = await sb.rpc("crm_qual_text_gaps", { p_lead_id: l.id, p_text: body });
+  if (r.error || !r.data) return false;
+  const g = r.data, items = gapItems(g); if (!items.length) return false;
+  return new Promise(resolve => {
+    showDlg("Revisar «Lo que busca»", `<p class="hist" style="margin:0 0 10px">La nota menciona datos que no están en «Lo que busca». El resumen debe reflejar todo lo que el cliente dio:</p>
+      ${gapListHTML(items)}
+      <div class="row" style="margin-top:14px;gap:8px;flex-wrap:wrap"><button class="btn btn-primary" id="gqOk" type="button">Guardar nota y actualizar</button><button class="btn btn-ghost" id="gqNote" type="button">Guardar solo la nota</button><button class="btn btn-ghost" id="gqBack" type="button">Volver a editar</button></div>`);
+    let done = false; const finish = v => { if (done) return; done = true; closeDlg(); resolve(v); };
+    $("gqOk").onclick = () => { const keys = [...$("dlg").querySelectorAll("[data-gk]:checked")].map(x => x.dataset.gk); finish(keys.length ? gapChanges(g, keys) : false); };
+    $("gqNote").onclick = () => finish(false);
+    $("gqBack").onclick = () => finish(null);
+    $("dlgX").onclick = () => finish(null);
+    $("dlg").onclick = e => { if (e.target === $("dlg")) finish(null); };
+  });
+}
+function qualHistHTML(h){
+  if (!h || !h.length) return "";
+  const who = v => v.writer === "asesor" ? (v.by || "Asesor") : v.writer === "bot" ? "Bot" : v.writer === "registro inicial" ? "Registro inicial" : (v.writer.charAt(0).toUpperCase() + v.writer.slice(1));
+  const line = q => fiveFilters(mergedCriteria({ qualification: q }), {}).filter(([, v]) => v).map(([k, v]) => `<b>${k}:</b> ${esc(v)}`).join(" · ") || "Sin criterios";
+  return `<details class="qhist"><summary class="hist">Historial de «Lo que busca» (${h.length} ${h.length === 1 ? "versión" : "versiones"})</summary>
+    ${h.map((v, i) => `<p class="hist">${fmtDate(v.at)} · ${esc(who(v))}${i === 0 ? ' · <span class="cur">vigente</span>' : ""}<br>${line(v.q)}</p>`).join("")}</details>`;
 }
 /* ---------- Fechas en hora de Lima (Perú: UTC-5, sin horario de verano) ---------- */
 const LIMA_OFF = 5;
