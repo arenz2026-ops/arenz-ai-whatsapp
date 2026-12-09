@@ -456,6 +456,58 @@ def run_followups_task():
     return jsonify({"status": "ok", "results": counts}), 200
 
 
+def cron_request_valid(memory):
+    token, given = os.getenv("CRON_TOKEN", ""), request.headers.get("X-Cron-Token", "")
+    return bool(token and given and hmac.compare_digest(given, token)) or supabase_cron_token_valid(memory, given)
+
+
+@app.route("/tareas/lo-que-busca", methods=["POST"])
+def run_qualification_task():
+    """«Lo que busca» desde todas las fuentes del lead (notas, tareas y WhatsApp); ver qualification_auto.py.
+
+    Lo llama Supabase cada minuto solo si hay leads en cola (sql/crm_lo_que_busca_automatico.sql). Protegido con
+    X-Cron-Token (CRON_TOKEN de Render o la clave de la bóveda de Supabase).
+    """
+    memory = get_conversation_memory_store()
+    if not cron_request_valid(memory):
+        return jsonify({"status": "forbidden"}), 403
+    if not memory:
+        return jsonify({"status": "no_memory"}), 503
+    if not OPENAI_API_KEY:
+        return jsonify({"status": "no_openai"}), 503
+    import qualification_auto
+    try:
+        results = qualification_auto.run(qualification_auto.Store(memory), OPENAI_API_KEY, OPENAI_MODEL, canonical_district)
+    except requests.RequestException as error:
+        logger.warning("Qualification task failed: category=%s", type(error).__name__)
+        return jsonify({"status": "error"}), 502
+    counts = {}
+    for _, outcome, _ in results:
+        counts[outcome] = counts.get(outcome, 0) + 1
+    return jsonify({"status": "ok", "results": counts}), 200
+
+
+@app.route("/tareas/inventario-trello", methods=["POST"])
+def run_inventory_trello_task():
+    """Completa con la tarjeta de Trello la dirección, el n.º de unidad, el estacionamiento y la antigüedad de las
+    unidades de las listas de precios (ver inventory_trello.py). Lo llama Supabase cada hora."""
+    memory = get_conversation_memory_store()
+    if not cron_request_valid(memory):
+        return jsonify({"status": "forbidden"}), 403
+    import trello_photos, inventory_trello
+    credentials = trello_photos.trello_credentials()
+    if not credentials:
+        return jsonify({"status": "no_trello_keys"}), 503
+    if not memory:
+        return jsonify({"status": "no_memory"}), 503
+    try:
+        results = inventory_trello.run(inventory_trello.Store(memory), inventory_trello.TrelloCards(*credentials))
+    except requests.RequestException as error:
+        logger.warning("Inventory Trello task failed: category=%s", type(error).__name__)
+        return jsonify({"status": "error"}), 502
+    return jsonify({"status": "ok", "results": results}), 200
+
+
 @app.route("/tareas/fotos-trello", methods=["GET", "POST"])
 def run_trello_photos_task():
     """Carga a Supabase (en JPG) las fotos de Trello que falten; ver trello_photos.py.
