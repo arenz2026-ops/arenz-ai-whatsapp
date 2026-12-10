@@ -75,6 +75,7 @@ WORD_FIXES = {
     "kontado": "contado", "contao": "contado", "efectivo": "contado", "cash": "contado",
     "credito": "crédito", "kredito": "crédito", "creditto": "crédito",
     # "¿Está libre de hipoteca?" pregunta por la situación legal, no por el pago (03/12): la palabra queda como está.
+    "previo": "previo", "previa": "previa",  # palabras reales, no "precio"
     "hipoteca": "hipoteca", "hipotecas": "hipotecas", "hipotecado": "hipotecado", "hipotecada": "hipotecada",
     # timing / delivery
     "imediata": "inmediata", "inmediato": "inmediata", "imediato": "inmediata", "inmediatamente": "inmediata",
@@ -102,7 +103,9 @@ PHRASE_FIXES = [
 # Words that look alike but mean something else here ("vista"/"visita", "ascensor"/"asesor") are left out on purpose.
 VOCABULARY = ["contado", "crédito", "hipotecario", "inmediata", "inmediato", "dormitorios", "dormitorio", "departamento",
               "departamentos", "estacionamiento", "estacionamientos", "dólares", "presupuesto", "financiamiento",
-              "construcción", "opción", "opciones"]
+              "construcción", "opción", "opciones",
+              # 10/12 (Willy): "Cual es el lrecio" no se reconocía como una pregunta por el precio.
+              "precio", "ubicación", "dirección", "mantenimiento"]
 _FOLDED_VOCABULARY = {fold(w): w for w in VOCABULARY}
 
 

@@ -401,6 +401,37 @@ class GuionDeCampanaTest(unittest.TestCase):
                 self.assertNotIn("?", respuesta)
                 self.assertEqual(registros[-1]["p_session"]["state"].get("campaign", {}).get("step"), "after")
 
+    def test_el_precio_siempre_se_da(self):
+        """10/12 (Willy …8186, …7306, …5562): "Precio", "Cual es el lrecio" o "Precio y referencia de la ubicación" se
+        tomaban como respuesta a la pregunta del guion, y la IA llegó a decir "el precio lo confirma un asesor"."""
+        desvio = banco.ia("general_question", "Hola 😊 La información del precio la confirma un asesor. ¿Te pongo en contacto?")
+        turnos = [(ANUNCIO, banco.ia("new_search", "")), ("Willy", banco.ia("general_question", "")),
+                  ("Precio", desvio), ("Ok", banco.ia("confirmation", "")), ("Cual es el lrecio", desvio),
+                  ("Precio y porfavor y referencia de la ubicación", banco.ia("general_question", "Buena elección 😊")),
+                  ("Cuánto x cuánto tienen los cuartos ?", banco.ia("general_question", ""))]
+        for modo in ("on", "off"):
+            with self.subTest(modo=modo):
+                salida, _ = self.conversar(turnos, modo)
+                r = ["\n".join(b) for _, b in salida]
+                self.assertIn("El precio es S/ 295,000", r[2])
+                self.assertTrue(r[2].endswith(app.CAMPAIGN_FIT_QUESTION), "responde y retoma, sin tomarlo como un sí")
+                self.assertIn("El precio es S/ 295,000", r[4])
+                self.assertIn("El precio es S/ 295,000", r[5])
+                self.assertIn("Jr. Los Pinos 450", r[5])
+                self.assertIn("72.9 m² en total", r[6])
+                self.assertNotIn("confirma un asesor", "\n".join(r).split("plano")[0])
+
+    def test_el_precio_tras_cerrar_la_conversacion(self):
+        """10/12 (Willy): tras decir "No" a la visita, "Solo necesito saber el precio…" recibió "lo confirma un asesor"."""
+        desvio = banco.ia("general_question", "Comprendo. Los precios exactos los confirma un asesor 😊")
+        turnos = [(ANUNCIO, banco.ia("new_search", "")), ("Willy", banco.ia("general_question", "")),
+                  ("No me sirve", banco.ia("confirmation", "")),
+                  ("Solo necesito saber el precio xq estoy viendo varias opciones", desvio)]
+        for modo in ("on", "off"):
+            with self.subTest(modo=modo):
+                salida, _ = self.conversar(turnos, modo)
+                self.assertIn("El precio es S/ 295,000", "\n".join(salida[3][1]))
+
     def test_pago(self):
         for texto, valor in (("Con crédito hipotecario", "credito"), ("al contado", "contado"),
                              ("parte con mis ahorros y parte crédito", "mixto"), ("aún lo estoy evaluando", "por_definir")):
