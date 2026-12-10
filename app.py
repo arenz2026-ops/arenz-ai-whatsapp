@@ -2799,7 +2799,7 @@ def _inventory_trace(criteria, matches, cutoff):
             "rules_version": "p1", "result_status": state, "eligible_count": len(matches or [])}
 
 
-def commit_consistent_turn(memory, claim_token, sender, message_id, inbound, outbound, observation, criteria, stage, summary, previous, search_state, inventory_matches=None, inventory_cutoff=None, raw_inbound=None):
+def commit_consistent_turn(memory, claim_token, sender, message_id, inbound, outbound, observation, criteria, stage, summary, previous, search_state, inventory_matches=None, inventory_cutoff=None, raw_inbound=None, handoff_text=None):
     """Prepare data only; the database RPC commits every durable consequence together.
 
     `inbound` is the normalized text the rules decided on; the history and the lead keep `raw_inbound`, what the
@@ -2861,7 +2861,9 @@ def commit_consistent_turn(memory, claim_token, sender, message_id, inbound, out
                                            for index, item in enumerate(inventory_matches, 1)]
     # The escalation is recomputed from the same deterministic inputs that chose the
     # reply, so the promise made to the client and the routed request cannot diverge.
-    handoff = detected_handoff(previous, observation, inbound, inventory_matches) if stage == "handoff" else None
+    # handoff_text is the text the rules decided with: with CONVERSACION_IA=on, "Mañana a las 10" after the visit
+    # offer reaches them as "Sí" (05/12 and 08/12: "Registré tu solicitud de visita" and nothing was registered).
+    handoff = detected_handoff(previous, observation, handoff_text or inbound, inventory_matches) if stage == "handoff" else None
     if handoff:
         payload["p_handoff"] = _handoff_payload(sender, handoff, active_id, criteria)
     return memory.commit_work(payload)
@@ -3202,12 +3204,15 @@ def advisor_unit(reference, inventory_matches=None):
         return None
 
 
-def notify_advisor_of_handoff(sender, stage, previous, observation, text, criteria, inventory_matches=None, turn_state=None, summary=None, raw_text=None):
-    """After the client has their reply, tell the advisor (nota CRM ARENZ). Best effort; never raises."""
+def notify_advisor_of_handoff(sender, stage, previous, observation, text, criteria, inventory_matches=None, turn_state=None, summary=None, raw_text=None, handoff_text=None):
+    """After the client has their reply, tell the advisor (nota CRM ARENZ). Best effort; never raises.
+
+    handoff_text: the text the rules decided with (see commit_consistent_turn), so the notice matches the registry."""
     if stage != "handoff":
         return 0
     try:
-        handoff = detected_handoff(previous, sanitize_new_search_observation(observation, text), text, inventory_matches)
+        decided = handoff_text or text
+        handoff = detected_handoff(previous, sanitize_new_search_observation(observation, decided), decided, inventory_matches)
         name = (turn_state or {}).get("customer_name") or customer_name(previous)
         broker = BROKER_SUMMARY in (summary or "") or broker_terms_told(previous)
         reference = (handoff or {}).get("property_reference") or ((criteria or {}).get("price_offer") or {}).get("reference")
@@ -4622,8 +4627,11 @@ def rules_turn(sender, previous, text, observation, fallback, inventory_store):
             plan = photo_turn(inventory_store, sender, previous, text, reply, stage)
         except requests.RequestException:
             plan = {"stored": reply, "text": reply, "photos": []}
+    # handoff_text: the text the reply was decided with (conversational_turn may have rewritten it to "Sí"); the
+    # handoff registry and the advisor notice use it, so they match the promise made to the client.
     return {"observation": effective_observation, "search_state": turn_state, "criteria": criteria, "stage": stage,
-            "summary": summary, "plan": plan, "inventory_matches": inventory_matches, "inventory_cutoff": inventory_cutoff}
+            "summary": summary, "plan": plan, "inventory_matches": inventory_matches, "inventory_cutoff": inventory_cutoff,
+            "handoff_text": text}
 
 
 def valid_meta_signature(raw_body, signature):
@@ -5269,7 +5277,7 @@ def receive_webhook():
             started_at = time.monotonic()
             if memory:
                 # All mandatory internal state commits before attempting Meta.
-                commit_consistent_turn(memory, claim_token, sender, message_id, text, reply, effective_observation, criteria, stage, summary, previous, turn_state, inventory_matches, inventory_cutoff, raw_inbound=raw_text)
+                commit_consistent_turn(memory, claim_token, sender, message_id, text, reply, effective_observation, criteria, stage, summary, previous, turn_state, inventory_matches, inventory_cutoff, raw_inbound=raw_text, handoff_text=turn.get("handoff_text"))
             else:
                 persist_conversation_turn(sender, message_id, text, reply, effective_observation, criteria, stage, summary, previous, timings, turn_state)
                 profile_session = {**user_sessions.get(sender, {})}
@@ -5293,7 +5301,7 @@ def receive_webhook():
                 logger.warning("WhatsApp delivery failed after internal commit: category=%s", type(error).__name__)
             # The handoff is already committed; the notice to the advisor comes last so it
             # can never delay or break the client's reply.
-            notify_advisor_of_handoff(sender, stage, previous, effective_observation, text, criteria, inventory_matches, turn_state, summary, raw_text=raw_text)
+            notify_advisor_of_handoff(sender, stage, previous, effective_observation, text, criteria, inventory_matches, turn_state, summary, raw_text=raw_text, handoff_text=turn.get("handoff_text"))
             timings["graph_ms"] = round((time.monotonic() - started_at) * 1000)
             timings["total_ms"] = round((time.monotonic() - webhook_started_at) * 1000)
             logger.info("Webhook timing: dedupe_ms=%s session_read_ms=%s context_ms=%s openai_ms=%s session_write_ms=%s messages_write_ms=%s lead_write_ms=%s graph_ms=%s total_ms=%s", timings.get("dedupe_ms"), timings.get("session_read_ms"), timings.get("context_ms"), timings.get("openai_ms"), timings.get("session_write_ms"), timings.get("messages_write_ms"), timings.get("lead_write_ms"), timings.get("graph_ms"), timings.get("total_ms"))
