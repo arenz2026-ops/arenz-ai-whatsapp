@@ -1,12 +1,13 @@
 # Despliegue del agente IA: guía paso a paso
 
-Para Rildo. El plan está en `docs/AGENTE_IA_PROPUESTA.md` y el agente en `agente/README.md`. **Nada de esto está
-aplicado en producción.** Cada paso en Supabase o en Render se hace con tu confirmación. Los datos de producción que
-cita esta guía se leyeron el 10/12, solo con consultas de lectura.
+Para Rildo. El plan está en `docs/AGENTE_IA_PROPUESTA.md` y el agente en `agente/README.md`. **Estado al 10/12:** las
+PRs de §1 están en `main` y el SQL de la sombra (§4, paso 1) está aplicado en Supabase. Falta poner las variables en
+Render (§4, paso 2). Cada paso en Supabase o en Render se hace con tu confirmación. Los datos de producción que cita
+esta guía se leyeron el 10/12, solo con consultas de lectura.
 
 ## 0. Resumen
 
-1. **Mergear las PRs** en el orden de §1. Con `AGENTE_IA=off`, que es el valor por defecto, el bot responde igual que
+1. **Mergear las PRs** en el orden de §1 (hecho el 10/12). Con `AGENTE_IA=off`, que es el valor por defecto, el bot responde igual que
    hoy. Solo cambian los arreglos de la v1 de las PRs 108, 111 y 115.
 2. **Modo sombra, una semana** (§4). La v1 responde. El agente propone su respuesta sin enviar nada, y tú comparas las
    dos.
@@ -16,6 +17,8 @@ cita esta guía se leyeron el 10/12, solo con consultas de lectura.
 En cualquier momento, `AGENTE_IA=off` en Render vuelve a la v1 (§8).
 
 ## 1. Orden de los merges
+
+Hecho el 10/12: todas están en `main`. Queda como referencia para cadenas de PRs futuras.
 
 Usa siempre **"Create a merge commit"**, nunca "Squash" ni "Rebase". Las PRs del agente están apiladas: cada una sale de
 la anterior. Squash reemplaza los commits por uno nuevo, así que la PR siguiente vuelve a mostrar, o a chocar con, lo
@@ -88,10 +91,11 @@ En las PRs 113, 117 y 118, "Files changed" muestra además la resolución del ch
 |---|---|
 | Extensiones `pg_cron`, `pg_net`, `supabase_vault`, `pgcrypto` | Instaladas (las usan los seguimientos) |
 | Secreto `followups_cron_token` en la bóveda | Existe. La sombra usa el mismo que los seguimientos, así que `CRON_TOKEN` de Render ya sirve |
-| Tareas de `pg_cron` | `bot-seguimientos`, `crm-busquedas-activas`, `crm-creenzia-sync`, `crm-lo-que-busca`, `inventario-trello`. Todavía no existe `agente-sombra` |
-| Tablas `agente_sombra`, `agente_sombra_memoria`, `crm_ad_units` y vistas `agente_*` | No existen todavía |
+| Tareas de `pg_cron` | `bot-seguimientos`, `crm-busquedas-activas`, `crm-creenzia-sync`, `crm-lo-que-busca`, `inventario-trello` y, desde el 10/12, `agente-sombra` (cada minuto; solo llama al bot si hay turnos en cola) |
+| Tablas `agente_sombra` y `agente_sombra_memoria`, vistas `agente_sombra_*` | Creadas el 10/12 (migración `agente_sombra`). Vacías hasta que Render tenga `AGENTE_IA=sombra` |
+| `crm_ad_units` y vistas `agente_campana_*`, `agente_todos_semanal` | No existen todavía (§5). Las columnas que leen existen en producción (comprobado el 10/12) |
 | `crm_ad_campaigns` | 1 campaña activa |
-| `crm_ad_referrals` | 3 anuncios distintos, 76 leads que llegaron por anuncio, el último el 10/12 |
+| `crm_ad_referrals` | 3 anuncios distintos, 76 leads que llegaron por anuncio, el último el 10/12. Los tres muestran la misma unidad: la de la campaña activa |
 
 ## 4. Paso 1: modo sombra (una semana)
 
@@ -100,7 +104,7 @@ minuto, y solo si hay turnos en cola, Supabase llama a `/tareas/agente-sombra`. 
 guarda su propuesta al lado de la respuesta de la v1. Sus escrituras quedan simuladas: no tocan `crm_leads`,
 `handoff_requests` ni `conversation_sessions`.
 
-1. **Supabase, editor SQL:** correr `sql/agente_sombra.sql` completo. Crea las dos tablas, las funciones de la cola, la
+1. **Hecho el 10/12.** Supabase, editor SQL: correr `sql/agente_sombra.sql` completo. Crea las dos tablas, las funciones de la cola, la
    tarea `agente-sombra` de `pg_cron` y las vistas del informe. No modifica nada existente.
 2. **Render → `arenz-ai-whatsapp-prod` → Environment**, en este orden:
    - `ANTHROPIC_API_KEY`: la clave de Anthropic. Render la guarda como secreto. Nunca va por el chat.
@@ -165,7 +169,7 @@ guarda su propuesta al lado de la respuesta de la v1. Sus escrituras quedan simu
 1. **Supabase:** correr `sql/agente_campana.sql`. Crea `crm_ad_units`, la función de costo y las vistas semanales de
    §3.4. Solo lee las tablas existentes.
 2. **`crm_ad_units`: qué unidad muestra cada anuncio de Meta.** Es la forma segura de reconocer la unidad (pregunta 8
-   para ARENZ). Hay 3 anuncios con leads. La consulta para verlos, con su texto, y el `insert` de cada fila están al
+   para ARENZ). Hay 3 anuncios con leads y los tres muestran la unidad de la campaña activa (`crm_ad_campaigns`). La consulta para verlos, con su texto, y el `insert` de cada fila están al
    comienzo del SQL. Sin filas, el bot reconoce la unidad por el texto del anuncio, como hoy.
 3. **Render:**
    - `AGENTE_IA=campana`.
@@ -181,6 +185,17 @@ guarda su propuesta al lado de la respuesta de la v1. Sus escrituras quedan simu
      guardas, la latencia y el costo.
    - `select * from public.agente_campana_semanal;` muestra las métricas de §3.4 por semana y por grupo (v1 o agente).
    - Si en algún turno aparece una violación de seguridad, se vuelve a `AGENTE_IA=off` en el momento (§8).
+
+**Línea base de la v1.** La misma cuenta de `agente_campana_semanal`, corrida como consulta el 10/12, antes de crear la
+vista. Solo leads de campaña; la semana empieza el lunes, hora de Lima, y la del 07/12 estaba en curso:
+
+| Semana | Leads | Calificación completa | Con plazo | Con forma de pago | Visitas | Derivaciones | Abandono tras pregunta | Abandono tras cierre | Costo por conversación |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 30/11 | 28 | 14.3 % | 21.4 % | 17.9 % | 2 | 3 | 15 | 9 | US$ 0.0056 |
+| 07/12 | 44 | 18.2 % | 22.7 % | 18.2 % | 1 | 1 | 15 | 12 | US$ 0.0062 |
+
+El agente en `campana` se compara contra estas cifras y contra el grupo `v1` de las mismas semanas (A/B con
+`AGENTE_IA_PORCENTAJE=50`).
 
 ## 6. Paso 3: todos (`on`)
 
