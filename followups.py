@@ -9,6 +9,8 @@ compartí?"), pero con límites:
   y solo en horario comercial de Lima.
 - Nunca a quien el equipo marcó en el CRM CREENZIA con «No hacer seguimiento» (crm_leads.follow_up = 'no')
   ni a quien atiende una persona (crm_leads.bot_paused).
+- A un lead que atiende el agente IA, con el contexto de su memoria (agente/seguimiento.py): retoma la última pregunta
+  del agente y no escribe a quien dijo que la unidad no se adapta.
 
 Se ejecuta desde scripts/enviar_seguimientos.py (por ejemplo, una tarea programada cada hora).
 """
@@ -67,6 +69,18 @@ def followup_message(previous):
     hello = f"Hola {name}, ¿cómo estás? 😊" if name else "Hola, ¿cómo estás? 😊"
     me = f"Soy {app.ASSISTANT_NAME}, de {app.COMMERCIAL_BRAND}."
     last = app.last_bot_message(previous)
+    state = (previous or {}).get("state") if isinstance(previous, dict) else None
+    if isinstance(state, dict) and isinstance(state.get("agente"), dict):
+        # Un lead del agente IA: el texto sale de su memoria (agente/seguimiento.py), no del guion de la v1.
+        from agente import seguimiento
+        if seguimiento.es_del_agente(state):
+            search = state["agente"].get("busqueda") if isinstance(state["agente"].get("busqueda"), dict) else {}
+            districts = search.get("distritos") or (app.conversation_state(previous) or {}).get("districts") or []
+            text, focus = seguimiento.mensaje(state, last, hello, me, app.CAMPAIGN_STEP_QUESTIONS, districts)
+            if not text:
+                logger.info("Agent follow-up skipped: reason=%s", focus)
+                return None
+            return text, text + (app.photo_reference_marker(focus) if focus else "")
     references = app.latest_presented_references(previous)
     campaign = app.campaign_state(previous)
     if campaign and campaign.get("step") == "name":
