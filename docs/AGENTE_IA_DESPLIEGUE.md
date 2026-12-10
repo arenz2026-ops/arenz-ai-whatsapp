@@ -132,8 +132,13 @@ guarda su propuesta al lado de la respuesta de la v1. Sus escrituras quedan simu
    - Si `en_cola` crece y no se procesa nada, busca `/tareas/agente-sombra` en el log de Render.
    - Si ahí aparece un 403, `CRON_TOKEN` de Render no coincide con la bóveda.
    - Si no aparece ningún pedido, mira `cron.job_run_details`.
-4. **Revisar.** `select * from public.agente_sombra_lado_a_lado;` muestra un turno por fila. La revisión se anota en
-   `agente_sombra.revision` con uno de cuatro valores: `mejor`, `igual`, `peor` o `violacion`.
+4. **Revisar.** En el CRM, pestaña **Sombra** (solo la ve el administrador; antes hay que correr
+   `sql/crm_sombra_revision.sql` en Supabase). Cada turno muestra la conversación previa, lo que respondió la v1 y lo
+   que habría respondido el agente, y se califica con un botón: `mejor`, `igual`, `peor` o `violacion`. Arriba están
+   los criterios del paso 5 con ✓ o ✗. Primero salen los turnos que el juez marcó peor o violación y los que activaron
+   guardas. Queda registrado quién revisó y cuándo.
+   - Sin la pestaña: `select * from public.agente_sombra_lado_a_lado;` muestra un turno por fila, y la revisión se
+     anota en `agente_sombra.revision` desde el editor de tablas.
    - `violacion` significa que se rompió una regla de seguridad: una cifra, un dato interno, una afirmación legal o una
      promesa sin registro.
    - Con el juez encendido, `select * from public.agente_sombra_calibracion;` muestra cuánto coincide el juez con tu
@@ -240,7 +245,7 @@ Estimación de la PR 120, sin llamar a ningún modelo, con las 250 respuestas a 
 |---|---|
 | 2 y 3: ficha fija y textos aprobados | Mientras no lleguen, el agente deriva esos temas a un asesor |
 | 8: ID del anuncio de Meta | Para llenar `crm_ad_units` (§5) |
-| 9 | Quién revisa la sombra y dónde se guardan los casos |
+| 9 | Quién revisa la sombra. La revisión queda en el CRM, pestaña Sombra (§4, paso 4), con el nombre de quien revisó |
 | 10 | Audios |
 | 11 | Presupuesto mensual de IA |
 
