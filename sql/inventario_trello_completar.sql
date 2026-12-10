@@ -90,13 +90,13 @@ begin
   if nullif(btrim(p_facts->>'address'), '') is not null and v_proyecto is not null then
     insert into public.inventory_project_addresses(proyecto, direccion, fuente, updated_at)
     values (v_proyecto, btrim(p_facts->>'address'), 'trello', now()) on conflict (proyecto) do nothing;
-    get diagnostics n = row_count; if n > 0 then done := done || 'dirección'; end if;
+    get diagnostics n = row_count; if n > 0 then done := array_append(done, 'dirección'); end if;
   end if;
 
   if (p_facts->>'parking_spaces') ~ '^\d+$' then
     update public.inventory_properties set parking_spaces = (p_facts->>'parking_spaces')::int, updated_at = now()
      where source_reference = p_source_reference and parking_spaces is null;
-    get diagnostics n = row_count; if n > 0 then done := done || 'estacionamiento'; end if;
+    get diagnostics n = row_count; if n > 0 then done := array_append(done, 'estacionamiento'); end if;
   end if;
 
   if nullif(btrim(p_facts->>'unit'), '') is not null then
@@ -104,7 +104,7 @@ begin
        set public_description = regexp_replace(public_description, '; unidad (—|-|)\.', '; unidad ' || btrim(p_facts->>'unit') || '.'),
            updated_at = now()
      where source_reference = p_source_reference and public_description ~ '; unidad (—|-|)\.';
-    get diagnostics n = row_count; if n > 0 then done := done || 'n.º de unidad'; end if;
+    get diagnostics n = row_count; if n > 0 then done := array_append(done, 'n.º de unidad'); end if;
   end if;
 
   if (p_facts->>'age_years') ~ '^\d+$' then
@@ -113,7 +113,7 @@ begin
     on conflict (source_reference) do update set building_age_years = excluded.building_age_years,
            age_label = coalesce(u.age_label, excluded.age_label), updated_at = now()
      where u.building_age_years is null;
-    get diagnostics n = row_count; if n > 0 then done := done || 'antigüedad'; end if;
+    get diagnostics n = row_count; if n > 0 then done := array_append(done, 'antigüedad'); end if;
   end if;
   return json_build_object('ok', true, 'completado', done);
 end $$;

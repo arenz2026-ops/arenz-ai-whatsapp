@@ -238,6 +238,7 @@ class TarjetaTest(unittest.TestCase):
         self.assertIn("s.r::text ~ 'trello\\.com/c/", SQL_INV)
         self.assertIn("where u.trello_url is null", SQL_INV)         # no pisa enlaces cargados a mano
         self.assertIn("on conflict (proyecto) do nothing", SQL_INV)  # ni direcciones
+        self.assertNotRegex(SQL_INV, r"done := done \|\| '")         # text[] || 'texto' falla en Postgres
 
 
 if __name__ == "__main__":
