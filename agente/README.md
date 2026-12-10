@@ -1,4 +1,4 @@
-# agente/ — Agente IA de la v2 (fases 2 a 6: herramientas, guardas, bucle, modo sombra, campaña y búsqueda)
+# agente/ — Agente IA de la v2 (fases 2 a 7: herramientas, guardas, bucle, modo sombra, campaña, búsqueda y ráfagas)
 
 Plan completo: `docs/AGENTE_IA_PROPUESTA.md` (§2 diseño, §5 fases). **La IA conversa; el código es dueño de los datos
 y de los registros.**
@@ -17,6 +17,14 @@ Un asesor que pausa el bot en el CRM lo pausa también para el agente. SQL: `sql
 informe de la sombra) y `sql/agente_campana.sql` (anuncio→unidad y métricas semanales §3.4, de campaña y de todos los
 leads); se aplican con la confirmación de Rildo. Un pedido de no ser contactado ("no me escriban") lo cierra el código
 sin modelo, con el texto aprobado de la v1 y la etapa `do_not_contact` (`bucle.NO_CONTACTAR`).
+
+Ráfagas (fase 7, `rafagas.py` en la raíz: valen para la v1 y para el agente). Con `AGRUPAR_RAFAGAS=on`, cada mensaje
+espera `RAFAGA_SILENCIO` segundos (3) sin otro del mismo cliente, nunca más de `RAFAGA_MAXIMO` (10) desde el primero; el
+último responde una sola vez con los textos en líneas separadas, como un solo mensaje del cliente (así queda en el
+historial y en el CRM), y cierra los anteriores cuando el turno ya está confirmado. Si el turno falla, todos responden
+500 y Meta los reintenta; si en la espera un asesor pausó el bot, se guardan y nadie responde. Necesita que gunicorn
+atienda varios pedidos a la vez (`GUNICORN_CMD_ARGS=--threads 8` en Render; un solo worker): con un hilo no hay nada
+que juntar. Siempre, con o sin la variable, dos turnos del mismo cliente no se procesan a la vez (candado por teléfono).
 
 Con `campana` u `on`, en el webhook (`app.agent_campaign_turn`): el agente corre en un hilo con el historial de
 `conversation_messages`, el nombre del CRM y el estado de la sesión. Si a los 8 s no terminó, la v1 prepara su
