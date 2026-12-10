@@ -24,6 +24,7 @@ from flask import Flask, jsonify, redirect, request
 import advisor_notify
 import embedded_signup
 import inventory_staging
+import rafagas
 
 app = Flask(__name__)
 app.register_blueprint(embedded_signup.bp)
@@ -5605,6 +5606,130 @@ def enqueue_agent_shadow(memory, message_id, sender, raw_text, previous, referra
         return False
 
 
+def webhook_turn(memory, claim_token, message_id, sender, text, referral, timings, webhook_started_at):
+    """Un turno del bot para el mensaje del cliente (o la ráfaga, rafagas.py): decide la respuesta (agente IA o v1),
+    la confirma en el commit atómico y la envía. Los errores de red o de commit suben al webhook, que marca el mensaje
+    como fallido y responde 500 para que Meta lo reintente."""
+    raw_text = text
+    fallback = generate_reply(sender, text)
+    started_at = time.monotonic()
+    try:
+        previous = memory.load_session(sender) if memory else None
+    except requests.RequestException:
+        previous = None
+        logger.warning("Conversation memory unavailable; using in-process fallback")
+    timings["session_read_ms"] = round((time.monotonic() - started_at) * 1000)
+    # Clients type fast, with typos and slang; every rule below reads the cleaned message.
+    text = resume_answer_as_command(previous, normalize_client_text(text))
+    inventory_store = get_inventory_store()
+    turn, agent_trace, observation = None, None, None
+    # AGENTE_IA=campana: el agente IA atiende a los leads de las campañas activas; on: a todos. Si cae a la v1,
+    # responde la v1.
+    agent_route = agent_lead_route(sender, previous, text, referral, inventory_store) if memory else None
+    if agent_route:
+        started_at = time.monotonic()
+        turn, agent_trace, observation = agent_campaign_turn(
+            memory, sender, previous, text, raw_text, referral, inventory_store, agent_route["campaign"],
+            hedge=lambda: observe_conversation(sender, text, fallback, timings, previous, True, raw_text=raw_text),
+            focus=agent_route["focus"])
+        timings["agent_ms"] = round((time.monotonic() - started_at) * 1000)
+    if turn is None:
+        if observation is None:
+            observation = observe_conversation(sender, text, fallback, timings, previous, True, raw_text=raw_text)
+        turn = plan_turn(sender, previous, text, observation, fallback, inventory_store, referral=referral)
+        if agent_trace and isinstance(turn["observation"], dict):
+            # Por qué respondió la v1 en un turno del agente (métricas de respaldo, sql/agente_campana.sql).
+            turn = {**turn, "observation": {**turn["observation"], "_agente": agent_trace}}
+    # Un turno del agente trae la solicitud de asesor que registró; en la v1 la recalculan las reglas.
+    handoff_choice = {"handoff": turn["handoff"]} if "handoff" in turn else {}
+    effective_observation, turn_state, criteria, stage, summary, plan = (
+        turn["observation"], turn["search_state"], turn["criteria"], turn["stage"], turn["summary"], turn["plan"])
+    if isinstance(effective_observation, dict) and openai_usage():
+        effective_observation = {**effective_observation, "_uso_openai": openai_usage()}
+    inventory_matches, inventory_cutoff = turn["inventory_matches"], turn["inventory_cutoff"]
+    reply = plan["stored"]
+    started_at = time.monotonic()
+    if memory:
+        # All mandatory internal state commits before attempting Meta.
+        commit_consistent_turn(memory, claim_token, sender, message_id, text, reply, effective_observation, criteria, stage, summary, previous, turn_state, inventory_matches, inventory_cutoff, raw_inbound=raw_text, handoff_text=turn.get("handoff_text"), **handoff_choice)
+    else:
+        persist_conversation_turn(sender, message_id, text, reply, effective_observation, criteria, stage, summary, previous, timings, turn_state)
+        profile_session = {**user_sessions.get(sender, {})}
+        if criteria:
+            profile_session.update({"intent": criteria.get("operation"), "district": ", ".join(criteria.get("districts", [])) or None, "budget": f"{criteria.get('currency')} {criteria.get('budget_max')}" if criteria.get("currency") and criteria.get("budget_max") else None, "bedrooms": str(criteria["bedrooms"]) if criteria.get("bedrooms") is not None else None})
+        get_lead_store().upsert_lead(sender, profile_session, raw_text, reply)
+    timings["internal_commit_ms"] = round((time.monotonic() - started_at) * 1000)
+    started_at = time.monotonic()
+    try:
+        if plan["text"]:
+            send_whatsapp_message(sender, plan["text"])
+        if plan["photos"]:
+            send_photos_with_follow_up(memory, sender, plan, inventory_store)
+        if memory: memory.record_delivery(message_id, "sent")
+        if memory and PRIVACY_NOTICE_ENABLED and is_first_contact(previous):
+            send_privacy_notice(memory, sender)
+    except requests.RequestException as error:
+        # Internal commit remains processed. Never retry Meta automatically.
+        if memory:
+            memory.record_delivery(message_id, "failed", meta_failure_code(error))
+        logger.warning("WhatsApp delivery failed after internal commit: category=%s", type(error).__name__)
+    # The handoff is already committed; the notice to the advisor comes last so it
+    # can never delay or break the client's reply.
+    notify_advisor_of_handoff(sender, stage, previous, effective_observation, text, criteria, inventory_matches, turn_state, summary, raw_text=raw_text, handoff_text=turn.get("handoff_text"), **handoff_choice)
+    timings["graph_ms"] = round((time.monotonic() - started_at) * 1000)
+    timings["total_ms"] = round((time.monotonic() - webhook_started_at) * 1000)
+    logger.info("Webhook timing: dedupe_ms=%s session_read_ms=%s context_ms=%s openai_ms=%s session_write_ms=%s messages_write_ms=%s lead_write_ms=%s graph_ms=%s total_ms=%s", timings.get("dedupe_ms"), timings.get("session_read_ms"), timings.get("context_ms"), timings.get("openai_ms"), timings.get("session_write_ms"), timings.get("messages_write_ms"), timings.get("lead_write_ms"), timings.get("graph_ms"), timings.get("total_ms"))
+    # Con AGENTE_IA=sombra, el agente atiende este mismo turno aparte, sin enviar nada.
+    enqueue_agent_shadow(memory, message_id, sender, raw_text, previous, referral, plan)
+
+
+class BurstFailed(RuntimeError):
+    """El turno de la ráfaga falló: sus mensajes absorbidos también responden 500 para que Meta los reintente."""
+
+
+def grouped_webhook_turn(memory, claim_token, message, sender, text, timings, webhook_started_at):
+    """Con AGRUPAR_RAFAGAS=on (rafagas.py): True si este mensaje respondió por la ráfaga; False si llegó otro después
+    y lo absorbió (ese responde por los dos, en un solo turno).
+
+    El último mensaje responde con todos los textos, como un solo mensaje del cliente, y cierra los anteriores en
+    processed_messages cuando el turno ya está confirmado. Si el turno falla, los anteriores quedan fallidos y
+    responden 500 junto con él: Meta reintenta todos. Si en la espera un asesor tomó la conversación, se guardan
+    los mensajes y nadie responde."""
+    part = {"id": message["id"], "claim_token": claim_token, "texto": text, "referral": message.get("referral")}
+    burst, position = rafagas.RAFAGAS.entrar(sender, part)
+    if not rafagas.RAFAGAS.esperar(burst, position):
+        burst.terminada.wait(rafagas.ESPERA_DEL_RESTO)
+        if burst.resultado == "error":
+            raise BurstFailed("burst_failed")
+        logger.info("Message grouped into a burst: parts=%s", len(burst.partes))
+        return False
+    absorbed = burst.partes[:-1]
+    try:
+        with rafagas.RAFAGAS.turno(sender):
+            if crm_bot_paused(memory, sender):
+                for item in burst.partes:
+                    save_paused_inbound(memory, sender, item["id"], item["texto"])
+                    memory.finish_work(item["id"], item["claim_token"])
+                logger.info("Bot paused by CRM during a burst: inbound stored, no reply")
+            else:
+                webhook_turn(memory, claim_token, message["id"], sender, rafagas.texto(burst.partes),
+                             rafagas.referral(burst.partes), timings, webhook_started_at)
+                for item in absorbed:
+                    try:
+                        memory.finish_work(item["id"], item["claim_token"])
+                    except requests.RequestException as error:
+                        logger.warning("Grouped message not closed: category=%s", type(error).__name__)
+                if absorbed:
+                    logger.info("Burst answered once: parts=%s", len(burst.partes))
+    except BaseException:
+        for item in absorbed:
+            memory.fail_work(item["id"], item["claim_token"], "rafaga")
+        burst.terminar("error")
+        raise
+    burst.terminar("ok")
+    return True
+
+
 @app.route("/webhook", methods=["POST"])
 def receive_webhook():
     webhook_started_at = time.monotonic()
@@ -5631,7 +5756,7 @@ def receive_webhook():
         return jsonify({"status": "received" if "received" in unreadable else "duplicate", "processed": unreadable.count("received")}), 200
     if not messages: return jsonify({"status":"ignored"}), 200
     try:
-        processed = 0
+        processed = grouped = 0
         for message in messages:
             timings = {}
             started_at = time.monotonic()
@@ -5673,79 +5798,19 @@ def receive_webhook():
                 logger.info("Bot paused by CRM: inbound stored, no reply")
                 processed += 1
                 continue
-            raw_text = text
-            fallback = generate_reply(sender, text)
-            started_at = time.monotonic()
-            try:
-                previous = memory.load_session(sender) if memory else None
-            except requests.RequestException:
-                previous = None
-                logger.warning("Conversation memory unavailable; using in-process fallback")
-            timings["session_read_ms"] = round((time.monotonic() - started_at) * 1000)
-            # Clients type fast, with typos and slang; every rule below reads the cleaned message.
-            text = resume_answer_as_command(previous, normalize_client_text(text))
-            inventory_store = get_inventory_store()
-            referral = message.get("referral")
-            turn, agent_trace, observation = None, None, None
-            # AGENTE_IA=campana: el agente IA atiende a los leads de las campañas activas; on: a todos. Si cae a la v1,
-            # responde la v1.
-            agent_route = agent_lead_route(sender, previous, text, referral, inventory_store) if memory else None
-            if agent_route:
-                started_at = time.monotonic()
-                turn, agent_trace, observation = agent_campaign_turn(
-                    memory, sender, previous, text, raw_text, referral, inventory_store, agent_route["campaign"],
-                    hedge=lambda: observe_conversation(sender, text, fallback, timings, previous, True, raw_text=raw_text),
-                    focus=agent_route["focus"])
-                timings["agent_ms"] = round((time.monotonic() - started_at) * 1000)
-            if turn is None:
-                if observation is None:
-                    observation = observe_conversation(sender, text, fallback, timings, previous, True, raw_text=raw_text)
-                turn = plan_turn(sender, previous, text, observation, fallback, inventory_store, referral=referral)
-                if agent_trace and isinstance(turn["observation"], dict):
-                    # Por qué respondió la v1 en un turno del agente (métricas de respaldo, sql/agente_campana.sql).
-                    turn = {**turn, "observation": {**turn["observation"], "_agente": agent_trace}}
-            # Un turno del agente trae la solicitud de asesor que registró; en la v1 la recalculan las reglas.
-            handoff_choice = {"handoff": turn["handoff"]} if "handoff" in turn else {}
-            effective_observation, turn_state, criteria, stage, summary, plan = (
-                turn["observation"], turn["search_state"], turn["criteria"], turn["stage"], turn["summary"], turn["plan"])
-            if isinstance(effective_observation, dict) and openai_usage():
-                effective_observation = {**effective_observation, "_uso_openai": openai_usage()}
-            inventory_matches, inventory_cutoff = turn["inventory_matches"], turn["inventory_cutoff"]
-            reply = plan["stored"]
-            started_at = time.monotonic()
-            if memory:
-                # All mandatory internal state commits before attempting Meta.
-                commit_consistent_turn(memory, claim_token, sender, message_id, text, reply, effective_observation, criteria, stage, summary, previous, turn_state, inventory_matches, inventory_cutoff, raw_inbound=raw_text, handoff_text=turn.get("handoff_text"), **handoff_choice)
+            if memory and rafagas.activas():
+                # AGRUPAR_RAFAGAS=on: el último mensaje de una ráfaga responde por todos (rafagas.py).
+                if not grouped_webhook_turn(memory, claim_token, message, sender, text, timings, webhook_started_at):
+                    grouped += 1
+                    continue
             else:
-                persist_conversation_turn(sender, message_id, text, reply, effective_observation, criteria, stage, summary, previous, timings, turn_state)
-                profile_session = {**user_sessions.get(sender, {})}
-                if criteria:
-                    profile_session.update({"intent": criteria.get("operation"), "district": ", ".join(criteria.get("districts", [])) or None, "budget": f"{criteria.get('currency')} {criteria.get('budget_max')}" if criteria.get("currency") and criteria.get("budget_max") else None, "bedrooms": str(criteria["bedrooms"]) if criteria.get("bedrooms") is not None else None})
-                get_lead_store().upsert_lead(sender, profile_session, raw_text, reply)
-            timings["internal_commit_ms"] = round((time.monotonic() - started_at) * 1000)
-            started_at = time.monotonic()
-            try:
-                if plan["text"]:
-                    send_whatsapp_message(sender, plan["text"])
-                if plan["photos"]:
-                    send_photos_with_follow_up(memory, sender, plan, inventory_store)
-                if memory: memory.record_delivery(message_id, "sent")
-                if memory and PRIVACY_NOTICE_ENABLED and is_first_contact(previous):
-                    send_privacy_notice(memory, sender)
-            except requests.RequestException as error:
-                # Internal commit remains processed. Never retry Meta automatically.
-                if memory:
-                    memory.record_delivery(message_id, "failed", meta_failure_code(error))
-                logger.warning("WhatsApp delivery failed after internal commit: category=%s", type(error).__name__)
-            # The handoff is already committed; the notice to the advisor comes last so it
-            # can never delay or break the client's reply.
-            notify_advisor_of_handoff(sender, stage, previous, effective_observation, text, criteria, inventory_matches, turn_state, summary, raw_text=raw_text, handoff_text=turn.get("handoff_text"), **handoff_choice)
-            timings["graph_ms"] = round((time.monotonic() - started_at) * 1000)
-            timings["total_ms"] = round((time.monotonic() - webhook_started_at) * 1000)
-            logger.info("Webhook timing: dedupe_ms=%s session_read_ms=%s context_ms=%s openai_ms=%s session_write_ms=%s messages_write_ms=%s lead_write_ms=%s graph_ms=%s total_ms=%s", timings.get("dedupe_ms"), timings.get("session_read_ms"), timings.get("context_ms"), timings.get("openai_ms"), timings.get("session_write_ms"), timings.get("messages_write_ms"), timings.get("lead_write_ms"), timings.get("graph_ms"), timings.get("total_ms"))
-            # Con AGENTE_IA=sombra, el agente atiende este mismo turno aparte, sin enviar nada.
-            enqueue_agent_shadow(memory, message_id, sender, raw_text, previous, referral, plan)
+                with rafagas.RAFAGAS.turno(sender):
+                    webhook_turn(memory, claim_token, message_id, sender, text, message.get("referral"), timings,
+                                 webhook_started_at)
             processed += 1
+        if grouped and not processed:
+            # Lo respondió el último mensaje de la ráfaga, junto con este.
+            return jsonify({"status": "grouped", "processed": 0, "grouped": grouped}), 200
         return jsonify({"status":"received" if processed else "duplicate", "processed":processed}), 200
     except (requests.RequestException, RuntimeError, sqlite3.Error):
         if 'memory' in locals() and memory and claim_token:
