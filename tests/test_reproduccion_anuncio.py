@@ -75,7 +75,7 @@ def conversar(turnos, modo, referral=None):
             mock.patch.object(app, "post_graph_message", graph), \
             mock.patch.object(app.requests, "post", side_effect=app.requests.ConnectionError("sin red")):
         for n, (texto, observacion) in enumerate(turnos):
-            observacion = {**observacion, "respuesta_cliente": banco.clasificacion("otra")}
+            observacion = {"respuesta_cliente": banco.clasificacion("otra"), **observacion}
             mensaje = {"id": f"wamid.{uuid.uuid4().hex}", "from": banco.TELEFONO, "type": "text", "text": {"body": texto}}
             if n == 0 and referral:
                 mensaje["referral"] = referral
@@ -226,6 +226,35 @@ class GuionDeCampanaTest(unittest.TestCase):
                 criterios = registros[-1]["p_search"]["state"]["criteria"]
                 self.assertEqual((criterios["purchase_timeline"], criterios["payment_method"]), ("Lo antes posible", "credito"))
                 self.assertEqual(registros[-1]["p_session"]["state"]["customer_name"], "Mayli")
+
+    def test_acepta_la_visita_con_el_dia(self):
+        """05/12 y 08/12: tras "¿Quieres que coordinemos una visita…?" el cliente respondió con el día. Con la IA, el bot
+        dijo "Registré tu solicitud de visita", pero la respuesta se decidió con un "Sí" y el registro y el aviso al
+        asesor con el texto real: no se registró la visita ni se avisó a nadie."""
+        guion = [(ANUNCIO, banco.ia("new_search", "", districts=["Chorrillos"], bedrooms=3)),
+                 ("Ana", banco.ia("confirmation", "")),
+                 ("Si, me interesa", banco.ia("confirmation", "")),
+                 ("Lo antes posible", banco.ia("property_search", "")),
+                 ("Con crédito hipotecario", banco.ia("property_search", ""))]
+        acepta = {**banco.ia("human_handoff", "", handoff=True), "respuesta_cliente": banco.clasificacion("acepta")}
+        for respuesta in ("Mañana a las 10", "Si claro sería para mañana"):
+            for modo in ("on", "off"):
+                with self.subTest(respuesta=respuesta, modo=modo), \
+                        mock.patch.object(app.advisor_notify, "notify_advisors", return_value=1) as aviso:
+                    salida, registros = self.conversar(guion + [(respuesta, acepta)], modo)
+                    ultimo = "\n".join(salida[-1][1])
+                    self.assertIn("coordinemos una visita", "\n".join(salida[-2][1]))
+                    visitas = [(r["p_handoff"]["request_type"], r["p_handoff"]["property_reference"])
+                               for r in registros if r.get("p_handoff")]
+                    if "Registré" in ultimo or "coordinará contigo" in ultimo:
+                        # Lo que se le promete al cliente es lo que queda registrado y lo que recibe el asesor.
+                        self.assertEqual(visitas, [("visit", "C2-D5ACE8F77103")])
+                        avisos = [c.args for c in aviso.call_args_list if c.args[2]]
+                        self.assertEqual([(a[2]["request_type"], a[4]) for a in avisos], [("visit", respuesta)])
+                    else:
+                        self.assertEqual(visitas, [])
+                    if modo == "on":
+                        self.assertIn("Registré tu solicitud de visita", ultimo)
 
     def test_si_no_se_adapta_ofrece_buscar_otra_opcion(self):
         turnos = [(ANUNCIO, banco.ia("new_search", "")), ("Ana", banco.ia("confirmation", "")),
