@@ -146,6 +146,7 @@ class Conversacion:
         self.supabase = supabase or Supabase()
         self.enviados = []
         self.observaciones = 0
+        self.pausado = False
 
     def graph(self, payload):
         self.enviados.append(payload)
@@ -171,7 +172,7 @@ class Conversacion:
         with mock.patch.dict(os.environ, entorno), mock.patch.object(app, "OPENAI_API_KEY", "k"), \
                 mock.patch.object(app, "get_conversation_memory_store", return_value=self.supabase), \
                 mock.patch.object(app, "get_inventory_store", return_value=self.inventario), \
-                mock.patch.object(app, "crm_bot_paused", return_value=False), \
+                mock.patch.object(app, "crm_bot_paused", return_value=self.pausado), \
                 mock.patch.object(app, "valid_meta_signature", return_value=True), \
                 mock.patch.object(app, "post_graph_message", self.graph), \
                 mock.patch.object(app, "post_openai_response", openai), \
@@ -391,6 +392,16 @@ class EnrutamientoTest(unittest.TestCase):
         self.assertIn("Soy Cecilia", " ".join(t for t in [c.ultimo["p_outbound"]["content"]]))
         c, modelo, _ = self.primer_mensaje(porcentaje="100%")
         self.assertEqual(len(modelo.recibido), 1)
+
+    def test_con_el_bot_pausado_no_responde_nadie(self):
+        modelo = ModeloFalso([responder(SALUDO)])
+        c = Conversacion(modelo)
+        c.pausado = True
+        with mock.patch.object(app, "save_paused_inbound") as guardado:
+            cliente, asesor = c.escribir("Hola, vi el anuncio, soy Ana", referral=ANUNCIO)
+        self.assertEqual((cliente, asesor), ([], []))
+        self.assertEqual((modelo.recibido, c.supabase.commits, c.observaciones), ([], [], 0))
+        guardado.assert_called_once()
 
     def test_sin_modelo_responde_la_v1_sin_leer_el_historial(self):
         c = Conversacion(None)
