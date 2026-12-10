@@ -5,6 +5,8 @@ Toda cifra, dirección o disponibilidad sale de una herramienta de lectura (inve
 saneada o texto aprobado) con su fuente y su estado; las herramientas de escritura validan lo que la IA pide y lo
 dejan como acción pendiente que ejecuta el código.
 
-Fase 4: app.py importa este paquete solo con AGENTE_IA distinto de off, y solo en modo sombra (agente/sombra.py): la
-v1 responde, el agente propone aparte y sus escrituras quedan simuladas (no tocan Supabase ni WhatsApp).
+app.py importa este paquete solo con AGENTE_IA distinto de off. Con sombra (fase 4, agente/sombra.py) la v1 responde,
+el agente propone aparte y sus escrituras quedan simuladas. Con campana (fase 5, agente/campana.py) el agente responde
+a los leads de las unidades con campaña activa y el webhook guarda sus escrituras en el commit atómico de la v1; si el
+agente no puede (sin modelo, error, tiempo, guardas), responde la v1.
 """

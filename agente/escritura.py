@@ -1,7 +1,8 @@
-"""Herramientas de escritura del agente, en simulación (docs/AGENTE_IA_PROPUESTA.md §2.3).
+"""Herramientas de escritura del agente (docs/AGENTE_IA_PROPUESTA.md §2.3).
 
-La IA pide; el código valida y deja una acción pendiente en `Escritura.acciones`. En la fase 2 nada se ejecuta: no se
-escribe en Supabase ni se envía nada por WhatsApp. La memoria de la conversación sí se actualiza en el momento, para
+La IA pide; el código valida y deja una acción pendiente en `Escritura.acciones`. Aquí nada se ejecuta: no se escribe en
+Supabase ni se envía nada por WhatsApp. Con AGENTE_IA=campana, el webhook ejecuta las acciones de un turno que pasó las
+guardas, en el mismo commit atómico de la v1 (agente/campana.py); en la sombra quedan simuladas. La memoria de la conversación sí se actualiza en el momento, para
 que el resto del turno vea lo guardado (una ficha ya enviada no se vuelve a pedir, una foto no se repite).
 
 Cada herramienta devuelve {"ok": True, ...} con lo que de verdad se hizo ("hecho"), para que la respuesta de la IA

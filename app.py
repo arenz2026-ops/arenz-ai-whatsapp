@@ -10,6 +10,7 @@ import os
 import re
 import unicodedata
 import sqlite3
+import threading
 import time
 import uuid
 import zipfile
@@ -64,20 +65,31 @@ AGENTE_IA_MODOS = ("off", "sombra", "campana", "on")
 def agente_ia_modo():
     """Interruptor AGENTE_IA del agente de la etapa 2 (docs/AGENTE_IA_PROPUESTA.md §2.8), apagado por defecto.
 
-    off: solo la v1. sombra: responde la v1 y el agente corre aparte, sin enviar (agente/sombra.py). campana y on son
-    las fases 5 y 6: hasta entonces se tratan como sombra y la v1 sigue respondiendo. Un valor vacío o mal escrito
-    es off: el agente nunca se enciende por error.
+    off: solo la v1. sombra: responde la v1 y el agente corre aparte, sin enviar (agente/sombra.py). campana: el
+    agente responde a los leads de las unidades con campaña activa (agente/campana.py), con AGENTE_IA_PORCENTAJE para
+    un A/B por teléfono; el resto, la v1. on es la fase 6 (todos los leads): hasta entonces se trata como campana. Un
+    valor vacío o mal escrito es off: el agente nunca se enciende por error.
     """
     modo = os.getenv("AGENTE_IA", "off").strip().casefold().replace("ñ", "n")
     return modo if modo in AGENTE_IA_MODOS else "off"
 
 
 def agente_en_sombra():
-    return agente_ia_modo() != "off"
+    return agente_ia_modo() == "sombra"
+
+
+def agente_atiende_campanas():
+    return agente_ia_modo() in ("campana", "on")
+
+
+def _agente_ia_porcentaje():
+    from agente import campana
+    return campana.porcentaje()
 
 
 logger.info("AGENTE_IA=%s%s", agente_ia_modo(),
-            " (todavía responde la v1: el agente corre en sombra)" if agente_ia_modo() in ("campana", "on") else "")
+            f" (el agente responde a los leads de campaña; porcentaje={_agente_ia_porcentaje():g})"
+            if agente_atiende_campanas() else "")
 ASSISTANT_NAME = os.getenv("ASSISTANT_NAME", "Cecilia")
 COMMERCIAL_BRAND = os.getenv("COMMERCIAL_BRAND", "CREENZIA Inversiones")
 PRIVACY_URL = os.getenv("PRIVACY_URL", "https://creenzia-crm.onrender.com/privacidad")
@@ -1630,6 +1642,24 @@ class InventoryStore:
         response.raise_for_status()
         return bool(response.json())
 
+    def unit_for_ad(self, source_id):
+        """La referencia de la unidad que muestra el anuncio de Meta (crm_ad_units, sql/agente_campana.sql), o None.
+
+        Es la vía más segura: no depende del texto del anuncio. Si la tabla aún no existe o no responde, None y se
+        reconoce la unidad por el texto, como hasta ahora."""
+        if not source_id:
+            return None
+        try:
+            response = requests.get(f"{self.url}/rest/v1/crm_ad_units", headers=self.headers, timeout=10,
+                                    params={"select": "public_reference", "source_id": f"eq.{source_id}",
+                                            "active": "eq.true"})
+            response.raise_for_status()
+            rows = response.json()
+        except (requests.RequestException, ValueError):
+            logger.warning("Ad unit table unavailable; matching the ad by its text")
+            return None
+        return rows[0].get("public_reference") if rows and isinstance(rows[0], dict) else None
+
     def ad_facts(self, reference):
         """Textos de los anuncios activos de la unidad (inventory_ad_facts), aprobados por ARENZ."""
         response = requests.get(f"{self.url}/rest/v1/inventory_ad_facts", headers=self.headers, timeout=10,
@@ -2386,11 +2416,16 @@ def handoff_reply(handoff):
             "Solicitud de asesor registrada.")
 
 
+# The default of commit_consistent_turn and notify_advisor_of_handoff: the v1 rules decide the escalation.
+HANDOFF_FROM_RULES = "rules"
+
+
 def _handoff_payload(phone, handoff, search_id, criteria):
     """Shape the row exactly as the handoff_requests constraints require."""
     consent = handoff["request_type"] == "callback"
+    snapshot = {**(criteria or {}), **({"detalle": handoff["detalle"]} if handoff.get("detalle") else {})}
     return {"phone": phone, "search_id": search_id, "request_type": handoff["request_type"],
-            "criteria_snapshot": criteria or {}, "property_reference": handoff["property_reference"],
+            "criteria_snapshot": snapshot, "property_reference": handoff["property_reference"],
             "contact_preference": "phone_call" if consent else None, "callback_consent": consent}
 
 
@@ -2842,11 +2877,13 @@ def _inventory_trace(criteria, matches, cutoff):
             "rules_version": "p1", "result_status": state, "eligible_count": len(matches or [])}
 
 
-def commit_consistent_turn(memory, claim_token, sender, message_id, inbound, outbound, observation, criteria, stage, summary, previous, search_state, inventory_matches=None, inventory_cutoff=None, raw_inbound=None):
+def commit_consistent_turn(memory, claim_token, sender, message_id, inbound, outbound, observation, criteria, stage, summary, previous, search_state, inventory_matches=None, inventory_cutoff=None, raw_inbound=None, handoff=HANDOFF_FROM_RULES):
     """Prepare data only; the database RPC commits every durable consequence together.
 
     `inbound` is the normalized text the rules decided on; the history and the lead keep `raw_inbound`, what the
     client actually typed ("ok gracias" was saved as "Sí", and the advisor read "Último mensaje: Sí").
+    `handoff`: by default the v1 rules recompute it; a turn of the agent (agente/campana.py) passes the request it
+    registered (visit or advisor), or None.
     """
     typed = raw_inbound or inbound
     observation = sanitize_new_search_observation(observation, inbound)
@@ -2880,6 +2917,11 @@ def commit_consistent_turn(memory, claim_token, sender, message_id, inbound, out
         prior_state.get("campaign") if isinstance(prior_state, dict) else None)
     if isinstance(campaign, dict) and campaign.get("step") != "done":
         session_state["campaign"] = campaign
+    # La memoria del agente IA (agente/memoria.py) sobrevive a los turnos que responde la v1 (respaldo).
+    agent_memory = search_state["agente"] if "agente" in search_state else (
+        prior_state.get("agente") if isinstance(prior_state, dict) else None)
+    if isinstance(agent_memory, dict):
+        session_state["agente"] = agent_memory
     turns = (recent_conversation_turns(previous) + [{"direction": "user", "content": inbound},
                                                     {"direction": "assistant", "content": outbound}])[-4:]
     if not active_id:
@@ -2904,7 +2946,8 @@ def commit_consistent_turn(memory, claim_token, sender, message_id, inbound, out
                                            for index, item in enumerate(inventory_matches, 1)]
     # The escalation is recomputed from the same deterministic inputs that chose the
     # reply, so the promise made to the client and the routed request cannot diverge.
-    handoff = detected_handoff(previous, observation, inbound, inventory_matches) if stage == "handoff" else None
+    if handoff == HANDOFF_FROM_RULES:
+        handoff = detected_handoff(previous, observation, inbound, inventory_matches) if stage == "handoff" else None
     if handoff:
         payload["p_handoff"] = _handoff_payload(sender, handoff, active_id, criteria)
     return memory.commit_work(payload)
@@ -3245,12 +3288,15 @@ def advisor_unit(reference, inventory_matches=None):
         return None
 
 
-def notify_advisor_of_handoff(sender, stage, previous, observation, text, criteria, inventory_matches=None, turn_state=None, summary=None, raw_text=None):
-    """After the client has their reply, tell the advisor (nota CRM ARENZ). Best effort; never raises."""
+def notify_advisor_of_handoff(sender, stage, previous, observation, text, criteria, inventory_matches=None, turn_state=None, summary=None, raw_text=None, handoff=HANDOFF_FROM_RULES):
+    """After the client has their reply, tell the advisor (nota CRM ARENZ). Best effort; never raises.
+
+    `handoff` is the request committed in this turn (a turn of the agent passes it); by default the rules recompute it."""
     if stage != "handoff":
         return 0
     try:
-        handoff = detected_handoff(previous, sanitize_new_search_observation(observation, text), text, inventory_matches)
+        if handoff == HANDOFF_FROM_RULES:
+            handoff = detected_handoff(previous, sanitize_new_search_observation(observation, text), text, inventory_matches)
         name = (turn_state or {}).get("customer_name") or customer_name(previous)
         broker = BROKER_SUMMARY in (summary or "") or broker_terms_told(previous)
         reference = (handoff or {}).get("property_reference") or ((criteria or {}).get("price_offer") or {}).get("reference")
@@ -4014,6 +4060,14 @@ def ad_unit_row(store, referral):
     """
     if not store or not isinstance(referral, dict) or not referral.get("source_id"):
         return None
+    # Primero la tabla anuncio→unidad (crm_ad_units), que no depende del texto del anuncio.
+    try:
+        reference = store.unit_for_ad(referral["source_id"])
+        row = store.unit_row(reference) if isinstance(reference, str) and reference else None
+    except (requests.RequestException, ValueError, AttributeError, TypeError):
+        row = None
+    if isinstance(row, dict) and row.get("public_reference") and row.get("lifecycle_state") in (None, "active_confirmed"):
+        return row
     ad = " ".join(str(referral.get(key) or "") for key in ("headline", "body"))
     return unit_from_ad_text(store, ad)
 
@@ -4210,11 +4264,10 @@ def campaign_result(previous, text, observation, reference, step, reply, stage, 
             "summary": summary, "plan": plan, "inventory_matches": None, "inventory_cutoff": None}
 
 
-def campaign_start(sender, previous, text, observation, store, row):
-    """Primer mensaje del lead de campaña: saludo y nombre (o la ficha si ya se conoce el nombre)."""
-    reference = row["public_reference"]
+def campaign_search(previous, text, observation, row):
+    """La búsqueda nueva con los datos de la unidad del anuncio: (sesión con esa búsqueda activa, observación)."""
     criteria = {"operation": row.get("operation") or "compra", "property_type": row.get("property_type") or "departamento",
-                "districts": [row["district"]], "bedrooms": row.get("bedrooms")}
+                "districts": [row["district"]] if row.get("district") else [], "bedrooms": row.get("bedrooms")}
     observation = {**(observation or {}), "intent": "new_search", "slot_updates": {**criteria}, "criteria_actions": [],
                    "criteria_change": True, "handoff": False}
     turn_state, _ = search_state_for_turn(previous, observation, text)
@@ -4223,7 +4276,13 @@ def campaign_start(sender, previous, text, observation, store, row):
         searches[turn_state["active_search_id"]] = {**searches[turn_state["active_search_id"]],
                                                     "criteria": {k: v for k, v in criteria.items() if v}}
         turn_state = {**turn_state, "searches": searches}
-    previous_now = {**(previous or {}), "state": turn_state}
+    return {**(previous or {}), "state": turn_state}, observation
+
+
+def campaign_start(sender, previous, text, observation, store, row):
+    """Primer mensaje del lead de campaña: saludo y nombre (o la ficha si ya se conoce el nombre)."""
+    reference = row["public_reference"]
+    previous_now, observation = campaign_search(previous, text, observation, row)
     name = customer_name(previous)
     if name:
         return campaign_ficha(sender, previous_now, text, observation, store, reference, name)
@@ -5221,6 +5280,173 @@ def iter_incoming_messages(data):
     return [message for entry in data.get("entry", []) for change in entry.get("changes", []) for message in change.get("value", {}).get("messages", []) if message.get("type") == "text" and message.get("from") and message.get("text", {}).get("body")]
 
 
+# ---------------------------------------------------------------- AGENTE_IA=campana (agente/campana.py)
+# Las fichas del agente las escribe el código, una vez por unidad y proceso (se regeneran si cambian los datos).
+AGENT_FICHAS = {}
+# Si el agente no terminó a los AGENT_HEDGE_SECONDS, la v1 prepara su observación en paralelo: si el agente cae a la v1
+# (por tiempo, a los 20 s), la v1 responde sin sumar sus propios segundos y el turno cabe en los 30 s de gunicorn. Así
+# la llamada a OpenAI de la v1 solo se paga en los turnos lentos.
+AGENT_HEDGE_SECONDS = 8.0
+AGENT_TURN_SECONDS = 23.0   # tope del hilo del agente (bucle.LIMITE_SEGUNDOS + margen); pasado, responde la v1
+AGENT_HISTORY_LIMIT = 14
+
+
+def crm_lead_name(memory, phone):
+    """{full_name, full_name_source} del lead en el CRM, o None. Un nombre cargado a mano por un asesor manda."""
+    try:
+        response = requests.get(f"{memory.url}/rest/v1/crm_leads", headers=memory.headers, timeout=5,
+                                params={"select": "full_name,full_name_source", "phone": f"eq.{phone}"})
+        response.raise_for_status()
+        rows = response.json()
+    except (requests.RequestException, ValueError, AttributeError, TypeError) as error:
+        logger.warning("CRM lead name unavailable: category=%s", type(error).__name__)
+        return None
+    return rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else None
+
+
+def agent_history(memory, phone, limit=AGENT_HISTORY_LIMIT):
+    """Los últimos mensajes de la conversación (conversation_messages), más antiguos primero; None si no se pueden leer
+    (sin historial el agente no atiende: se presentaría de nuevo)."""
+    try:
+        response = requests.get(f"{memory.url}/rest/v1/conversation_messages", headers=memory.headers, timeout=5,
+                                params={"select": "direction,content,created_at", "phone": f"eq.{phone}",
+                                        "order": "created_at.desc", "limit": str(limit)})
+        response.raise_for_status()
+        rows = response.json()
+    except (requests.RequestException, ValueError, AttributeError, TypeError) as error:
+        logger.warning("Agent history unavailable: category=%s", type(error).__name__)
+        return None
+    return list(reversed(rows)) if isinstance(rows, list) else None
+
+
+def agent_campaign_reference(sender, previous, text, referral, store):
+    """La unidad de campaña por la que el agente IA atiende este turno, o None: responde la v1.
+
+    Con AGENTE_IA=campana (y on, hasta la fase 6): el teléfono cae en el grupo del A/B (AGENTE_IA_PORCENTAJE) y el
+    lead escribe por una unidad con campaña activa (crm_ad_campaigns): la que ya atiende el agente, la del guion de la
+    v1, o la del anuncio de este mensaje (crm_ad_units y, si no, el texto del anuncio, como la v1)."""
+    if not agente_atiende_campanas() or not store:
+        return None
+    from agente import campana
+    if not campana.en_el_grupo(sender, campana.porcentaje()):
+        return None
+    state = previous.get("state") if isinstance(previous, dict) else None
+    agent_memory = state.get("agente") if isinstance(state, dict) else None
+    known = [agent_memory.get("campana") if isinstance(agent_memory, dict) else None,
+             (campaign_state(previous) or {}).get("ref")]
+    for reference in dict.fromkeys(r for r in known if isinstance(r, str) and r):
+        if campaign_is_active(store, reference):
+            return reference
+    row = ad_unit_row(store, referral)
+    if not row:
+        ad_text = ad_arrival_text(previous, text, None)
+        row = ad_unit_from_text(store, ad_text) if ad_text else None
+    reference = (row or {}).get("public_reference") if isinstance(row, dict) else None
+    return reference if reference and campaign_is_active(store, reference) else None
+
+
+def run_agent_with_hedge(work, hedge):
+    """(resultado del agente o None, observación de la v1 o None).
+
+    El agente corre en un hilo. Si a los AGENT_HEDGE_SECONDS no terminó, `hedge` (la observación de la v1) corre en
+    paralelo. Un error del agente o un hilo que pasa AGENT_TURN_SECONDS dan None: responde la v1. El hilo no escribe
+    nada: las escrituras del agente solo se confirman en el commit del webhook."""
+    box = {}
+
+    def target():
+        try:
+            box["result"] = work()
+        except Exception as error:  # noqa: BLE001 — un fallo del agente nunca deja al cliente sin respuesta
+            box["error"] = error
+
+    started = time.monotonic()
+    thread = threading.Thread(target=target, name="agente-turno", daemon=True)
+    thread.start()
+    thread.join(AGENT_HEDGE_SECONDS)
+    observation = hedge() if thread.is_alive() else None
+    thread.join(max(0.0, AGENT_TURN_SECONDS - (time.monotonic() - started)))
+    if thread.is_alive():
+        logger.warning("Agent turn exceeded %ss; the v1 answers", AGENT_TURN_SECONDS)
+        return None, observation
+    if "error" in box:
+        logger.warning("Agent turn failed: category=%s; the v1 answers", type(box["error"]).__name__)
+        return None, observation
+    return box.get("result"), observation
+
+
+def agent_turn_plan(previous, text, raw_text, store, reference, result):
+    """El turno del agente en la forma de plan_turn, con la solicitud de asesor ya decidida (turn["handoff"])."""
+    from agente import campana
+    from agente.memoria import paso_v1
+    state_after = result.estado if isinstance(result.estado, dict) else {}
+    agent_memory = state_after.get("agente") if isinstance(state_after.get("agente"), dict) else {}
+    campaign_ref = agent_memory.get("campana") or reference
+    focus = agent_memory.get("unidad_en_foco") or campaign_ref
+    handoff = campana.derivacion(result.escrituras, raw_text or text)
+    stage = campana.etapa(agent_memory, handoff, (previous or {}).get("stage") if isinstance(previous, dict) else None)
+    observation = {"intent": "agente", "slot_updates": {}, "criteria_actions": [], "criteria_change": False,
+                   "handoff": bool(handoff), "agente": campana.traza(result)}
+    prior_state = (previous or {}).get("state") if isinstance(previous, dict) else None
+    prior_memory = prior_state.get("agente") if isinstance(prior_state, dict) else None
+    known = (isinstance(prior_memory, dict) and prior_memory.get("campana") == campaign_ref) or \
+        (campaign_state(previous) or {}).get("ref") == campaign_ref
+    previous_now = previous
+    if not known or not active_search_id(previous or {}):
+        # Primer turno por esta campaña: la búsqueda con los datos de la unidad, como campaign_start de la v1.
+        try:
+            row = store.unit_row(campaign_ref)
+        except (requests.RequestException, ValueError, AttributeError, TypeError):
+            row = None
+        previous_now, _ = campaign_search(previous, text, None, row if isinstance(row, dict) else {})
+    updates = campana.criterios(agent_memory, conversation_state(previous_now))
+    marker = photo_reference_marker(focus) if focus and stage in ("property_detail", "handoff") else ""
+    plan = campana.plan(result, marker)
+    extra = {"agente": agent_memory}
+    if state_after.get("customer_name"):
+        extra["customer_name"] = state_after["customer_name"]
+    turn = campaign_result(previous_now, text, observation, campaign_ref, paso_v1(agent_memory), plan["text"], stage,
+                           campana.resumen(campaign_ref, result.escrituras, handoff), updates, plan=plan, **extra)
+    return {**turn, "handoff": handoff}
+
+
+def agent_campaign_turn(memory, sender, previous, text, raw_text, referral, store, reference, hedge):
+    """El turno del agente IA para un lead de campaña: (turno, traza, observación de la v1).
+
+    turno: en la forma de plan_turn, o None si responde la v1 (sin modelo, error, tiempo, guardas, sin historial o un
+    fallo al armarlo). traza: lo que se guarda del agente con el mensaje (agente/campana.traza). La observación de la
+    v1 viene si se preparó en paralelo (run_agent_with_hedge)."""
+    from agente import bucle, campana, modelos as agent_models
+    from agente.ficha import Fichas
+    principal, backup = agent_models.desde_entorno()
+    if principal is None and backup is None:
+        return None, {"origen": "v1", "motivo": bucle.SIN_MODELO}, None
+    history = agent_history(memory, sender)
+    if history is None:
+        return None, {"origen": "v1", "motivo": "sin_historial"}, None
+    state = copy.deepcopy(previous.get("state")) if isinstance(previous, dict) and isinstance(previous.get("state"), dict) else {}
+    if not isinstance(state.get("agente"), dict) and not campaign_state(previous):
+        # El lead llega por el anuncio: la unidad de la campaña es la unidad en foco desde el primer mensaje.
+        state["campaign"] = {"ref": reference, "step": "name"}
+    lead = crm_lead_name(memory, sender)
+    inventory = campana.InventarioDelCliente(store, sender)
+
+    def work():
+        return bucle.atender(principal, inventory, state, raw_text or text, history, lead, referral, backup,
+                             nombre_valido=bare_name, fichas=Fichas(inventory, AGENT_FICHAS))
+
+    result, observation = run_agent_with_hedge(work, hedge)
+    if result is None:
+        return None, {"origen": "v1", "motivo": "fallo_del_agente"}, observation
+    trace = campana.traza(result)
+    if result.origen != "agente":
+        return None, trace, observation
+    try:
+        return agent_turn_plan(previous, text, raw_text, store, reference, result), trace, observation
+    except Exception as error:  # noqa: BLE001 — sin turno armado responde la v1; nada se escribió todavía
+        logger.warning("Agent turn could not be adapted: category=%s; the v1 answers", type(error).__name__)
+        return None, {**trace, "origen": "v1", "motivo": "adaptacion"}, observation
+
+
 def enqueue_agent_shadow(memory, message_id, sender, raw_text, previous, referral, plan):
     """Deja una copia del turno para el agente en sombra (agente/sombra.py): el mensaje del cliente, la sesión antes
     del turno y lo que respondió la v1. Va después del envío y nunca frena ni rompe la respuesta de la v1."""
@@ -5314,9 +5540,26 @@ def receive_webhook():
             timings["session_read_ms"] = round((time.monotonic() - started_at) * 1000)
             # Clients type fast, with typos and slang; every rule below reads the cleaned message.
             text = resume_answer_as_command(previous, normalize_client_text(text))
-            observation = observe_conversation(sender, text, fallback, timings, previous, True, raw_text=raw_text)
             inventory_store = get_inventory_store()
-            turn = plan_turn(sender, previous, text, observation, fallback, inventory_store, referral=message.get("referral"))
+            referral = message.get("referral")
+            turn, agent_trace, observation = None, None, None
+            # AGENTE_IA=campana: el agente IA atiende a los leads de las campañas activas; si cae a la v1, responde la v1.
+            agent_reference = agent_campaign_reference(sender, previous, text, referral, inventory_store) if memory else None
+            if agent_reference:
+                started_at = time.monotonic()
+                turn, agent_trace, observation = agent_campaign_turn(
+                    memory, sender, previous, text, raw_text, referral, inventory_store, agent_reference,
+                    hedge=lambda: observe_conversation(sender, text, fallback, timings, previous, True, raw_text=raw_text))
+                timings["agent_ms"] = round((time.monotonic() - started_at) * 1000)
+            if turn is None:
+                if observation is None:
+                    observation = observe_conversation(sender, text, fallback, timings, previous, True, raw_text=raw_text)
+                turn = plan_turn(sender, previous, text, observation, fallback, inventory_store, referral=referral)
+                if agent_trace and isinstance(turn["observation"], dict):
+                    # Por qué respondió la v1 en un turno del agente (métricas de respaldo, sql/agente_campana.sql).
+                    turn = {**turn, "observation": {**turn["observation"], "_agente": agent_trace}}
+            # Un turno del agente trae la solicitud de asesor que registró; en la v1 la recalculan las reglas.
+            handoff_choice = {"handoff": turn["handoff"]} if "handoff" in turn else {}
             effective_observation, turn_state, criteria, stage, summary, plan = (
                 turn["observation"], turn["search_state"], turn["criteria"], turn["stage"], turn["summary"], turn["plan"])
             if isinstance(effective_observation, dict) and openai_usage():
@@ -5326,7 +5569,7 @@ def receive_webhook():
             started_at = time.monotonic()
             if memory:
                 # All mandatory internal state commits before attempting Meta.
-                commit_consistent_turn(memory, claim_token, sender, message_id, text, reply, effective_observation, criteria, stage, summary, previous, turn_state, inventory_matches, inventory_cutoff, raw_inbound=raw_text)
+                commit_consistent_turn(memory, claim_token, sender, message_id, text, reply, effective_observation, criteria, stage, summary, previous, turn_state, inventory_matches, inventory_cutoff, raw_inbound=raw_text, **handoff_choice)
             else:
                 persist_conversation_turn(sender, message_id, text, reply, effective_observation, criteria, stage, summary, previous, timings, turn_state)
                 profile_session = {**user_sessions.get(sender, {})}
@@ -5350,12 +5593,12 @@ def receive_webhook():
                 logger.warning("WhatsApp delivery failed after internal commit: category=%s", type(error).__name__)
             # The handoff is already committed; the notice to the advisor comes last so it
             # can never delay or break the client's reply.
-            notify_advisor_of_handoff(sender, stage, previous, effective_observation, text, criteria, inventory_matches, turn_state, summary, raw_text=raw_text)
+            notify_advisor_of_handoff(sender, stage, previous, effective_observation, text, criteria, inventory_matches, turn_state, summary, raw_text=raw_text, **handoff_choice)
             timings["graph_ms"] = round((time.monotonic() - started_at) * 1000)
             timings["total_ms"] = round((time.monotonic() - webhook_started_at) * 1000)
             logger.info("Webhook timing: dedupe_ms=%s session_read_ms=%s context_ms=%s openai_ms=%s session_write_ms=%s messages_write_ms=%s lead_write_ms=%s graph_ms=%s total_ms=%s", timings.get("dedupe_ms"), timings.get("session_read_ms"), timings.get("context_ms"), timings.get("openai_ms"), timings.get("session_write_ms"), timings.get("messages_write_ms"), timings.get("lead_write_ms"), timings.get("graph_ms"), timings.get("total_ms"))
-            # Con AGENTE_IA distinto de off, el agente atiende este mismo turno aparte (sombra), sin enviar nada.
-            enqueue_agent_shadow(memory, message_id, sender, raw_text, previous, message.get("referral"), plan)
+            # Con AGENTE_IA=sombra, el agente atiende este mismo turno aparte, sin enviar nada.
+            enqueue_agent_shadow(memory, message_id, sender, raw_text, previous, referral, plan)
             processed += 1
         return jsonify({"status":"received" if processed else "duplicate", "processed":processed}), 200
     except (requests.RequestException, RuntimeError, sqlite3.Error):

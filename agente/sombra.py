@@ -14,7 +14,7 @@ La sombra:
   - procesa los turnos de un mismo teléfono en orden (la memoria avanza turno a turno) y como mucho 3 intentos por
     turno; un error de la sombra nunca llega al cliente ni a la v1.
 
-AGENTE_IA=campana y AGENTE_IA=on son las fases 5 y 6. Hasta entonces el webhook los trata como sombra: la v1 responde.
+Con AGENTE_IA=campana u on la sombra no corre: el agente responde de verdad a los leads de campaña (agente/campana.py).
 """
 import copy
 import logging

@@ -176,6 +176,14 @@ class G3PromesasTest(unittest.TestCase):
         e = Escenario("En 3 meses")
         self.assertIn("G3", codigos(e.revisar("Perfecto, anoté tu plazo 😊")))
 
+    def test_registrar_la_solicitud_es_derivar_no_anotar_un_dato(self):
+        """Fase 5: "Registré tu solicitud" tras derivar_a_asesor caía a la v1 porque G3 lo leía como un dato anotado."""
+        e = Escenario("Prefiero que me llamen")
+        self.assertIn("G3", codigos(e.revisar("Listo, registré tu solicitud 😊")))
+        e.llamar("derivar_a_asesor", tipo="llamada", motivo="Pide que lo llamen")
+        self.assertEqual(e.revisar("Listo 😊 Registré tu solicitud: un asesor de CREENZIA Inversiones se comunicará "
+                                   "contigo."), [])
+
 
 class G4DatosInternosTest(unittest.TestCase):
     def test_nada_interno_de_la_tarjeta(self):
@@ -365,7 +373,7 @@ class InstruccionesTest(unittest.TestCase):
                 self.assertLessEqual(guardas._numero_de_preguntas(mensaje), 1)
 
     def test_contexto_del_turno(self):
-        mem = memoria.cargar({"customer_name": "Ana", "campaign": {"ref": REF, "step": "timeline"}})
+        mem = memoria.cargar({"customer_name": "Ana", "campaign": {"ref": REF, "step": "fit"}})
         e = Escenario("hola")
         unidad, ficha = bucle._precargar(Herramientas(e.inventario, mem, ["hola"]), mem)
         texto = instrucciones.contexto(mem, unidad, ficha, False, "¿Tiene cochera?")

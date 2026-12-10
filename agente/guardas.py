@@ -321,7 +321,10 @@ PROMESA_DE_FICHA = re.compile(
     r"del?\s+(?:departamento|depa|inmueble))|\baqu[ií]\s+(?:tienes|va|te\s+dejo)\s+la\s+(?:ficha|informaci[oó]n)",
     re.IGNORECASE)
 PROMESA_DE_DATO = re.compile(r"\banot[eé]\b|\blo tengo anotado\b|\b(?:dej[eé]|guard[eé])\s+(?:anotad|registrad)|"
-                             r"\bregistr[eé]\s+(?:tu|que)\b(?!\s+(?:solicitud\s+de\s+)?visita)", re.IGNORECASE)
+                             r"\bregistr[eé]\s+(?:tu|que)\b(?!\s+(?:visita|solicitud|pedido)\b)", re.IGNORECASE)
+# "Registré tu solicitud" es una derivación o una visita, no un dato del lead (fase 5: la llamada pedida por el cliente
+# caía a la v1 porque G3 la leía como "anoté un dato").
+PROMESA_DE_SOLICITUD = re.compile(r"\bregistr[eé]\s+(?:tu|la|su)\s+(?:solicitud|pedido)\b", re.IGNORECASE)
 
 
 def g3_promesas(revision):
@@ -336,7 +339,7 @@ def g3_promesas(revision):
                                   "registrar_visita (si el cliente la aceptó) o no lo digas"))
     asesor = (_ok(registro, "derivar_a_asesor") or _ok(registro, "registrar_visita")
               or bool(antes.get("pendientes_asesor")))
-    if PROMESA_DE_ASESOR.search(texto) and not asesor:
+    if (PROMESA_DE_ASESOR.search(texto) or PROMESA_DE_SOLICITUD.search(texto)) and not asesor:
         fallos.append(Fallo("G3", "dices que un asesor contactará al cliente o que lo consultas, pero no llamaste a "
                                   "derivar_a_asesor: llámala o no lo prometas"))
     if PROMESA_DE_FOTOS.search(texto) and not (_acciones(acciones, "enviar_fotos") or _acciones(acciones, "enviar_ficha")):

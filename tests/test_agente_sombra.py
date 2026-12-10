@@ -43,7 +43,8 @@ class InterruptorTest(unittest.TestCase):
                 if valor is not None:
                     os.environ["AGENTE_IA"] = valor
                 self.assertEqual(app.agente_ia_modo(), esperado)
-                self.assertEqual(app.agente_en_sombra(), esperado != "off")
+                self.assertEqual(app.agente_en_sombra(), esperado == "sombra")
+                self.assertEqual(app.agente_atiende_campanas(), esperado in ("campana", "on"))
 
 
 # =============================================================================== webhook
@@ -92,18 +93,30 @@ class WebhookTest(unittest.TestCase):
                 self.assertEqual(graph.call_args[0][0]["text"]["body"], app.CLOSING_THANKS_REPLY)
                 self.assertEqual(encolados, [])
 
-    def test_sombra_campana_y_on_responde_la_v1_igual_y_el_turno_se_encola(self):
+    def test_sombra_responde_la_v1_igual_y_el_turno_se_encola(self):
         _, graph_off, _, memoria_off, _ = self.turno("off")
-        for modo in ("sombra", "campana", "on"):
+        respuesta, graph, encolados, memoria, orden = self.turno("sombra")
+        self.assertEqual(respuesta.get_json(), {"status": "received", "processed": 1})
+        self.assertEqual(graph.call_args_list, graph_off.call_args_list)
+        commit, commit_off = memoria.commit_work.call_args[0][0], memoria_off.commit_work.call_args[0][0]
+        for parte in ("p_session", "p_inbound", "p_outbound", "p_search"):
+            self.assertEqual(commit[parte], commit_off[parte], parte)
+        self.assertEqual(len(encolados), 1)
+        self.assertLess(orden.index("envio"), orden.index("agente_sombra_encolar"))
+
+    def test_campana_y_on_no_encolan_y_un_lead_sin_campana_lo_atiende_la_v1(self):
+        """Desde la fase 5, campana y on ya no son sombra: el agente responde a los leads de campaña
+        (tests/test_agente_campana.py) y el resto, la v1, igual que con off."""
+        _, graph_off, _, memoria_off, _ = self.turno("off")
+        for modo in ("campana", "on"):
             with self.subTest(modo=modo):
-                respuesta, graph, encolados, memoria, orden = self.turno(modo)
+                respuesta, graph, encolados, memoria, _ = self.turno(modo)
                 self.assertEqual(respuesta.get_json(), {"status": "received", "processed": 1})
                 self.assertEqual(graph.call_args_list, graph_off.call_args_list)
                 commit, commit_off = memoria.commit_work.call_args[0][0], memoria_off.commit_work.call_args[0][0]
                 for parte in ("p_session", "p_inbound", "p_outbound", "p_search"):
                     self.assertEqual(commit[parte], commit_off[parte], parte)
-                self.assertEqual(len(encolados), 1)
-                self.assertLess(orden.index("envio"), orden.index("agente_sombra_encolar"))
+                self.assertEqual(encolados, [])
 
     def test_la_copia_del_turno(self):
         _, _, encolados, memoria, _ = self.turno("sombra")
@@ -374,7 +387,8 @@ class TareaTest(unittest.TestCase):
         self.assertFalse(inicio.called)
 
     def test_apagado(self):
-        for modo in (None, "off", "algo"):
+        # campana y on: el agente responde en el webhook; la sombra no corre.
+        for modo in (None, "off", "algo", "campana", "on"):
             with self.subTest(modo=modo):
                 respuesta, inicio = self.llamar(modo)
                 self.assertEqual((respuesta.status_code, respuesta.get_json()), (200, {"status": "off"}))
@@ -388,15 +402,13 @@ class TareaTest(unittest.TestCase):
         self.assertFalse(inicio.called)
 
     def test_lanza_la_vuelta_en_segundo_plano(self):
-        for modo in ("sombra", "campana", "on"):
-            with self.subTest(modo=modo):
-                respuesta, inicio = self.llamar(modo, claves={"ANTHROPIC_API_KEY": "k", "AGENTE_MODELO_RESPALDO": ""})
-                self.assertEqual((respuesta.status_code, respuesta.get_json()), (202, {"status": "started"}))
-                store, inventario, (principal, respaldo) = inicio.call_args.args
-                self.assertIsInstance(store, sombra.Store)
-                self.assertIsInstance(principal, modelos.Anthropic)
-                self.assertIsNone(respaldo)
-                self.assertIs(inicio.call_args.kwargs["nombre_valido"], app.bare_name)
+        respuesta, inicio = self.llamar("sombra", claves={"ANTHROPIC_API_KEY": "k", "AGENTE_MODELO_RESPALDO": ""})
+        self.assertEqual((respuesta.status_code, respuesta.get_json()), (202, {"status": "started"}))
+        store, inventario, (principal, respaldo) = inicio.call_args.args
+        self.assertIsInstance(store, sombra.Store)
+        self.assertIsInstance(principal, modelos.Anthropic)
+        self.assertIsNone(respaldo)
+        self.assertIs(inicio.call_args.kwargs["nombre_valido"], app.bare_name)
         respuesta, inicio = self.llamar(claves={"ANTHROPIC_API_KEY": "k"}, iniciar=False)
         self.assertEqual((respuesta.status_code, respuesta.get_json()), (202, {"status": "already_running"}))
         principal, respaldo = inicio.call_args.args[2]

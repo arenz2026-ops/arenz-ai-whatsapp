@@ -111,6 +111,9 @@ def advisor_text(client_phone, handoff, criteria, last_message, name=None, broke
         lines.append(f"Inmueble: {details['label'] if details else handoff['property_reference']}")
         if details and details.get("address"):
             lines.append(f"Dirección: {details['address']}")
+    if handoff.get("detalle"):
+        # La preferencia de visita o el motivo de la derivación, cuando la registró el agente IA (agente/campana.py).
+        lines.append(f"Detalle: {str(handoff['detalle']).strip()[:300]}")
     if last_message:
         lines.append(f"Último mensaje: “{last_message.strip()[:300]}”")
     lines += ["", f"Situación actual: {situation}", f"Próxima acción: {next_step}", "Canal: WhatsApp.",

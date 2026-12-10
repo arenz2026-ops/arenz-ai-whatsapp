@@ -8,6 +8,8 @@ turno vuelve a la v1 (respaldo por error o por tiempo), la v1 no repita pregunta
 """
 import copy
 
+from agente.escritura import normalizar
+
 VERSION = 1
 LIMITE_HISTORIAL = 12
 # Pasos del guion de campaña de la v1 (app.campaign_turn), en orden.
@@ -64,10 +66,38 @@ def cargar(estado, lead_crm=None):
         campana = estado.get("campaign")
         if isinstance(campana, dict) and campana.get("ref"):
             memoria["campana"] = memoria["unidad_en_foco"] = campana["ref"]
+            _sembrar_guion(memoria, campana.get("step"), _criterios_v1(estado))
     if isinstance(lead_crm, dict) and lead_crm.get("full_name_source") == "manual" and lead_crm.get("full_name"):
         nombre = str(lead_crm["full_name"]).strip()
         memoria["lead"]["nombre"] = {"valor": nombre, "texto": nombre, "cita": None, "fuente": "manual"}
     return memoria
+
+
+def _criterios_v1(estado):
+    """Los criterios de la búsqueda activa de la v1 (app.conversation_state), o {}."""
+    busquedas = estado.get("searches") if isinstance(estado.get("searches"), dict) else {}
+    busqueda = busquedas.get(estado.get("active_search_id"))
+    criterios = busqueda.get("criteria") if isinstance(busqueda, dict) else None
+    return criterios if isinstance(criterios, dict) else {}
+
+
+def _de_la_v1(valor, texto=None):
+    return {"valor": valor, "texto": texto or valor, "cita": None, "fuente": "v1"}
+
+
+def _sembrar_guion(memoria, paso, criterios):
+    """Un lead a mitad del guion de la v1 (p. ej. al encender AGENTE_IA=campana): lo que ya respondió no se vuelve a
+    preguntar. El encaje se da por sí pasado el paso fit; plazo y forma de pago, de los criterios que guardó la v1."""
+    lead = memoria["lead"]
+    if paso in ("timeline", "payment", "after"):
+        lead["se_adapta"] = _de_la_v1("si")
+    plazo = criterios.get("purchase_timeline")
+    if isinstance(plazo, str) and plazo.strip():
+        lead["plazo"] = _de_la_v1(normalizar("plazo", plazo) or plazo.strip()[:80], plazo.strip()[:80])
+    pago = {"contado": "contado", "credito": "credito_hipotecario", "mixto": "mixto",
+            "por_definir": "por_definir"}.get(criterios.get("payment_method"))
+    if pago:
+        lead["forma_pago"] = _de_la_v1(pago)
 
 
 def historial(filas, limite=LIMITE_HISTORIAL):
