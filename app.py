@@ -2020,7 +2020,7 @@ def unit_question_reply(previous, item, user_text, observation):
             "constructora, desarrolladora, contactos ni teléfonos. Si el dato no está, dilo y ofrece que un asesor lo confirme. "
             "Termina con una pregunta breve para continuar.",
             f"Pregunta: {user_text}\nDatos de la unidad: {unit_facts(item)}\nTarjeta del proyecto:\n{card}", 400)
-        if brief and brief.strip() != last_assistant_message(previous).strip():
+        if brief and brief.strip() != last_assistant_message(previous).strip() and not LEGAL_CLAIM.search(brief):
             return brief
     if LOCATION_WORDS.search(user_text or ""):
         extra = public.get("public_location_reference") or public.get("zone")
@@ -2086,6 +2086,23 @@ def with_notice(text, item):
 BUILDING_DATA_HEADER = re.compile(r"🔍\W*DATOS DEL? EDIFICIO", re.IGNORECASE)
 
 
+# 31/10: la ficha que redacta la IA afirmó "📃 Documentos en regla y listo para mudarse" (línea de la tarjeta de un
+# inmueble) a dos clientes. La situación legal nunca se afirma: la confirma un asesor con la partida registral, y el
+# aviso de carga lo escribe el sistema (CHARGE_NOTICE). Ninguna línea legal de la tarjeta llega a la IA, y ninguna
+# respuesta de la IA que afirme algo legal llega al cliente.
+LEGAL_CARD_LINE = re.compile(
+    r"embargo|hipoteca(?!ri)|grav[aá]men|\bcargas?\b|partida|registral|sunarp|independiz|saneamiento|sanead[oa]|"
+    r"en regla|t[ií]tulo de propiedad|\bpapeles\b|documentos?\s+(?:en|al)\s|libre de|situaci[oó]n legal|legalmente",
+    re.IGNORECASE)
+LEGAL_CLAIM = re.compile(
+    r"libre de (?:hipotecas?|cargas?|grav[aá]men(?:es)?|deudas?|embargos?)|"
+    r"\bsin (?:ninguna )?(?:hipotecas?|cargas?|grav[aá]men(?:es)?|deudas?|embargos?|problemas legales)\b|"
+    r"\bsanead[oa]s?\b|\ben regla\b|\bpapeles (?:en orden|al d[ií]a|completos)\b|"
+    r"\bdocumentos? (?:en orden|al d[ií]a|completos)\b|\bindependizad[oa]\b|"
+    r"\bno (?:tiene|registra|presenta|hay) (?:ninguna? )?(?:hipotecas?|cargas?|grav[aá]men(?:es)?|deudas?|embargos?)\b|"
+    r"\blegalmente (?:limpio|sano|en orden)\b|\btodo (?:est[aá] )?en orden\b", re.IGNORECASE)
+
+
 def clean_card_text(card):
     """Drop the internal header of a Trello card (owner, contacts, internal comments) before the model sees it."""
     text = card or ""
@@ -2103,6 +2120,7 @@ def clean_card_text(card):
     # Ningún precio de la tarjeta: puede diferir del inventario (Universo 407: tarjeta S/ 285,000 "negociable",
     # inventario S/ 295,000) y el cliente recibía dos precios distintos.
     text = re.sub(r"(?im)^.*(precio|ratio de venta|negociable).*$", "", text)
+    text = "\n".join(line for line in text.split("\n") if not LEGAL_CARD_LINE.search(line))
     return text[:6000]
 
 
@@ -2205,7 +2223,7 @@ def ficha_ai_sections(text):
     """The AI's summary and descriptive sections, without any line that states a unit fact."""
     kept = [line.rstrip() for line in (text or "").splitlines()
             if not AI_TEXT_FORBIDDEN.search(line) and not FICHA_LINE_FORBIDDEN.search(line)
-            and not line.lstrip().startswith(("🏠", "💰", "🚗", "¿"))]
+            and not LEGAL_CARD_LINE.search(line) and not line.lstrip().startswith(("🏠", "💰", "🚗", "¿"))]
     summary = next((line for line in kept if line.lstrip().startswith("✨")), None)
     body = [line for line in kept if line is not summary]
     # A section whose every line was dropped leaves no orphan header behind.
@@ -3386,7 +3404,8 @@ def ai_reply_text(observation, previous):
     if not isinstance(reply, str):
         return None
     reply = reply.strip()
-    if not reply or len(reply) > 300 or reply.count("?") > 1 or AI_TEXT_FORBIDDEN.search(reply):
+    if not reply or len(reply) > 300 or reply.count("?") > 1 or AI_TEXT_FORBIDDEN.search(reply) \
+            or LEGAL_CLAIM.search(reply):
         return None
     last = customer_visible_reply(last_bot_message(previous)).casefold()
     if last and difflib.SequenceMatcher(None, last, reply.casefold()).ratio() > 0.8:
@@ -4548,7 +4567,8 @@ def bridge_phrase(observation, previous):
     if not isinstance(phrase, str):
         return None
     phrase = " ".join(phrase.split()).strip()
-    if not 3 <= len(phrase) <= 110 or BRIDGE_FORBIDDEN.search(phrase) or AI_TEXT_FORBIDDEN.search(phrase):
+    if not 3 <= len(phrase) <= 110 or BRIDGE_FORBIDDEN.search(phrase) or AI_TEXT_FORBIDDEN.search(phrase) \
+            or LEGAL_CLAIM.search(phrase):
         return None
     last = customer_visible_reply(last_bot_message(previous)).casefold()
     if last and phrase.casefold() in last:
