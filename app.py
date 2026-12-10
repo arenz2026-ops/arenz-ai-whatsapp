@@ -2059,6 +2059,12 @@ def unit_facts_asked(item, user_text):
                           if not re.search(r"mi\s*vivienda|\bafp\b", line, re.IGNORECASE)]
     else:
         sentences += ad_lines_for(public.get("public_reference"), text)
+    if re.search(r"cu[aá]nto\s*(?:x|por)\s*cu[aá]nto|\bmedidas\b|dimensiones|\bmetraje\b|\bmetros\b|\b[aá]rea\b|tama[nñ]o",
+                 text, re.IGNORECASE):
+        area = public.get("area_total_m2") or public.get("area_m2")
+        if area:
+            sentences.append(f"El departamento tiene {float(area):g} m² en total. Las medidas de cada ambiente están en el "
+                             f"plano; un asesor de {COMMERCIAL_BRAND} te lo puede enviar.")
     if re.search(r"requisit|documentos", text, re.IGNORECASE):
         sentences.append(f"Un asesor de {COMMERCIAL_BRAND} te explica los requisitos y documentos según cómo vayas a "
                          "comprarlo (crédito hipotecario o contado).")
@@ -3514,6 +3520,11 @@ def customer_reply(observation):
             "dato": data.get("dato") if data.get("dato") in UNIT_FACTS_ASKED else "ninguno"}
 
 
+# 10/12 (Willy): la IA respondió dos veces "el precio lo confirma un asesor", con el precio en el inventario.
+PRICE_DEFLECTION = re.compile(r"\b(?:precio|costo|valor)s?\b[^.?!]{0,70}\b(?:confirma|asesor)|"
+                              r"\basesor\b[^.?!]{0,50}\b(?:precio|costo)s?\b", re.IGNORECASE)
+
+
 def ai_reply_text(observation, previous):
     """The AI's own sentence, only if it states no price, area, unit or availability and is not a repeat."""
     reply = observation.get("assistant_reply") if isinstance(observation, dict) else None
@@ -3521,7 +3532,7 @@ def ai_reply_text(observation, previous):
         return None
     reply = reply.strip()
     if not reply or len(reply) > 300 or reply.count("?") > 1 or AI_TEXT_FORBIDDEN.search(reply) \
-            or LEGAL_CLAIM.search(reply):
+            or LEGAL_CLAIM.search(reply) or PRICE_DEFLECTION.search(reply):
         return None
     last = customer_visible_reply(last_bot_message(previous)).casefold()
     if last and difflib.SequenceMatcher(None, last, reply.casefold()).ratio() > 0.8:
@@ -4389,6 +4400,14 @@ CAMPAIGN_PARKING_WANTED = re.compile(r"\b(?:quiero|necesito|busco|deseo|tiene qu
                                      r"\b(?:cocher\w*|estacionamiento\w*|parking|garaje)", re.IGNORECASE)
 
 
+# 10/12 (Willy …8186, …7306, …5562): "Precio", "Precio y referencia de la ubicación" no tienen forma de pregunta y se
+# tomaban como respuesta a la pregunta del guion. Un pedido de datos de la unidad siempre se responde.
+DATA_REQUEST = re.compile(r"\bprecio|\bcost(?:o|ar[ií]a|aba)\b|\bvalor\b|cu[aá]nto\s+(?:cuesta|vale|sale|es)\b|"
+                          r"ubicaci[oó]n|direcci[oó]n|\bd[oó]nde\s+(?:queda|est[aá])|referencia de|"
+                          r"\bmetraje|\bmetros\b|\b[aá]rea\b|\bmedidas\b|dimensiones|cu[aá]nto\s*(?:x|por)\s*cu[aá]nto|"
+                          r"antig[üu]edad|\bmantenimiento\b|\bpiso\b", re.IGNORECASE)
+
+
 def campaign_answer(item, previous, text, observation):
     """Respuesta a una pregunta sobre la unidad en medio del guion, o None si el mensaje no pregunta nada.
 
@@ -4399,7 +4418,8 @@ def campaign_answer(item, previous, text, observation):
     if not ("?" in sin_saludo or CAMPAIGN_QUESTION_START.search(sin_saludo) or CAMPAIGN_QUESTION_INSIDE.search(sin_saludo)
             or re.match(r"^\s*en\s+qu[eé]\b", sin_saludo, re.IGNORECASE) or FIN_NO_BONO.search(sin_saludo)
             or FIN_INITIAL.search(sin_saludo) or re.match(r"^\s*(?:pero|y)\s+es\b", sin_saludo, re.IGNORECASE)
-            or re.search(r"\bquiero saber\b|\bsaber si\b", sin_saludo, re.IGNORECASE)):
+            or re.search(r"\bquiero saber\b|\bsaber si\b", sin_saludo, re.IGNORECASE)
+            or DATA_REQUEST.search(sin_saludo)):
         return None
     facts = unit_facts_asked(item, text) if item else None
     if facts:
@@ -4573,6 +4593,35 @@ def campaign_turn(sender, previous, text, observation, store, campaign):
     return None
 
 
+def unit_data_turn(sender, previous, text, observation, fallback, store):
+    """Un dato de la unidad que el cliente ya vio (precio, ubicación, metraje…) se da siempre, en cualquier etapa.
+
+    10/12 (Willy, …8186): tras decir "No" a la visita, "Solo necesito saber el precio xq estoy viendo varias opciones"
+    recibió "los precios exactos los confirma un asesor" y luego la pregunta del presupuesto.
+    """
+    shown = latest_presented_references(previous)
+    if not store or len(shown) != 1 or not DATA_REQUEST.search(text or "") or arrives_from_ad(text):
+        return None
+    if NEGOTIATION_PATTERN.search(text or "") or ((customer_reply(observation) or {}).get("pedido") == "negociar_precio"):
+        return None  # "¿Me lo dejas a ese precio?" es una contraoferta: la atiende el flujo de negociación
+    try:
+        item = store.unit_item(shown[0])
+    except (requests.RequestException, ValueError, AttributeError):
+        return None
+    facts = unit_facts_asked(item, text) if item else None
+    if not facts:
+        return None
+    neutral = {**(observation or {}), "intent": "confirmation", "slot_updates": {}, "criteria_actions": [],
+               "criteria_change": False, "handoff": False}
+    result = _plan_turn(sender, previous, text, neutral, fallback, store)
+    reply = f"{facts} {unit_follow_up(item, previous)}"
+    stage = (previous or {}).get("stage")
+    result = _with_reply(result, reply)
+    result["plan"]["stored"] = reply + photo_reference_marker(shown[0])
+    return {**result, "stage": stage if stage in ("property_detail", "handoff") else "property_detail",
+            "summary": f"Dato de la unidad {shown[0]} desde el inventario."}
+
+
 def recent_name_question(previous):
     """El bot pidió el nombre en uno de sus dos últimos mensajes (el cliente pudo contestar otra cosa primero)."""
     turns = recent_conversation_turns(previous, limit=8, raw=True) if isinstance(previous, dict) else []
@@ -4600,6 +4649,9 @@ def plan_turn(sender, previous, text, observation, fallback, inventory_store, re
         result = campaign_turn(sender, previous, text, observation, inventory_store, campaign)
         if result:
             return result
+    asked = unit_data_turn(sender, previous, text, observation, fallback, inventory_store)
+    if asked:
+        return asked
     ad_row = ad_unit_row(inventory_store, referral)
     if not ad_row and inventory_store:
         ad_text = ad_arrival_text(previous, text, observation)

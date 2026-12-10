@@ -56,3 +56,10 @@ class NormalizerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PrecioMalEscritoTest(unittest.TestCase):
+    def test_precio_y_ubicacion(self):
+        for escrito, esperado in (("Cual es el lrecio", "Cual es el precio"), ("precioo", "precio"),
+                                  ("ubicasion", "ubicación"), ("previo", "previo")):
+            self.assertEqual(n(escrito), esperado, escrito)
