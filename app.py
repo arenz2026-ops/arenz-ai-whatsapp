@@ -1909,6 +1909,33 @@ def unit_follow_up(item, previous=None):
     return UNIT_FOLLOW_UP
 
 
+# 09/12 (Luis, …2913): todo lo que sonaba a financiamiento recibía "Es apto para Bono MiVivienda y fondo AFP", seis
+# veces, aunque preguntaba si podía pagar con el banco y decía que no tenía bono. Respuestas propias, escritas por el código.
+FIN_NO_BONO = re.compile(r"\bno\b[^.?!]{0,20}\b(?:tengo|cuento con|califico|tiene)\b[^.?!]{0,15}\b(?:bono|mi\s*vivienda|afp|requisitos?)|"
+                         r"\b(?:bono|mi\s*vivienda|afp)\b[^.?!]{0,15}\bno\s+(?:tengo|cuento|califico)|"
+                         r"\bsin\s+(?:bono|afp)|si\s+no\s+(?:tengo|tiens?|cumplo)", re.IGNORECASE)
+FIN_INITIAL = re.compile(r"\binicial\b|cuota inicial|para (?:dar|empezar|separar)|separaci[oó]n|cu[aá]nto (?:doy|hay que dar|piden)",
+                         re.IGNORECASE)
+FIN_BANK = re.compile(r"\bbanco|financ|\bcr[eé]dito|hipotecari|pr[eé]stamo|\bcuotas?\b|al contado|la contado|\bcontado\b",
+                      re.IGNORECASE)
+FIN_BOTH_WAYS = "Puedes comprarlo al contado o financiarlo con un crédito hipotecario de un banco."
+
+
+def financing_answer(item, text):
+    """Respuesta sobre cómo pagar, o None. El precio sale del inventario; el resto es información general fija."""
+    text = text or ""
+    if FIN_NO_BONO.search(text):
+        return (f"No hay problema 😊 El Bono MiVivienda y el fondo AFP son opcionales, no son requisitos. {FIN_BOTH_WAYS}")
+    if FIN_INITIAL.search(text):
+        price = item["public"].get("price_amount") if item else None
+        amount = f" (unos {format_price(round(float(price) * 0.10, -2), item['public'].get('currency') or 'PEN')})" if price else ""
+        return ("Si lo compras con crédito hipotecario, el banco suele pedir una cuota inicial desde el 10% del precio"
+                f"{amount}; el monto exacto lo define el banco según tu evaluación. Un asesor de {COMMERCIAL_BRAND} te ayuda con eso.")
+    if FIN_BANK.search(text):
+        return FIN_BOTH_WAYS
+    return None
+
+
 def unit_facts_asked(item, user_text):
     """Precio, antigüedad y dirección que el cliente pide, escritos desde el inventario y la tarjeta, nunca por la IA.
 
@@ -1925,7 +1952,7 @@ def unit_facts_asked(item, user_text):
         except (requests.RequestException, ValueError, AttributeError):
             card = ""
     # "¿Cuánto es el mantenimiento?" pregunta el mantenimiento, no el precio.
-    if PRICE_WORDS.search(text) and public.get("price_amount") and (
+    if PRICE_WORDS.search(text) and public.get("price_amount") and not FIN_INITIAL.search(text) and (
             not re.search(r"manten", text, re.IGNORECASE) or re.search(r"\bprecio\b|\bcost", text, re.IGNORECASE)):
         sentences.append(f"El precio es {format_price(public['price_amount'], public['currency'])}.")
     if AGE_WORDS.search(text):
@@ -1937,7 +1964,17 @@ def unit_facts_asked(item, user_text):
         maps = CARD_MAPS.search(card)
         if address:
             sentences.append(f"Queda en {address}." + (f" Ubicación en el mapa: {maps.group(0)}" if maps else ""))
-    sentences += ad_lines_for(public.get("public_reference"), text)
+    financing = financing_answer(item, text)
+    if financing:
+        sentences.append(financing)
+        # El bono y la AFP solo se mencionan si los preguntó, y nunca a quien dice que no los tiene.
+        if re.search(r"bono|mi\s*vivienda|\bafp\b", text, re.IGNORECASE) and not FIN_NO_BONO.search(text):
+            sentences += [line for line in ad_lines_for(public.get("public_reference"), text) if line not in sentences]
+        else:
+            sentences += [line for line in ad_lines_for(public.get("public_reference"), text)
+                          if not re.search(r"mi\s*vivienda|\bafp\b", line, re.IGNORECASE)]
+    else:
+        sentences += ad_lines_for(public.get("public_reference"), text)
     if re.search(r"requisit|documentos", text, re.IGNORECASE):
         sentences.append(f"Un asesor de {COMMERCIAL_BRAND} te explica los requisitos y documentos según cómo vayas a "
                          "comprarlo (crédito hipotecario o contado).")
@@ -4206,7 +4243,9 @@ def campaign_answer(item, previous, text, observation):
     sin_saludo = re.sub(r"^\s*(?:hola|buenas|buenos días|buenas tardes|buenas noches|buen día)[\s,!.]*", "", text or "",
                         flags=re.IGNORECASE)
     if not ("?" in sin_saludo or CAMPAIGN_QUESTION_START.search(sin_saludo) or CAMPAIGN_QUESTION_INSIDE.search(sin_saludo)
-            or re.match(r"^\s*en\s+qu[eé]\b", sin_saludo, re.IGNORECASE)):
+            or re.match(r"^\s*en\s+qu[eé]\b", sin_saludo, re.IGNORECASE) or FIN_NO_BONO.search(sin_saludo)
+            or FIN_INITIAL.search(sin_saludo) or re.match(r"^\s*(?:pero|y)\s+es\b", sin_saludo, re.IGNORECASE)
+            or re.search(r"\bquiero saber\b|\bsaber si\b", sin_saludo, re.IGNORECASE)):
         return None
     facts = unit_facts_asked(item, text) if item else None
     if facts:
@@ -4219,6 +4258,20 @@ CAMPAIGN_RENT = re.compile(r"alquil|\balquiler|arriend|\brent(?:a|ar)\b|para viv
 CAMPAIGN_RENT_REPLY = ("Te cuento que este departamento es solo para venta 😊 Por ahora en {brand} trabajamos únicamente "
                        "departamentos en venta, no tenemos alquileres. Si más adelante te interesa comprar, escríbeme por "
                        "aquí y con gusto te ayudo 🏡")
+
+
+CAMPAIGN_DONT_UNDERSTAND = re.compile(r"\bno\s+(?:entiendo|entend[ií]|comprendo|te entiendo)\b|\bc[oó]mo as[ií]\b", re.IGNORECASE)
+CAMPAIGN_STEP_EXPLAINED = {
+    "fit": "Te explico 😊 Quiero saber si el departamento te sirve: por su tamaño, sus 3 dormitorios, la zona y el precio. "
+           "¿Se adapta a lo que buscas?",
+    "timeline": "Te explico 😊 Quiero saber en qué momento te gustaría mudarte o comprar: por ejemplo, lo antes posible, en "
+                "unos meses o el próximo año. ¿Para cuándo lo necesitas?",
+    "payment": "Te explico 😊 Quiero saber cómo pagarías el departamento: con un préstamo del banco (crédito hipotecario) o "
+               "con tu propio dinero (al contado). ¿Cuál sería tu caso?",
+}
+CAMPAIGN_LATER = re.compile(r"\blo\s+(?:reviso|veo|pienso|consulto|analizo|evalu[oó])\b|\bte\s+(?:escribo|aviso|confirmo)\b|"
+                            r"\bluego\s+te\b|\bm[aá]s\s+tarde\b|\blo\s+voy\s+a\s+pensar\b|\bd[eé]jame\s+(?:ver|pensar)",
+                            re.IGNORECASE)
 
 
 def campaign_lead(observation, previous, default):
@@ -4277,7 +4330,18 @@ def campaign_turn(sender, previous, text, observation, store, campaign):
         return campaign_result(previous, text, observation, reference, "done", reply, "qualification",
                                f"Lead de la campaña {reference}: necesita cochera y la unidad no tiene; se ofrece otra búsqueda.",
                                {"parking_required": True})
-    if answer and step == "fit" and CAMPAIGN_FIT_YES.search(text or "") and not CAMPAIGN_FIT_NO.search(text or ""):
+    if CAMPAIGN_DONT_UNDERSTAND.search(text or "") and step in CAMPAIGN_STEP_EXPLAINED:
+        # "No entiendo" (Luis): se explica la pregunta con palabras simples, sin tomarlo como respuesta.
+        return campaign_result(previous, text, observation, reference, step, CAMPAIGN_STEP_EXPLAINED[step], "property_detail",
+                               f"Lead de la campaña {reference}: no entendió la pregunta; se explica.")
+    if step == "fit" and CAMPAIGN_LATER.search(text or "") and not answer:
+        # 09/12 (Juan, …0245): "Lo reviso y te escribo" recibió "¿Para cuándo necesitas el departamento?".
+        reply = (f"¡Claro{', ' + name if name else ''}! 😊 Tómate tu tiempo. Si tienes cualquier duda sobre el departamento, "
+                 "escríbeme por aquí.")
+        return campaign_result(previous, text, observation, reference, "after", reply, "property_detail",
+                               f"Lead de la campaña {reference}: lo va a revisar.")
+    if answer and step == "fit" and CAMPAIGN_FIT_YES.search(text or "") and not CAMPAIGN_FIT_NO.search(text or "") \
+            and not FIN_NO_BONO.search(text or ""):  # "Si no tengo esos requisitos" es condicional, no un sí
         # "Sí claro, ¿cuáles son los requisitos?": se responde la pregunta y se avanza, porque dijo que sí.
         return campaign_result(previous, text, observation, reference, "timeline", f"{answer} {CAMPAIGN_TIMELINE_QUESTION}",
                                "property_detail", f"Lead de la campaña {reference}: el departamento se adapta; consulta respondida.")
@@ -4296,6 +4360,19 @@ def campaign_turn(sender, previous, text, observation, store, campaign):
     if step == "timeline":
         slots = (observation or {}).get("slot_updates") if isinstance(observation, dict) else None
         when = (slots or {}).get("purchase_timeline") if isinstance(slots, dict) else None
+        if not (isinstance(when, str) and when.strip()) and not TIMELINE_IN_TEXT.search(text or "") and (
+                CAMPAIGN_CREDIT.search(text or "") or CAMPAIGN_CASH.search(text or "")):
+            # 09/12 (Luis): "Pero es la contado" se guardó como plazo. Si habla del pago, se anota el pago y se pregunta el plazo.
+            payment = campaign_payment(text, observation)
+            return campaign_result(previous, text, observation, reference, "timeline", f"Perfecto, lo anoto 👍 {CAMPAIGN_TIMELINE_QUESTION}",
+                                   "property_detail", f"Lead de la campaña {reference}: pago {payment}.", {"payment_method": payment})
+        if not (isinstance(when, str) and when.strip()) and not TIMELINE_IN_TEXT.search(text or "") \
+                and CAMPAIGN_FIT_YES.search(text or "") and len((text or "").split()) <= 5:
+            # "Sí, me interesa" no dice para cuándo: se vuelve a preguntar con ejemplos, sin guardarlo como plazo.
+            reply = ("Genial 😊 ¿Para cuándo necesitas el departamento? Por ejemplo: lo antes posible, en unos meses o el "
+                     "próximo año.")
+            return campaign_result(previous, text, observation, reference, "timeline", reply, "property_detail",
+                                   f"Lead de la campaña {reference}: sin plazo todavía.")
         when = when if isinstance(when, str) and when.strip() else (text or "").strip()[:80]
         reply = f"{campaign_lead(observation, previous, 'Perfecto 👍')} {CAMPAIGN_PAYMENT_QUESTION}"
         return campaign_result(previous, text, observation, reference, "payment", reply, "property_detail",
