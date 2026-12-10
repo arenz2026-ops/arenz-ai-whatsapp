@@ -332,6 +332,46 @@ class GuionDeCampanaTest(unittest.TestCase):
                 self.assertIn("piso 4", "\n".join(salida[2][1]))
                 self.assertNotIn("presupuesto", "\n".join(m for _, b in salida for m in b))
 
+    def test_luis_pregunta_por_el_financiamiento(self):
+        """09/12 (…2913): todo lo que sonaba a financiamiento recibía "Es apto para Bono MiVivienda y fondo AFP" (seis
+        veces), aunque Luis preguntaba si podía pagar con el banco y decía que no tenía bono. Terminó en "por ahora no"."""
+        turnos = [(ANUNCIO, banco.ia("new_search", "")), ("Luis oliveira", banco.ia("general_question", "")),
+                  ("Y es el.pago.con el.banco", banco.ia("general_question", "")),
+                  ("Si no Tiens eso dos requisitos", banco.ia("general_question", "")),
+                  ("Si me interesa", banco.ia("confirmation", "")),
+                  ("Cuánto es para dar inicial", banco.ia("property_search", "")),
+                  ("Pero es la contado", banco.ia("confirmation", "")),
+                  ("No entiendo", banco.ia("general_question", "")),
+                  ("Bono mi vivienda no tengo", banco.ia("general_question", ""))]
+        for modo in ("on", "off"):
+            with self.subTest(modo=modo):
+                salida, registros = self.conversar(turnos, modo)
+                r = ["\n".join(b) for _, b in salida]
+                self.assertIn("crédito hipotecario de un banco", r[2])
+                self.assertNotIn("Bono", r[2], "no preguntó por el bono")
+                self.assertIn("son opcionales, no son requisitos", r[3])
+                self.assertTrue(r[3].endswith(app.CAMPAIGN_FIT_QUESTION), "'si no tengo' es condicional: no avanza")
+                self.assertTrue(r[4].endswith(app.CAMPAIGN_TIMELINE_QUESTION))
+                self.assertIn("cuota inicial desde el 10%", r[5])
+                self.assertIn("al contado o financiarlo", r[6])
+                self.assertIn("Te explico", r[7])
+                self.assertIn("son opcionales", r[8])
+                self.assertNotIn("Es apto para Bono MiVivienda", "\n".join(r[3:]), "nunca a quien dice que no tiene bono")
+                criterios = registros[-1]["p_search"]["state"]["criteria"]
+                self.assertNotIn("contado", str(criterios.get("purchase_timeline") or ""), "el pago no es un plazo")
+
+    def test_juan_lo_va_a_revisar(self):
+        """09/12 (…0245): "Lo reviso y te escribo" recibió "¿Para cuándo necesitas el departamento?"."""
+        turnos = [(ANUNCIO, banco.ia("new_search", "")), ("Juan", banco.ia("confirmation", "")),
+                  ("Lo reviso y te escribo", banco.ia("confirmation", ""))]
+        for modo in ("on", "off"):
+            with self.subTest(modo=modo):
+                salida, registros = self.conversar(turnos, modo)
+                respuesta = "\n".join(salida[2][1])
+                self.assertIn("Tómate tu tiempo", respuesta)
+                self.assertNotIn("?", respuesta)
+                self.assertEqual(registros[-1]["p_session"]["state"].get("campaign", {}).get("step"), "after")
+
     def test_pago(self):
         for texto, valor in (("Con crédito hipotecario", "credito"), ("al contado", "contado"),
                              ("parte con mis ahorros y parte crédito", "mixto"), ("aún lo estoy evaluando", "por_definir")):
