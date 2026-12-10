@@ -25,7 +25,7 @@ TEXTOS = ["¡Hola! Gracias por escribirnos.", "Perfecto, lo anoto.", "Entiendo, 
 class ModeloFijo:
     """Un modelo que siempre termina con responder, con un texto distinto cada vez (las guardas rechazan repetir)."""
 
-    def __init__(self, modelo="claude-haiku-5-5"):
+    def __init__(self, modelo="claude-haiku-5-5", **opciones):
         self.modelo = modelo
         self.recibido = []
 
@@ -219,6 +219,32 @@ class CorridaTest(unittest.TestCase):
         self.assertTrue(haiku["parcial"])
         self.assertEqual(haiku["agente"]["turnos"], 7)
         self.assertFalse(resultado["decision"]["modelos"]["claude-haiku-5-5"]["cumple"])
+
+    def test_el_agente_llega_al_modelo_aunque_la_repeticion_corte_la_red(self):
+        # repeticion.repetir_lead reemplaza requests.post (la v1 no sale a la red); el adaptador del agente lleva el
+        # envío real, tomado antes. Sin esto, todos los turnos caían a la v1 con "error_modelo".
+        import requests
+        real = requests.post
+        recibido = []
+
+        def adaptador(nombre, **opciones):
+            recibido.append(opciones.get("post"))
+            return ModeloFijo(nombre)
+
+        with sin_red(self), mock.patch.object(eleccion.modelos, "adaptador", side_effect=adaptador):
+            eleccion.correr(["claude-haiku-5-5"], carpeta_con(lead_con_uso()), "campana", 10.0, tempfile.mkdtemp())
+        self.assertTrue(recibido)
+        self.assertTrue(all(post is real for post in recibido))
+
+    def test_avance_por_lead(self):
+        lineas = []
+        leads = [lead_con_uso("lead-alfa"), lead_con_uso("lead-beta")]
+        with sin_red(self), mock.patch.object(eleccion.modelos, "adaptador", side_effect=ModeloFijo):
+            eleccion.correr(["claude-haiku-5-5"], carpeta_con(*leads), "campana", 10.0, tempfile.mkdtemp(),
+                            avance=lineas.append)
+        self.assertEqual(len(lineas), 2)
+        self.assertRegex(lineas[-1], r"claude-haiku-5-5: 2/2 leads, 14/14 turnos del agente, gasto acumulado US\$ 0\.0")
+        self.assertNotIn("lead-alfa", "".join(lineas))
 
     def test_sin_clave_no_corre(self):
         with mock.patch.object(eleccion.modelos, "adaptador", return_value=None), \

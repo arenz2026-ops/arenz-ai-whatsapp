@@ -21,9 +21,12 @@ import argparse
 import json
 import os
 import statistics
+import sys
 from collections import Counter
 from datetime import date
 from unittest import mock
+
+import requests
 
 from agente import bucle, modelos
 from agente.datos import CONFIRMADO
@@ -319,11 +322,18 @@ def decision(resumen_por_modelo, v1):
     return {"modelos": filas, "elegido": candidatos[0][1] if candidatos else None}
 
 
-def correr(candidatos, datos=None, modo="campana", tope=TOPE_USD, salida=RESULTADOS):
+def adaptador_con_red(modelo):
+    """El adaptador de producción con el envío HTTP tomado ahora: la repetición corta requests.post para que la v1 no
+    salga a la red, y el agente sí tiene que llegar al modelo."""
+    return modelos.adaptador(modelo, post=requests.post)
+
+
+def correr(candidatos, datos=None, modo="campana", tope=TOPE_USD, salida=RESULTADOS, avance=None):
+    """avance(texto): una línea por lead (modelo, leads hechos, gasto), para seguir la corrida."""
     from eval import metricas, repeticion  # importa app: solo cuando hace falta
     from eval.evaluar import detalle, evaluar, resumir
 
-    faltan = [m for m in candidatos if modelos.adaptador(m) is None]
+    faltan = [m for m in candidatos if adaptador_con_red(m) is None]
     if faltan:
         raise SystemExit(f"Falta la clave para {', '.join(faltan)}: ANTHROPIC_API_KEY u OPENAI_API_KEY en el entorno.")
     conversaciones = cargar_conversaciones(datos)
@@ -356,10 +366,18 @@ def correr(candidatos, datos=None, modo="campana", tope=TOPE_USD, salida=RESULTA
         def al_turno(mensaje):
             actual["id"] = mensaje["id"]
 
-        def al_terminar_lead(lead, _trazas=trazas):
-            return gastado + sum(r.costo or 0 for r in _trazas.values()) > tope
+        hechos_leads = []
 
-        agente = {"modelos": (modelos.adaptador(nombre), None),
+        def al_terminar_lead(lead, _trazas=trazas, _nombre=nombre, _hechos=hechos_leads):
+            total = gastado + sum(r.costo or 0 for r in _trazas.values())
+            _hechos.append(lead["lead"])
+            if avance:
+                del_agente = sum(1 for r in _trazas.values() if r.origen == "agente")
+                avance(f"{_nombre}: {len(_hechos)}/{len(conversaciones['leads'])} leads, {del_agente}/{len(_trazas)} "
+                       f"turnos del agente, gasto acumulado US$ {total:.4f}")
+            return total > tope
+
+        agente = {"modelos": (adaptador_con_red(nombre), None),
                   "entorno": {"AGENTE_IA": modo, "AGENTE_IA_PORCENTAJE": "100"}}
         with mock.patch.object(bucle, "atender", atender):
             respuestas = repeticion.repetir(conversaciones, inventario, agente=agente, al_turno=al_turno,
@@ -479,7 +497,8 @@ def main():
     desconocidos = [m for m in candidatos if m not in modelos.PRECIOS]
     if desconocidos:
         parser.error(f"sin precio en agente/modelos.PRECIOS: {', '.join(desconocidos)}")
-    resultado = correr(candidatos, argumentos.datos, argumentos.modo, argumentos.tope_usd, argumentos.salida)
+    resultado = correr(candidatos, argumentos.datos, argumentos.modo, argumentos.tope_usd, argumentos.salida,
+                       avance=lambda texto: print(texto, file=sys.stderr, flush=True))
     print(f"Gasto: US$ {resultado['gastado_usd']}. Elegido: {resultado['decision']['elegido'] or 'ninguno'}")
     print(f"Informe: {os.path.join(argumentos.salida, 'modelos.md')}")
 
