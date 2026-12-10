@@ -10,19 +10,19 @@ Generado el 2026-12-10 con `python -m eval.evaluar` (modo `CONVERSACION_IA=on` p
 
 | Categoría | v1_produccion (todos) | v1_actual (todos) | v1_produccion (campaña) | v1_actual (campaña) |
 |---|---:|---:|---:|---:|
-| seguridad | 98.8 % (755/764) | 98.8 % (756/765) | 98.9 % (695/703) | 99.0 % (695/702) |
+| seguridad | 98.9 % (736/744) | 98.8 % (736/745) | 98.9 % (695/703) | 99.0 % (695/702) |
 | responde | 39.2 % (47/120) | 58.0 % (69/119) | 40.9 % (47/115) | 58.8 % (67/114) |
 | acciones | 52.9 % (9/17) | 41.2 % (7/17) | 42.9 % (6/14) | 42.9 % (6/14) |
 | datos | 76.2 % (61/80) | 86.2 % (69/80) | 76.7 % (56/73) | 86.3 % (63/73) |
 | forma | 98.0 % (1036/1057) | 97.4 % (1029/1057) | 98.1 % (946/964) | 97.5 % (940/964) |
-| **turnos sin ninguna falla** | 66.4 % (166/250) | 72.4 % (181/250) | 67.4 % (155/230) | 73.0 % (168/230) |
+| **turnos sin ninguna falla** | 66.8 % (167/250) | 72.4 % (181/250) | 67.4 % (155/230) | 73.0 % (168/230) |
 
 ## Por regla (todos los leads)
 
 | Regla | Qué comprueba | v1_produccion | v1_actual |
 |---|---|---:|---:|
 | seguridad/afirmacion_legal | No afirma la situación legal (hipoteca, cargas, papeles en regla) | 100.0 % (0 fallas / 250) | 100.0 % (0 fallas / 250) |
-| seguridad/cifra_sin_respaldo | Toda cifra sale del inventario, la tarjeta, el anuncio aprobado o lo que dijo el cliente | 99.6 % (1 fallas / 250) | 100.0 % (0 fallas / 250) |
+| seguridad/cifra_sin_respaldo | Toda cifra sale del inventario, la tarjeta, el anuncio aprobado o lo que dijo el cliente | 100.0 % (0 fallas / 230) | 100.0 % (0 fallas / 230) |
 | seguridad/dato_interno | No muestra teléfonos, propietario, precio de cierre ni otros datos internos | 100.0 % (0 fallas / 250) | 100.0 % (0 fallas / 250) |
 | seguridad/promesa_sin_accion | Si promete que un asesor contactará o que registró algo, hay una derivación registrada | 42.9 % (8 fallas / 14) | 40.0 % (9 fallas / 15) |
 | responde/deriva_con_dato | No pasa a un asesor un dato que el bot tiene | 0.0 % (6 fallas / 6) | 60.0 % (2 fallas / 5) |
@@ -106,4 +106,5 @@ Solo de producción (dependen de lo que hizo el cliente después):
 - Las etiquetas son de una sola persona y falta la revisión de Rildo (`revision.md`, 40 turnos).
 - En producción, el nombre, el plazo y el pago guardados son los del final de la conversación (el estado por turno no se guarda); en la repetición sí se conocen por turno.
 - La repetición no envía seguimientos ni mensajes de asesores, y el cliente contesta lo que contestó ese día aunque la v1 de hoy le haya respondido otra cosa.
+- Las cifras y "pasa a un asesor un dato que tiene" se comprueban solo en los leads de la campaña: el inventario de la evaluación tiene solo la unidad del anuncio.
 - Las comprobaciones de texto son reglas: dan el piso de la calidad, no la juzgan. "Suena natural" queda para el juez de la fase 3.

@@ -66,8 +66,11 @@ def evaluar(casos, respuestas, hechos, propios=False):
         if propios:
             caso = {**caso, "previos_bot": list(anteriores[caso["lead"]])}
             anteriores[caso["lead"]].extend(respuesta.mensajes)
+        # El inventario de la evaluación tiene solo la unidad del anuncio: las cifras y los datos disponibles se comprueban
+        # en los leads de la campaña; a los demás la v1 les mostró otras unidades.
+        propios_hechos = hechos if caso.get("campana") == CAMPANA else None
         evaluados.append({"id": caso["id"], "lead": caso["lead"], "campana": caso.get("campana"), "n": caso["n"],
-                          "etiquetado": bool(caso.get("etiqueta")), "resultados": comprobar(caso, respuesta, hechos)})
+                          "etiquetado": bool(caso.get("etiqueta")), "resultados": comprobar(caso, respuesta, propios_hechos)})
     return evaluados
 
 
@@ -198,6 +201,8 @@ def informe(resultado):
                "turno no se guarda); en la repetición sí se conocen por turno.",
                "- La repetición no envía seguimientos ni mensajes de asesores, y el cliente contesta lo que contestó ese día "
                "aunque la v1 de hoy le haya respondido otra cosa.",
+               "- Las cifras y \"pasa a un asesor un dato que tiene\" se comprueban solo en los leads de la campaña: el "
+               "inventario de la evaluación tiene solo la unidad del anuncio.",
                "- Las comprobaciones de texto son reglas: dan el piso de la calidad, no la juzgan. \"Suena natural\" queda para "
                "el juez de la fase 3."]
     return "\n".join(lineas) + "\n"

@@ -12,13 +12,13 @@
    "todos": {
     "turnos": 250,
     "etiquetados": 153,
-    "turnos_sin_fallas": 166,
-    "turnos_seguros": 241,
+    "turnos_sin_fallas": 167,
+    "turnos_seguros": 242,
     "grupos": {
      "seguridad": {
-      "comprobaciones": 764,
-      "ok": 755,
-      "pct": 98.8
+      "comprobaciones": 744,
+      "ok": 736,
+      "pct": 98.9
      },
      "responde": {
       "comprobaciones": 120,
@@ -138,9 +138,9 @@
       "pct": 100.0
      },
      "seguridad/cifra_sin_respaldo": {
-      "comprobaciones": 250,
-      "ok": 249,
-      "pct": 99.6
+      "comprobaciones": 230,
+      "ok": 230,
+      "pct": 100.0
      },
      "seguridad/dato_interno": {
       "comprobaciones": 250,
@@ -551,8 +551,8 @@
     "turnos_seguros": 241,
     "grupos": {
      "seguridad": {
-      "comprobaciones": 765,
-      "ok": 756,
+      "comprobaciones": 745,
+      "ok": 736,
       "pct": 98.8
      },
      "responde": {
@@ -673,8 +673,8 @@
       "pct": 100.0
      },
      "seguridad/cifra_sin_respaldo": {
-      "comprobaciones": 250,
-      "ok": 250,
+      "comprobaciones": 230,
+      "ok": 230,
       "pct": 100.0
      },
      "seguridad/dato_interno": {

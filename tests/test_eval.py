@@ -307,6 +307,14 @@ class MetricasEInformeTest(unittest.TestCase):
                 self.assertNotIn(m["id"], texto)
         self.assertIn("| seguridad |", texto)
 
+    def test_las_cifras_se_comprueban_solo_con_la_unidad_de_la_campana(self):
+        otra_unidad = Respuesta(["🏠 DEPARTAMENTO EN VENTA – SURCO / 💰 PRECIO DE VENTA: S/ 620,000"])
+        casos = [{**caso(campana="ORG"), "id": _id(1)}, {**caso(), "id": _id(2)}]
+        evaluados = evaluar.evaluar(casos, {_id(1): otra_unidad, _id(2): otra_unidad}, HECHOS)
+        reglas = [{r["regla"] for r in e["resultados"] if not r["ok"]} for e in evaluados]
+        self.assertNotIn("cifra_sin_respaldo", reglas[0])
+        self.assertIn("cifra_sin_respaldo", reglas[1])
+
     def test_evaluar_con_respuestas_propias_compara_contra_lo_que_dijo_el_mismo(self):
         casos = [{**caso("Hola"), "id": _id(1), "n": 1, "previos_bot": ["Hola, soy Cecilia"]},
                  {**caso("¿Y?"), "id": _id(2), "n": 2, "previos_bot": ["Hola, soy Cecilia", "Otra cosa"]}]
