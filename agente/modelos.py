@@ -34,6 +34,8 @@ ANTHROPIC_RESPALDO_BETA = "server-side-fallback-2026-07-01"
 OPENAI_URL = "https://api.openai.com/v1/responses"
 REINTENTABLES = {408, 409, 429, 500, 502, 503, 504, 529}
 INICIO_POR_EL_BOT = "[La conversación la inició el bot con el mensaje siguiente.]"
+# Segundos mínimos para que valga la pena llamar (o reintentar) dentro del tope del turno.
+MINIMO_POR_LLAMADA = 1.0
 
 # US$ por millón de tokens, precios de lista a la fecha (a confirmar con la factura): entrada, entrada leída de caché,
 # entrada escrita en caché (5 minutos) y salida.
@@ -86,10 +88,14 @@ class Adaptador:
         self.dormir = dormir
 
     # --------------------------------------------------------------------- interfaz
-    def responder(self, instrucciones, mensajes, herramientas):
-        """Una ronda: instrucciones fijas, la conversación neutra y las especificaciones de herramientas."""
+    def responder(self, instrucciones, mensajes, herramientas, limite=None):
+        """Una ronda: instrucciones fijas, la conversación neutra y las especificaciones de herramientas.
+
+        limite: segundos que le quedan al turno (el bucle corta en 20 s). Ningún intento espera más que eso, y no se
+        reintenta si no alcanza el tiempo."""
         inicio = time.monotonic()
-        datos = self._enviar(self.cuerpo(instrucciones, mensajes, herramientas))
+        datos = self._enviar(self.cuerpo(instrucciones, mensajes, herramientas),
+                             fin=inicio + limite if limite is not None else None)
         respuesta = self.leer(datos)
         respuesta.segundos = round(time.monotonic() - inicio, 3)
         return respuesta
@@ -104,12 +110,17 @@ class Adaptador:
     def leer(self, datos):
         raise NotImplementedError
 
-    def _enviar(self, cuerpo):
+    def _enviar(self, cuerpo, fin=None):
         post = self._post or requests.post
         for intento in range(self.reintentos + 1):
             espera = self.espera * (2 ** intento)
+            timeout = self.timeout
+            if fin is not None:
+                timeout = min(timeout, fin - time.monotonic())
+                if timeout < MINIMO_POR_LLAMADA:
+                    raise ErrorDelModelo(f"{self.proveedor}: sin tiempo para llamar al modelo")
             try:
-                respuesta = post(self.url, headers=self.cabeceras(), json=cuerpo, timeout=self.timeout)
+                respuesta = post(self.url, headers=self.cabeceras(), json=cuerpo, timeout=timeout)
             except requests.RequestException as error:
                 fallo = ErrorDelModelo(f"{self.proveedor}: sin conexión ({type(error).__name__})", reintentable=True)
             else:
@@ -122,10 +133,12 @@ class Adaptador:
                                        estado=respuesta.status_code,
                                        reintentable=respuesta.status_code in REINTENTABLES)
                 espera = self._espera_indicada(respuesta, espera)
-            if not fallo.reintentable or intento == self.reintentos:
+            espera = min(espera, 2.0)
+            sin_tiempo = fin is not None and fin - time.monotonic() - espera < MINIMO_POR_LLAMADA
+            if not fallo.reintentable or intento == self.reintentos or sin_tiempo:
                 raise fallo
             logger.warning("%s; reintento %s", fallo, intento + 1)
-            self.dormir(min(espera, 2.0))
+            self.dormir(espera)
         raise ErrorDelModelo(f"{self.proveedor}: sin respuesta")  # no se llega aquí
 
     @staticmethod

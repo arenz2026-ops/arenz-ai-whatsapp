@@ -1,11 +1,15 @@
-# agente/ — Agente IA de la v2 (fase 2: herramientas)
+# agente/ — Agente IA de la v2 (fases 2 y 3: herramientas, guardas y bucle)
 
 Plan completo: `docs/AGENTE_IA_PROPUESTA.md` (§2 diseño, §5 fases). **La IA conversa; el código es dueño de los datos
 y de los registros.**
 
-Estado: **no está conectado al webhook**. `app.py` no importa este paquete; las escrituras son simuladas y el
-adaptador de modelos solo se prueba con HTTP simulado (`tests/test_agente.py`). El bucle del agente, sus instrucciones,
-las guardas G1–G7 y el respaldo a la v1 son la fase 3.
+Estado: **no está conectado al webhook**. `app.py` no importa este paquete; las escrituras son simuladas y los
+modelos solo se prueban simulados (`tests/test_agente.py`, `tests/test_agente_guardas.py`). El interruptor
+`AGENTE_IA`, la sombra y la conexión con el webhook son la fase 4.
+
+Un turno: `bucle.atender(modelo, inventario, estado, texto, filas=…)` devuelve un `Resultado`. Si `origen == "agente"`
+trae el plan en la forma de la v1 (`{text, stored, photos}`), la ficha, las escrituras pendientes y el estado nuevo de
+la sesión; si `origen == "v1"`, trae el motivo y quien llama corre `plan_turn` como hoy (sin escrituras del agente).
 
 | Módulo | Qué hace |
 |---|---|
@@ -17,7 +21,10 @@ las guardas G1–G7 y el respaldo a la v1 son la fase 3.
 | `memoria.py` | `state["agente"]`: unidad en foco, datos del lead con su cita, fichas y fotos enviadas, visitas, pendientes; historial de 12 mensajes; deja al día `customer_name`, `recent_turns` y el paso del guion de campaña de la v1. |
 | `ficha.py` | Ficha escrita por el código desde `ficha_unidad` (sin IA), guardada por unidad y regenerada solo si cambian sus datos. |
 | `cobertura.py` | Qué temas de los que piden los clientes (§1.2) tiene confirmados una unidad. |
-| `modelos.py` | Adaptador con `requests` para OpenAI (Responses) y Anthropic (Messages, `claude-haiku-5-5`, `claude-sonnet-5-5`): herramientas estrictas, caché del prompt, reintento corto, uso de tokens y costo. Configuración: `AGENTE_MODELO`, `AGENTE_MODELO_RESPALDO`; claves `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` en Render. |
+| `instrucciones.py` | Instrucciones fijas del sistema (§2.4, en caché con las herramientas) y el contexto de cada turno: objetivos, precisiones por decir, lo ya derivado y la ficha de la unidad en foco precargada. |
+| `guardas.py` | G1 cifras, G2 afirmaciones y adjetivos de venta, G3 promesas ↔ acciones, G4 datos internos, G5 legal, G6 forma, G7 evidencia. Sin red ni modelo; devuelven el motivo para el reintento. |
+| `bucle.py` | Precarga, modelo ⇄ herramientas (máx. 4 llamadas: 3 rondas + 1 reintento), `responder {mensaje, hechos_usados}`, guardas, un reintento, modelo de respaldo, tope de 20 s y respaldo a la v1 con motivo (`sin_modelo`, `error_modelo`, `tiempo`, `herramienta`, `salida_invalida`, `rondas`, `guardas`). |
+| `modelos.py` | Adaptador con `requests` para OpenAI (Responses) y Anthropic (Messages, `claude-haiku-5-5`, `claude-sonnet-5-5`): herramientas estrictas, caché del prompt, reintento corto dentro del tope del turno, uso de tokens y costo. Configuración: `AGENTE_MODELO`, `AGENTE_MODELO_RESPALDO`; claves `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` en Render. |
 
 Pruebas:
 
