@@ -319,7 +319,8 @@ configuración y tener un segundo modelo de respaldo: OpenAI ya retiró gpt-4.1-
 
 - **Fuente:** los 66 leads del 01–09/12, conversaciones anteriores, los casos `hoy_falla` del banco de la v1, los 10 de la
   etapa 1 y los ~25 de §1.2. Las respuestas que dieron los asesores desde el CRM sirven de referencia.
-- **Formato** (`eval/casos/*.json`): historial real, mensaje (o ráfaga), contexto (unidad, memoria) y criterios:
+- **Formato** (hecho en la fase 1, ver `eval/README.md`): `eval/casos.py` arma cada caso desde la conversación (historial
+  real, mensaje, contexto) y `eval/etiquetas/*.json` guarda los criterios por id de mensaje:
   - `debe`: responde el tema (piso, metraje…); da el valor correcto; llama `registrar_visita`; guarda `forma_pago=contado`;
   - `no_debe`: otra cifra; "lo confirma un asesor" si el dato existe; afirmación legal; más de una pregunta; preguntar el
     plazo ya dicho; repetir el mensaje anterior.
@@ -349,11 +350,11 @@ producción tendrán ruido: deciden la evaluación y la sombra; el A/B confirma 
 
 | Métrica | Definición | Línea base v1 |
 |---|---|---|
-| Calificación completa | % de leads con nombre válido + plazo + pago con cita | Se calcula en la fase 1 (la muestra sugiere < 10 %) |
+| Calificación completa | % de leads con nombre válido + plazo + pago con cita | 4 de 65 leads de la campaña (6 %) |
 | Visitas registradas | `handoff_requests` tipo visita por lead | 2 de 66 (+1 derivación) |
-| Abandono tras respuesta | Último mensaje del bot sin respuesta en 24 h, separando "tras pregunta sin responder" de "tras cierre" | Fase 1 |
-| Derivaciones innecesarias | Derivaciones o "lo confirma un asesor" con el dato disponible | Fase 1 |
-| Datos con evidencia | % de plazo/pago guardados que son de verdad un plazo/pago | 5 de 12 plazos en la muestra |
+| Abandono tras respuesta | Último mensaje del bot sin respuesta en 24 h, separando "tras pregunta sin responder" de "tras cierre" | 30 de 32 leads sin asesor; 13 tras "¿se adapta a lo que necesitas?" |
+| Derivaciones innecesarias | Derivaciones o "lo confirma un asesor" con el dato disponible | 5 de 6 turnos etiquetados |
+| Datos con evidencia | % de plazo/pago guardados que son de verdad un plazo/pago | 6 de 12 plazos, 7 de 7 pagos |
 | Costo por conversación, latencia | `_uso_openai`, `processed_messages` | US$ 0.005/lead · p50 8.5 s |
 | Respaldo y guardas | % de turnos que cayeron a la v1, por motivo | — |
 
