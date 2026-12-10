@@ -1,0 +1,155 @@
+"""Registro de herramientas del agente: especificación neutra (para cualquier proveedor), validación de argumentos y
+ejecución.
+
+Los esquemas son estrictos (todas las propiedades obligatorias, sin propiedades extra), como piden el modo `strict`
+de OpenAI y de Anthropic; aun así el código valida cada llamada antes de ejecutarla y devuelve el error a la IA en
+lugar de ejecutar algo mal formado. Una fuente caída (inventario, Supabase) no se disimula: la llamada responde
+fuente_no_disponible y `fallo` queda en True, para que el bucle de la fase 3 vuelva a la v1.
+"""
+import copy
+import json
+import logging
+
+from agente import lectura
+from agente.escritura import CAMPOS, MAX_FOTOS, MOTIVOS_DE_CIERRE, SIN_PREFERENCIA, TIPOS_DE_DERIVACION, Escritura
+
+logger = logging.getLogger("arenz.agente")
+
+
+def _objeto(propiedades):
+    return {"type": "object", "properties": propiedades, "required": list(propiedades), "additionalProperties": False}
+
+
+REFERENCIA = {"type": "string", "description": "Referencia pública de la unidad, p. ej. C2-D5ACE8F77103."}
+
+ESPECIFICACIONES = [
+    {"nombre": "unidad_del_anuncio",
+     "descripcion": "La unidad por la que escribe el cliente (la que está en foco o la del anuncio de Meta). Úsala al "
+                    "inicio antes de hablar de un departamento.",
+     "parametros": _objeto({})},
+    {"nombre": "ficha_unidad",
+     "descripcion": "Todos los datos públicos de una unidad, cada uno con fuente y estado (confirmado, por_confirmar, "
+                    "sin_dato). Toda cifra que digas sale de aquí; si un dato es sin_dato, dilo y ofrece un asesor.",
+     "parametros": _objeto({"referencia": REFERENCIA})},
+    {"nombre": "datos_del_anuncio",
+     "descripcion": "Las líneas aprobadas del anuncio de la unidad (sin precio ni metraje, que están en ficha_unidad).",
+     "parametros": _objeto({"referencia": REFERENCIA})},
+    {"nombre": "respuesta_aprobada",
+     "descripcion": "El texto aprobado para un tema (financiamiento, bono, cuota inicial, requisitos, legal, alquiler, "
+                    "negociación, visitas…). Úsalo tal cual; si no hay texto, ofrece un asesor.",
+     "parametros": _objeto({"tema": {"type": "string", "enum": list(lectura.TEMAS)},
+                            "referencia": {"type": "string",
+                                           "description": "Referencia de la unidad en foco, o cadena vacía."}})},
+    {"nombre": "guardar_dato_del_lead",
+     "descripcion": "Guarda un dato que el cliente dio, con la cita literal de su mensaje. El nombre solo si el "
+                    "cliente lo dijo como su nombre.",
+     "parametros": _objeto({"campo": {"type": "string", "enum": list(CAMPOS)},
+                            "valor": {"type": "string", "description": "El dato, breve."},
+                            "cita": {"type": "string",
+                                     "description": "Las palabras exactas del cliente que lo dicen."}})},
+    {"nombre": "enviar_ficha",
+     "descripcion": "Envía la ficha completa de la unidad (la escribe el código). No repitas sus datos en tu texto.",
+     "parametros": _objeto({"referencia": REFERENCIA})},
+    {"nombre": "enviar_fotos",
+     "descripcion": f"Envía fotos aprobadas de la unidad que el cliente aún no recibió (de 1 a {MAX_FOTOS}).",
+     "parametros": _objeto({"referencia": REFERENCIA,
+                            "cantidad": {"type": "integer", "description": f"De 1 a {MAX_FOTOS}."}})},
+    {"nombre": "registrar_visita",
+     "descripcion": "Registra la solicitud de visita cuando el cliente la acepta (solo unidades de entrega "
+                    "inmediata). Sin registrarla, nunca digas que la visita está registrada o coordinada.",
+     "parametros": _objeto({"referencia": REFERENCIA,
+                            "preferencia": {"type": "string",
+                                            "description": "Día u hora que dijo el cliente, literal, o "
+                                                           f"{SIN_PREFERENCIA}."}})},
+    {"nombre": "derivar_a_asesor",
+     "descripcion": "Pide que un asesor contacte al cliente. Sin llamarla, nunca digas que un asesor se comunicará.",
+     "parametros": _objeto({"tipo": {"type": "string", "enum": list(TIPOS_DE_DERIVACION)},
+                            "motivo": {"type": "string", "description": "Una frase para el asesor."}})},
+    {"nombre": "cerrar_conversacion",
+     "descripcion": "Cierra la conversación cuando el cliente no sigue (lo pensará, no le interesa, solo alquila…).",
+     "parametros": _objeto({"motivo": {"type": "string", "enum": list(MOTIVOS_DE_CIERRE)}})},
+]
+POR_NOMBRE = {e["nombre"]: e for e in ESPECIFICACIONES}
+ESCRITURA = {"guardar_dato_del_lead", "enviar_ficha", "enviar_fotos", "registrar_visita", "derivar_a_asesor",
+             "cerrar_conversacion"}
+TIPOS = {"string": str, "integer": int, "boolean": bool, "object": dict}
+
+
+def validar(esquema, argumentos):
+    """None si los argumentos cumplen el esquema (objeto plano con string, integer, boolean y enum); si no, el motivo."""
+    if not isinstance(argumentos, dict):
+        return "los argumentos deben ser un objeto JSON"
+    propiedades = esquema.get("properties", {})
+    sobran = sorted(set(argumentos) - set(propiedades))
+    if sobran and esquema.get("additionalProperties") is False:
+        return f"argumentos desconocidos: {', '.join(sobran)}"
+    faltan = [p for p in esquema.get("required", []) if p not in argumentos]
+    if faltan:
+        return f"faltan argumentos: {', '.join(faltan)}"
+    for nombre, regla in propiedades.items():
+        valor = argumentos[nombre]
+        tipo = TIPOS.get(regla.get("type"))
+        if tipo and (not isinstance(valor, tipo) or (tipo is int and isinstance(valor, bool))):
+            return f"{nombre} debe ser {regla.get('type')}"
+        if "enum" in regla and valor not in regla["enum"]:
+            return f"{nombre} debe ser uno de: {', '.join(map(str, regla['enum']))}"
+    return None
+
+
+class Herramientas:
+    """Las herramientas de un turno, sobre un inventario y la memoria de la conversación.
+
+    registro: cada llamada con sus argumentos y su resultado (las guardas de la fase 3 comprueban las cifras de la
+    respuesta contra estos resultados). acciones: las escrituras pendientes (simuladas en la fase 2).
+    """
+
+    def __init__(self, inventario, memoria, mensajes_cliente, referido=None, nombre_valido=None):
+        self.inventario = inventario
+        self.memoria = memoria
+        self.referido = referido
+        self.escritura = Escritura(inventario, memoria, mensajes_cliente, nombre_valido=nombre_valido)
+        self.registro = []
+        self.fallo = False
+
+    @staticmethod
+    def especificaciones():
+        return copy.deepcopy(ESPECIFICACIONES)
+
+    @property
+    def acciones(self):
+        return self.escritura.acciones
+
+    def ejecutar(self, nombre, argumentos):
+        """El resultado de la herramienta (siempre un dict serializable); nunca lanza."""
+        if isinstance(argumentos, str):
+            try:
+                argumentos = json.loads(argumentos or "{}")
+            except ValueError:
+                argumentos = None
+        especificacion = POR_NOMBRE.get(nombre)
+        if not especificacion:
+            resultado = {"ok": False, "error": f"herramienta desconocida: {nombre}"}
+        else:
+            motivo = validar(especificacion["parametros"], argumentos)
+            if motivo:
+                resultado = {"ok": False, "error": motivo}
+            else:
+                try:
+                    resultado = self._llamar(nombre, argumentos)
+                except Exception as error:  # noqa: BLE001 — una fuente caída no debe tumbar el turno
+                    logger.warning("Herramienta %s sin fuente: %s", nombre, type(error).__name__)
+                    self.fallo = True
+                    resultado = {"ok": False, "error": "fuente_no_disponible"}
+        self.registro.append({"nombre": nombre, "argumentos": argumentos, "resultado": resultado})
+        return resultado
+
+    def _llamar(self, nombre, argumentos):
+        if nombre == "unidad_del_anuncio":
+            return lectura.unidad_del_anuncio(self.inventario, self.memoria, self.referido)
+        if nombre == "ficha_unidad":
+            return lectura.ficha_unidad(self.inventario, argumentos["referencia"])
+        if nombre == "datos_del_anuncio":
+            return lectura.datos_del_anuncio(self.inventario, argumentos["referencia"])
+        if nombre == "respuesta_aprobada":
+            return lectura.respuesta_aprobada(self.inventario, argumentos["tema"], argumentos["referencia"])
+        return getattr(self.escritura, nombre)(**argumentos)

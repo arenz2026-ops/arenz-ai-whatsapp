@@ -1,0 +1,313 @@
+"""Adaptador delgado de modelos (docs/AGENTE_IA_PROPUESTA.md §2.10): OpenAI (Responses API) y Anthropic (Messages
+API) con la misma interfaz, por HTTP con `requests`, como el resto de la app.
+
+La conversación se pasa en un formato neutro y cada adaptador la traduce:
+
+    {"rol": "usuario", "texto": "..."}
+    {"rol": "asistente", "texto": "...", "llamadas": [{"id", "nombre", "argumentos"}], "crudo": [...], "proveedor": "..."}
+    {"rol": "herramientas", "resultados": [{"id", "contenido", "error"}]}
+
+`responder()` devuelve una Respuesta con el texto, las llamadas a herramientas, el uso de tokens y `turno`, el mensaje
+del asistente que se agrega a la conversación para la ronda siguiente. `turno["crudo"]` guarda la salida del proveedor
+tal cual: Anthropic exige recibir de vuelta, sin cambios, los bloques de razonamiento (thinking) de la ronda anterior.
+
+Errores: ErrorDelModelo, con `reintentable`. El adaptador reintenta pocas veces y rápido (WhatsApp no espera); si
+igual falla, el bucle de la fase 3 vuelve a la v1. Un rechazo del modelo o una salida cortada también son errores: una
+respuesta a medias no se envía.
+
+Las claves se leen del entorno (OPENAI_API_KEY, ANTHROPIC_API_KEY, en Render) y nunca se registran.
+"""
+import json
+import logging
+import os
+import time
+from dataclasses import dataclass, field
+
+import requests
+
+logger = logging.getLogger("arenz.agente")
+
+ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
+ANTHROPIC_VERSION = "2026-10-21"
+# Respaldo del lado del servidor si Sonnet 5.5 rechaza una solicitud por sus clasificadores (Haiku 5.5 no lo tiene).
+ANTHROPIC_RESPALDO_BETA = "server-side-fallback-2026-07-01"
+OPENAI_URL = "https://api.openai.com/v1/responses"
+REINTENTABLES = {408, 409, 429, 500, 502, 503, 504, 529}
+INICIO_POR_EL_BOT = "[La conversación la inició el bot con el mensaje siguiente.]"
+
+# US$ por millón de tokens, precios de lista a la fecha (a confirmar con la factura): entrada, entrada leída de caché,
+# entrada escrita en caché (5 minutos) y salida.
+PRECIOS = {
+    "gpt-4.1-mini": {"entrada": 0.40, "cache_leida": 0.10, "cache_escrita": 0.40, "salida": 1.60},
+    "claude-haiku-5-5": {"entrada": 0.10, "cache_leida": 0.01, "cache_escrita": 0.125, "salida": 0.50},
+    "claude-sonnet-5-5": {"entrada": 2.00, "cache_leida": 0.10, "cache_escrita": 2.50, "salida": 10.00},
+}
+
+
+class ErrorDelModelo(Exception):
+    def __init__(self, mensaje, estado=None, reintentable=False):
+        super().__init__(mensaje)
+        self.estado = estado
+        self.reintentable = reintentable
+
+
+@dataclass
+class Respuesta:
+    texto: str
+    llamadas: list
+    uso: dict
+    turno: dict
+    fin: str = "fin"          # fin | herramientas
+    segundos: float = 0.0
+    extra: dict = field(default_factory=dict)
+
+
+def costo(uso):
+    """US$ de una llamada según PRECIOS; None si el modelo no está en la tabla."""
+    precios = PRECIOS.get(uso.get("modelo") or "")
+    if not precios:
+        return None
+    return sum((uso.get(clave) or 0) * precios[clave] for clave in precios) / 1_000_000
+
+
+class Adaptador:
+    proveedor = ""
+    url = ""
+
+    def __init__(self, modelo, clave, timeout=12, reintentos=1, espera=0.5, max_salida=4096, post=None,
+                 dormir=time.sleep):
+        self.modelo = modelo
+        self.clave = clave
+        self.timeout = timeout
+        self.reintentos = reintentos
+        self.espera = espera
+        self.max_salida = max_salida
+        self._post = post
+        self.dormir = dormir
+
+    # --------------------------------------------------------------------- interfaz
+    def responder(self, instrucciones, mensajes, herramientas):
+        """Una ronda: instrucciones fijas, la conversación neutra y las especificaciones de herramientas."""
+        inicio = time.monotonic()
+        datos = self._enviar(self.cuerpo(instrucciones, mensajes, herramientas))
+        respuesta = self.leer(datos)
+        respuesta.segundos = round(time.monotonic() - inicio, 3)
+        return respuesta
+
+    # --------------------------------------------------------------------- HTTP
+    def cabeceras(self):
+        raise NotImplementedError
+
+    def cuerpo(self, instrucciones, mensajes, herramientas):
+        raise NotImplementedError
+
+    def leer(self, datos):
+        raise NotImplementedError
+
+    def _enviar(self, cuerpo):
+        post = self._post or requests.post
+        for intento in range(self.reintentos + 1):
+            espera = self.espera * (2 ** intento)
+            try:
+                respuesta = post(self.url, headers=self.cabeceras(), json=cuerpo, timeout=self.timeout)
+            except requests.RequestException as error:
+                fallo = ErrorDelModelo(f"{self.proveedor}: sin conexión ({type(error).__name__})", reintentable=True)
+            else:
+                if respuesta.status_code < 400:
+                    try:
+                        return respuesta.json()
+                    except ValueError:
+                        raise ErrorDelModelo(f"{self.proveedor}: la respuesta no es JSON") from None
+                fallo = ErrorDelModelo(f"{self.proveedor}: HTTP {respuesta.status_code} {self._tipo_de_error(respuesta)}",
+                                       estado=respuesta.status_code,
+                                       reintentable=respuesta.status_code in REINTENTABLES)
+                espera = self._espera_indicada(respuesta, espera)
+            if not fallo.reintentable or intento == self.reintentos:
+                raise fallo
+            logger.warning("%s; reintento %s", fallo, intento + 1)
+            self.dormir(min(espera, 2.0))
+        raise ErrorDelModelo(f"{self.proveedor}: sin respuesta")  # no se llega aquí
+
+    @staticmethod
+    def _tipo_de_error(respuesta):
+        """El tipo de error de la API (rate_limit_error, overloaded_error, model_not_found…), sin el mensaje."""
+        try:
+            error = respuesta.json().get("error") or {}
+        except (ValueError, AttributeError):
+            return ""
+        return str(error.get("type") or error.get("code") or "") if isinstance(error, dict) else ""
+
+    @staticmethod
+    def _espera_indicada(respuesta, espera):
+        try:
+            return float((getattr(respuesta, "headers", None) or {}).get("retry-after", espera))
+        except (TypeError, ValueError):
+            return espera
+
+    @staticmethod
+    def _json(contenido):
+        return contenido if isinstance(contenido, str) else json.dumps(contenido, ensure_ascii=False, default=str)
+
+
+class Anthropic(Adaptador):
+    """Messages API. Herramientas estrictas, tool_choice auto (Sonnet 5.5 rechaza forzar una herramienta), razonamiento
+    adaptativo por defecto con esfuerzo bajo, y caché del prompt: un punto fijo al final de las instrucciones (que
+    cubre herramientas e instrucciones) y el automático al final de la conversación."""
+
+    proveedor = "anthropic"
+    url = ANTHROPIC_URL
+
+    def __init__(self, modelo, clave, esfuerzo="low", **opciones):
+        super().__init__(modelo, clave, **opciones)
+        self.esfuerzo = esfuerzo
+
+    def _respaldo_del_servidor(self):
+        return self.modelo == "claude-sonnet-5-5"
+
+    def cabeceras(self):
+        cabeceras = {"x-api-key": self.clave, "anthropic-version": ANTHROPIC_VERSION, "content-type": "application/json"}
+        if self._respaldo_del_servidor():
+            cabeceras["anthropic-beta"] = ANTHROPIC_RESPALDO_BETA
+        return cabeceras
+
+    def mensajes(self, mensajes):
+        salida = []
+        for mensaje in mensajes:
+            rol = mensaje.get("rol")
+            if rol == "usuario":
+                salida.append({"role": "user", "content": mensaje.get("texto") or ""})
+            elif rol == "asistente":
+                if mensaje.get("proveedor") == self.proveedor and mensaje.get("crudo"):
+                    contenido = mensaje["crudo"]
+                else:
+                    contenido = ([{"type": "text", "text": mensaje["texto"]}] if mensaje.get("texto") else []) + [
+                        {"type": "tool_use", "id": l["id"], "name": l["nombre"], "input": l.get("argumentos") or {}}
+                        for l in mensaje.get("llamadas") or []]
+                if contenido:
+                    salida.append({"role": "assistant", "content": contenido})
+            elif rol == "herramientas":
+                salida.append({"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": r["id"], "content": self._json(r.get("contenido")),
+                     **({"is_error": True} if r.get("error") else {})}
+                    for r in mensaje.get("resultados") or []]})
+        if salida and salida[0]["role"] != "user":
+            salida.insert(0, {"role": "user", "content": INICIO_POR_EL_BOT})
+        return salida
+
+    def cuerpo(self, instrucciones, mensajes, herramientas):
+        cuerpo = {
+            "model": self.modelo,
+            "max_tokens": self.max_salida,
+            "system": [{"type": "text", "text": instrucciones, "cache_control": {"type": "ephemeral"}}],
+            "messages": self.mensajes(mensajes),
+            "cache_control": {"type": "ephemeral"},
+            "output_config": {"effort": self.esfuerzo},
+        }
+        if herramientas:
+            cuerpo["tools"] = [{"name": h["nombre"], "description": h["descripcion"], "input_schema": h["parametros"],
+                                "strict": True} for h in herramientas]
+            cuerpo["tool_choice"] = {"type": "auto"}
+        if self._respaldo_del_servidor():
+            cuerpo["fallbacks"] = "default"
+        return cuerpo
+
+    def leer(self, datos):
+        motivo = datos.get("stop_reason")
+        if motivo == "refusal":
+            raise ErrorDelModelo("anthropic: el modelo rechazó la solicitud")
+        if motivo == "max_tokens":
+            raise ErrorDelModelo("anthropic: la respuesta se cortó por el límite de salida")
+        contenido = datos.get("content") or []
+        texto = "".join(b.get("text") or "" for b in contenido if b.get("type") == "text").strip()
+        llamadas = [{"id": b.get("id"), "nombre": b.get("name"), "argumentos": b.get("input")}
+                    for b in contenido if b.get("type") == "tool_use"]
+        uso = datos.get("usage") or {}
+        uso = {"modelo": datos.get("model") or self.modelo, "entrada": uso.get("input_tokens"),
+               "cache_leida": uso.get("cache_read_input_tokens"), "cache_escrita": uso.get("cache_creation_input_tokens"),
+               "salida": uso.get("output_tokens")}
+        turno = {"rol": "asistente", "texto": texto, "llamadas": llamadas, "crudo": contenido,
+                 "proveedor": self.proveedor}
+        return Respuesta(texto=texto, llamadas=llamadas, uso=uso, turno=turno,
+                         fin="herramientas" if llamadas else "fin")
+
+
+class OpenAI(Adaptador):
+    """Responses API, sin guardar nada en OpenAI (store=false), con herramientas estrictas y tool_choice auto."""
+
+    proveedor = "openai"
+    url = OPENAI_URL
+
+    def cabeceras(self):
+        return {"Authorization": f"Bearer {self.clave}", "Content-Type": "application/json"}
+
+    def entrada(self, mensajes):
+        salida = []
+        for mensaje in mensajes:
+            rol = mensaje.get("rol")
+            if rol == "usuario":
+                salida.append({"role": "user", "content": mensaje.get("texto") or ""})
+            elif rol == "asistente":
+                if mensaje.get("proveedor") == self.proveedor and mensaje.get("crudo"):
+                    salida.extend(mensaje["crudo"])
+                    continue
+                if mensaje.get("texto"):
+                    salida.append({"role": "assistant", "content": mensaje["texto"]})
+                salida.extend({"type": "function_call", "call_id": l["id"], "name": l["nombre"],
+                               "arguments": self._json(l.get("argumentos") or {})}
+                              for l in mensaje.get("llamadas") or [])
+            elif rol == "herramientas":
+                salida.extend({"type": "function_call_output", "call_id": r["id"],
+                               "output": self._json(r.get("contenido"))}
+                              for r in mensaje.get("resultados") or [])
+        return salida
+
+    def cuerpo(self, instrucciones, mensajes, herramientas):
+        cuerpo = {"model": self.modelo, "store": False, "max_output_tokens": self.max_salida,
+                  "instructions": instrucciones, "input": self.entrada(mensajes)}
+        if herramientas:
+            cuerpo["tools"] = [{"type": "function", "name": h["nombre"], "description": h["descripcion"],
+                                "parameters": h["parametros"], "strict": True} for h in herramientas]
+            cuerpo["tool_choice"] = "auto"
+        return cuerpo
+
+    def leer(self, datos):
+        if datos.get("status") == "incomplete":
+            motivo = (datos.get("incomplete_details") or {}).get("reason")
+            raise ErrorDelModelo(f"openai: respuesta incompleta ({motivo})")
+        salida = datos.get("output") or []
+        partes = [c for item in salida if item.get("type") == "message" for c in item.get("content") or []]
+        if any(c.get("type") == "refusal" for c in partes):
+            raise ErrorDelModelo("openai: el modelo rechazó la solicitud")
+        texto = "".join(c.get("text") or "" for c in partes if c.get("type") == "output_text").strip()
+        llamadas = []
+        for item in salida:
+            if item.get("type") == "function_call":
+                try:
+                    argumentos = json.loads(item.get("arguments") or "{}")
+                except ValueError:
+                    argumentos = item.get("arguments")  # Herramientas.ejecutar lo rechaza con el motivo
+                llamadas.append({"id": item.get("call_id"), "nombre": item.get("name"), "argumentos": argumentos})
+        uso = datos.get("usage") or {}
+        leida = (uso.get("input_tokens_details") or {}).get("cached_tokens") or 0
+        uso = {"modelo": datos.get("model") or self.modelo,
+               "entrada": (uso.get("input_tokens") or 0) - leida if uso.get("input_tokens") is not None else None,
+               "cache_leida": leida, "cache_escrita": 0, "salida": uso.get("output_tokens")}
+        turno = {"rol": "asistente", "texto": texto, "llamadas": llamadas, "crudo": salida, "proveedor": self.proveedor}
+        return Respuesta(texto=texto, llamadas=llamadas, uso=uso, turno=turno,
+                         fin="herramientas" if llamadas else "fin")
+
+
+def adaptador(modelo, **opciones):
+    """El adaptador para un modelo, con su clave del entorno; None si falta la clave."""
+    if modelo.startswith("claude-"):
+        clave = os.getenv("ANTHROPIC_API_KEY", "")
+        return Anthropic(modelo, clave, **opciones) if clave else None
+    clave = os.getenv("OPENAI_API_KEY", "")
+    return OpenAI(modelo, clave, **opciones) if clave else None
+
+
+def desde_entorno():
+    """(principal, respaldo) según AGENTE_MODELO y AGENTE_MODELO_RESPALDO; cualquiera puede ser None."""
+    principal = os.getenv("AGENTE_MODELO", "gpt-4.1-mini")
+    respaldo = os.getenv("AGENTE_MODELO_RESPALDO", "")
+    return adaptador(principal), (adaptador(respaldo) if respaldo and respaldo != principal else None)

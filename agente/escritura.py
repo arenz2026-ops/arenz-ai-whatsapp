@@ -1,0 +1,240 @@
+"""Herramientas de escritura del agente, en simulación (docs/AGENTE_IA_PROPUESTA.md §2.3).
+
+La IA pide; el código valida y deja una acción pendiente en `Escritura.acciones`. En la fase 2 nada se ejecuta: no se
+escribe en Supabase ni se envía nada por WhatsApp. La memoria de la conversación sí se actualiza en el momento, para
+que el resto del turno vea lo guardado (una ficha ya enviada no se vuelve a pedir, una foto no se repite).
+
+Cada herramienta devuelve {"ok": True, ...} con lo que de verdad se hizo ("hecho"), para que la respuesta de la IA
+prometa exactamente eso, o {"ok": False, "error": ...} con el motivo, para que no prometa nada.
+"""
+import re
+import unicodedata
+
+from agente.datos import MARCA
+
+CAMPOS = ("nombre", "plazo", "forma_pago", "estado_credito", "se_adapta", "requisito", "objecion",
+          "preferencia_visita")
+TIPOS_DE_DERIVACION = ("llamada", "asesor", "dato_pendiente", "negociacion", "legal")
+MOTIVOS_DE_CIERRE = ("lo_pensara", "no_le_interesa", "solo_alquiler", "fuera_de_lima", "otro")
+MAX_FOTOS = 5
+SIN_PREFERENCIA = "sin_preferencia"
+
+# Palabras de consulta o de respuesta que no son nombres: 05/12, "Precio" quedó como nombre de un cliente (…1136).
+NO_ES_NOMBRE = {
+    "precio", "precios", "costo", "cuanto", "ubicacion", "direccion", "donde", "informacion", "info", "detalles",
+    "foto", "fotos", "video", "departamento", "depa", "dpto", "casa", "visita", "visitar", "cochera", "estacionamiento",
+    "metraje", "area", "piso", "pisos", "dormitorio", "dormitorios", "bano", "banos", "credito", "contado", "hipotecario",
+    "banco", "bono", "afp", "inicial", "cuota", "hola", "buenas", "buenos", "dias", "tardes", "noches", "gracias", "ok",
+    "okey", "si", "no", "claro", "listo", "perfecto", "genial", "quiero", "quisiera", "interesa", "interesado",
+    "interesada", "consulta", "pregunta", "asesor", "asesora", "agente", "corredor", "cliente", "senor", "senora", "sr",
+    "sra", "srta", "joven", "amigo", "amiga", "manana", "hoy", "ahora", "pronto", "lima", "chorrillos", "surco",
+    "miraflores", "barranco", "lince", "venta", "alquiler", "compra", "comprar", "soles", "dolares", "mil", "anuncio",
+    "publicacion", "disponible", "vendido", "mas", "otra", "otro", "nada", "bien", "excelente", "chevere", "bacan",
+}
+CONECTORES = {"de", "del", "la", "las", "los", "y"}
+PALABRA_DE_NOMBRE = re.compile(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ'\-]{2,20}")
+
+PLAZOS = (
+    ("sin_definir", r"no s[eé]\b|evaluando|todav[ií]a no|a[uú]n no|por definir|depende|viendo"),
+    ("inmediato", r"\bya\b|\bahora\b|inmediat|lo antes posible|cuanto antes|urgente|este mes|apuro|de frente"),
+    ("1_3_meses", r"\b(?:1|un|uno|2|dos|3|tres)\s*mes|pr[oó]ximo mes|siguiente mes"),
+    ("3_6_meses", r"\b(?:4|cuatro|5|cinco|6|seis)\s*meses|medio a[nñ]o"),
+    ("6_12_meses", r"\b(?:7|8|9|10|11|12|siete|ocho|nueve|diez|once|doce)\s*meses|fin(?:ales)? de a[nñ]o|este a[nñ]o"),
+    ("mas_de_un_ano", r"pr[oó]ximo a[nñ]o|\b(?:un|1|dos|2)\s*a[nñ]os?\b|\b20(?:2[7-9]|3\d)\b"),
+)
+FORMAS_DE_PAGO = (
+    ("por_definir", r"no s[eé]\b|evaluando|depende|por definir|todav[ií]a no"),
+    ("mixto", r"ambos|mixto|parte\b.*\bparte|ahorros? y (?:cr[eé]dito|banco)|(?:cr[eé]dito|banco).* y .*contado"),
+    ("credito_hipotecario", r"cr[eé]dito|hipotec|\bbanco|financ|pr[eé]stamo"),
+    ("contado", r"contado|efectivo|\bcash\b|ahorros|recursos propios"),
+)
+ESTADOS_DE_CREDITO = (
+    ("no_califica", r"no califico|me rechaz|no me (?:aprob|dieron)"),
+    ("aprobado", r"aprobad|precalific|pre-?aprobad|ya (?:tengo|me dieron) el cr[eé]dito"),
+    ("en_tramite", r"tr[aá]mite|evaluaci[oó]n|evaluando|en proceso|solicit"),
+    ("sin_iniciar", r"no he|a[uú]n no|todav[ií]a no|sin iniciar|no tengo|por iniciar"),
+)
+ENCAJE = (
+    ("parcial", r"\bpero\b|aunque|m[aá]s o menos|depende|casi"),
+    ("no", r"^\s*no\b|no se adapta|no me sirve|no me gusta|no me interesa|muy peque|no es lo que"),
+    ("si", r"^\s*s[ií]\b|me gusta|me encanta|se adapta|perfecto|me sirve|me interesa|est[aá] bien|excelente"),
+)
+NORMALIZADORES = {"plazo": PLAZOS, "forma_pago": FORMAS_DE_PAGO, "estado_credito": ESTADOS_DE_CREDITO, "se_adapta": ENCAJE}
+
+
+def plano(texto):
+    """Sin tildes, en minúsculas y con un solo espacio entre palabras: para comparar citas con lo que escribió el
+    cliente aunque la IA cambie una tilde o un signo."""
+    sin_tildes = "".join(c for c in unicodedata.normalize("NFD", (texto or "").casefold())
+                         if unicodedata.category(c) != "Mn")
+    return " ".join(re.findall(r"[a-z0-9ñ]+", sin_tildes))
+
+
+def normalizar(campo, valor, cita=""):
+    """La etiqueta fija del valor (plazo, forma de pago, estado del crédito, encaje), o None si no se reconoce."""
+    opciones = NORMALIZADORES.get(campo)
+    if not opciones:
+        return None
+    etiquetas = [etiqueta for etiqueta, _ in opciones]
+    if valor in etiquetas:
+        return valor
+    for texto in (valor, cita):
+        for etiqueta, patron in opciones:
+            if re.search(patron, texto or "", re.IGNORECASE):
+                return etiqueta
+    return None
+
+
+def nombre_propio(valor):
+    """'ana maría' -> 'Ana María'; None si no parece un nombre de persona (1 a 4 palabras con letras, sin palabras de
+    consulta ni de otras respuestas)."""
+    palabras = (valor or "").strip(" .,!¡").split()
+    if not palabras or len(palabras) > 6 or not all(PALABRA_DE_NOMBRE.fullmatch(p) for p in palabras):
+        return None
+    reales = [p for p in palabras if p.casefold() not in CONECTORES]
+    if not 1 <= len(reales) <= 4 or palabras[0].casefold() in CONECTORES or palabras[-1].casefold() in CONECTORES:
+        return None
+    if any(plano(p) in NO_ES_NOMBRE for p in reales):
+        return None
+    return " ".join(p.casefold() if p.casefold() in CONECTORES else p[:1].upper() + p[1:].lower() for p in palabras)
+
+
+class Escritura:
+    """Valida y registra las escrituras que pide la IA durante un turno, sin ejecutarlas.
+
+    mensajes_cliente: lo que escribió el cliente en este turno y en el historial reciente; toda cita y toda preferencia
+    de visita tienen que estar ahí, literal.
+    nombre_valido: validación adicional del nombre (en la fase 3, app.bare_name de la v1).
+    """
+
+    def __init__(self, inventario, memoria, mensajes_cliente, nombre_valido=None):
+        self.inventario = inventario
+        self.memoria = memoria
+        self.mensajes_cliente = [m for m in mensajes_cliente or [] if isinstance(m, str) and m.strip()]
+        self.nombre_valido = nombre_valido
+        self.acciones = []
+
+    # ------------------------------------------------------------------ utilidades
+    def _citado(self, texto):
+        buscado = plano(texto)
+        return bool(buscado) and any(buscado in plano(m) for m in self.mensajes_cliente)
+
+    def _unidad(self, referencia):
+        referencia = (referencia or "").strip()
+        return (referencia, self.inventario.unit_item(referencia)) if referencia else (referencia, None)
+
+    @staticmethod
+    def _error(motivo):
+        return {"ok": False, "error": motivo}
+
+    # ------------------------------------------------------------------ herramientas
+    def guardar_dato_del_lead(self, campo, valor, cita):
+        valor, cita = (valor or "").strip(), (cita or "").strip()
+        if campo not in CAMPOS:
+            return self._error(f"campo desconocido; usa uno de: {', '.join(CAMPOS)}")
+        if not valor or not cita:
+            return self._error("valor y cita son obligatorios")
+        if len(valor) > 120 or len(cita) > 300:
+            return self._error("valor o cita demasiado largos")
+        if not self._citado(cita):
+            return self._error("la cita tiene que copiar literalmente lo que escribió el cliente")
+        lead = self.memoria["lead"]
+        normalizado = None
+        if campo == "nombre":
+            actual = lead.get("nombre") or {}
+            if actual.get("fuente") == "manual":
+                return self._error("el nombre lo cargó un asesor: no se cambia")
+            normalizado = nombre_propio(valor)
+            if not normalizado or (self.nombre_valido and not self.nombre_valido(normalizado)):
+                return self._error("eso no es un nombre de persona; no lo guardes")
+            if not all(plano(p) in plano(cita).split() for p in normalizado.split() if p.casefold() not in CONECTORES):
+                return self._error("el nombre tiene que estar en la cita")
+        else:
+            normalizado = normalizar(campo, valor, cita)
+        registro = {"valor": normalizado or valor, "texto": valor, "cita": cita, "fuente": "cliente"}
+        if campo in ("requisito", "objecion"):
+            lista = lead.setdefault(campo + "s" if campo == "requisito" else "objeciones", [])
+            if all(plano(r.get("texto")) != plano(valor) for r in lista):
+                lista.append(registro)
+        else:
+            lead[campo] = registro
+        self.acciones.append({"tipo": "guardar_dato", "campo": campo, "valor": registro["valor"], "texto": valor,
+                              "cita": cita})
+        return {"ok": True, "campo": campo, "guardado": registro["valor"]}
+
+    def enviar_ficha(self, referencia):
+        referencia, item = self._unidad(referencia)
+        if not item:
+            return self._error("la unidad no está activa en el inventario")
+        enviadas = self.memoria.setdefault("fichas_enviadas", [])
+        self.memoria["unidad_en_foco"] = referencia
+        if referencia in enviadas:
+            return {"ok": True, "ya_enviada": True,
+                    "hecho": "La ficha ya se envió en esta conversación: no la repitas; responde lo que pregunta."}
+        enviadas.append(referencia)
+        self.acciones.append({"tipo": "enviar_ficha", "referencia": referencia})
+        return {"ok": True, "hecho": "El código enviará la ficha completa de la unidad. No repitas sus datos."}
+
+    def enviar_fotos(self, referencia, cantidad):
+        referencia, item = self._unidad(referencia)
+        if not item:
+            return self._error("la unidad no está activa en el inventario")
+        if isinstance(cantidad, bool) or not isinstance(cantidad, int) or not 1 <= cantidad <= MAX_FOTOS:
+            return self._error(f"cantidad entre 1 y {MAX_FOTOS}")
+        aprobadas = list(self.inventario.photos_for_reference(referencia, limit=50) or [])
+        if not aprobadas:
+            return self._error("la unidad no tiene fotos aprobadas para clientes; ofrece un asesor")
+        ya = self.memoria.setdefault("fotos_enviadas", {}).setdefault(referencia, [])
+        nuevas = [u for u in aprobadas if u not in ya][:cantidad]
+        if not nuevas:
+            return self._error("ya se enviaron todas las fotos aprobadas; ofrece un asesor para más imágenes y planos")
+        ya.extend(nuevas)
+        self.memoria["unidad_en_foco"] = referencia
+        self.acciones.append({"tipo": "enviar_fotos", "referencia": referencia, "urls": nuevas})
+        return {"ok": True, "enviadas": len(nuevas), "quedan": len([u for u in aprobadas if u not in ya])}
+
+    def registrar_visita(self, referencia, preferencia):
+        referencia, item = self._unidad(referencia)
+        if not item:
+            return self._error("la unidad no está activa en el inventario")
+        if item.get("delivery") != "inmediata":
+            return self._error("solo se registran visitas de unidades de entrega inmediata; ofrece planos y brochure "
+                               "con un asesor")
+        preferencia = (preferencia or "").strip()
+        if not preferencia or len(preferencia) > 120:
+            return self._error(f"indica el día u hora que dijo el cliente, o {SIN_PREFERENCIA}")
+        if preferencia != SIN_PREFERENCIA and not self._citado(preferencia):
+            return self._error("la preferencia tiene que ser lo que escribió el cliente, literal")
+        visitas = self.memoria.setdefault("visitas", [])
+        hecho = (f"Visita registrada para la referencia {referencia}; un asesor de {MARCA} confirmará el día y la hora "
+                 "con el cliente.")
+        self.memoria["unidad_en_foco"] = referencia
+        if referencia in visitas:
+            return {"ok": True, "ya_registrada": True, "hecho": hecho}
+        visitas.append(referencia)
+        self.memoria.setdefault("pendientes_asesor", []).append({"tipo": "visita", "referencia": referencia,
+                                                                "preferencia": preferencia})
+        self.acciones.append({"tipo": "registrar_visita", "referencia": referencia, "preferencia": preferencia})
+        return {"ok": True, "hecho": hecho}
+
+    def derivar_a_asesor(self, tipo, motivo):
+        motivo = (motivo or "").strip()
+        if tipo not in TIPOS_DE_DERIVACION:
+            return self._error(f"tipo desconocido; usa uno de: {', '.join(TIPOS_DE_DERIVACION)}")
+        if not motivo or len(motivo) > 300:
+            return self._error("explica el motivo en una frase")
+        referencia = self.memoria.get("unidad_en_foco")
+        pendientes = self.memoria.setdefault("pendientes_asesor", [])
+        hecho = f"Solicitud registrada: un asesor de {MARCA} se comunicará con el cliente."
+        if any(p.get("tipo") == tipo and p.get("referencia") == referencia for p in pendientes):
+            return {"ok": True, "ya_derivado": True, "hecho": hecho}
+        pendientes.append({"tipo": tipo, "referencia": referencia, "motivo": motivo})
+        self.acciones.append({"tipo": "derivar", "subtipo": tipo, "motivo": motivo, "referencia": referencia})
+        return {"ok": True, "hecho": hecho}
+
+    def cerrar_conversacion(self, motivo):
+        if motivo not in MOTIVOS_DE_CIERRE:
+            return self._error(f"motivo desconocido; usa uno de: {', '.join(MOTIVOS_DE_CIERRE)}")
+        self.memoria["cerrada"] = motivo
+        self.acciones.append({"tipo": "cerrar", "motivo": motivo})
+        return {"ok": True, "hecho": "Conversación cerrada; despídete sin hacer más preguntas."}
