@@ -1,5 +1,6 @@
--- Agente IA · modo sombra (fase 4, docs/AGENTE_IA_PROPUESTA.md §2.8 y §3.2). SIN APLICAR: se aplica con la
--- confirmación de Rildo, junto con AGENTE_IA=sombra y la clave del proveedor del modelo en Render.
+-- Agente IA · modo sombra (fase 4, docs/AGENTE_IA_PROPUESTA.md §2.8 y §3.2). APLICADO en producción el 10/12 con la
+-- confirmación de Rildo (migración agente_sombra). Se enciende con AGENTE_IA=sombra y la clave del proveedor del
+-- modelo en Render. Es idempotente: se puede volver a correr.
 --
 -- Con AGENTE_IA=sombra la v1 sigue respondiendo. El webhook deja aquí una copia de cada turno (el mensaje del cliente,
 -- el estado de la sesión antes del turno y lo que respondió la v1). Cada minuto, solo si hay turnos en cola, Supabase

@@ -1,5 +1,6 @@
--- Agente IA · campaña (fase 5, docs/AGENTE_IA_PROPUESTA.md §2.3, §2.8 y §3.4). SIN APLICAR: se aplica con la
--- confirmación de Rildo, antes de poner AGENTE_IA=campana en Render.
+-- Agente IA · campaña (fase 5, docs/AGENTE_IA_PROPUESTA.md §2.3, §2.8 y §3.4). APLICADO en producción el 10/12 con la
+-- confirmación de Rildo (migración agente_campana, con las filas de crm_ad_units de los 3 anuncios con leads). Es
+-- idempotente: se puede volver a correr.
 --
 -- Con AGENTE_IA=campana el agente responde a los leads de las unidades con campaña activa (crm_ad_campaigns) y sus
 -- escrituras (datos del lead, visitas, derivaciones) se guardan en el mismo commit atómico de la v1
