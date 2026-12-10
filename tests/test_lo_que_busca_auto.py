@@ -107,6 +107,10 @@ class RegeneraTest(unittest.TestCase):
         self.assertEqual(res[0][1], "error")
         self.assertEqual(cola.terminados[0][2], "ConnectionError")
 
+    def test_instrucciones_separan_oferta_de_busqueda(self):
+        self.assertIn("OFERTA NO ES BÚSQUEDA", qa.INSTRUCTIONS)
+        self.assertIn("precio del anuncio", qa.INSTRUCTIONS)
+
     def test_esquema_estricto_completo(self):
         def revisa(schema):
             if schema.get("type") == "object":
