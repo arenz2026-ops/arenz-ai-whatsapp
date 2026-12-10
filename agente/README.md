@@ -26,6 +26,13 @@ historial y en el CRM), y cierra los anteriores cuando el turno ya está confirm
 atienda varios pedidos a la vez (`GUNICORN_CMD_ARGS=--threads 8` en Render; un solo worker): con un hilo no hay nada
 que juntar. Siempre, con o sin la variable, dos turnos del mismo cliente no se procesan a la vez (candado por teléfono).
 
+Audios (fase 7, `audios.py` en la raíz). Con `TRANSCRIBIR_AUDIOS=on`, el webhook reclama el audio, lo baja de la Graph
+API y lo transcribe con OpenAI (la misma `OPENAI_API_KEY` de la v1; `AUDIOS_MODELO`, por defecto
+`gpt-4o-mini-transcribe`, unos US$ 0.003 por minuto). Lo atiende la v1 o el agente como si el cliente lo hubiera escrito;
+en el historial, en el CRM y en el aviso al asesor queda con 🎤 delante, y el costo queda en `extraction._uso_openai`
+(`tipo: audio`). Si no se puede (más de 3 MB, formato, red, transcripción vacía), queda como hoy: se pide que lo escriba.
+Apagado por defecto: enviar la voz del cliente a un proveedor lo decide ARENZ.
+
 Con `campana` u `on`, en el webhook (`app.agent_campaign_turn`): el agente corre en un hilo con el historial de
 `conversation_messages`, el nombre del CRM y el estado de la sesión. Si a los 8 s no terminó, la v1 prepara su
 observación en paralelo (así la llamada a OpenAI de la v1 solo se paga en los turnos lentos y un respaldo por tiempo

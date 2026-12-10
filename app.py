@@ -22,6 +22,7 @@ import requests
 from flask import Flask, jsonify, redirect, request
 
 import advisor_notify
+import audios
 import embedded_signup
 import inventory_staging
 import rafagas
@@ -5220,9 +5221,33 @@ def captioned_messages(data):
 
 
 def unreadable_messages(data):
-    """Mensajes sin texto que atender. "unsupported" solo si viene de un anuncio: también llega cuando el cliente borra algo."""
-    return [message for message in webhook_messages(data) if not media_caption(message)
+    """Mensajes sin texto que atender. "unsupported" solo si viene de un anuncio: también llega cuando el cliente borra algo.
+    Con TRANSCRIBIR_AUDIOS=on los audios van con los mensajes de texto (audio_messages)."""
+    return [message for message in webhook_messages(data) if not media_caption(message) and not is_transcribable(message)
             and (message.get("type") in UNREADABLE_KINDS or message.get("type") == "unsupported" and ad_referral_row(message["from"], message))]
+
+
+def is_transcribable(message):
+    return message.get("type") == "audio" and audios.activos() and bool(audios.media_id(message))
+
+
+def audio_messages(data):
+    """Con TRANSCRIBIR_AUDIOS=on (audios.py), los audios se atienden como texto: se transcriben después de reclamarlos,
+    para no pagar dos veces el reintento de Meta."""
+    return [{**message, "text": {"body": ""}} for message in webhook_messages(data) if is_transcribable(message)]
+
+
+def transcribe_audio(message):
+    """El texto del audio, o None (se atiende como hoy: se pide que lo escriba). Queda en el uso de OpenAI del turno."""
+    started = time.monotonic()
+    token, _ = embedded_signup.active_credentials(WHATSAPP_TOKEN, PHONE_NUMBER_ID)
+    text, reason = audios.texto_del_audio(message, token, GRAPH_API_VERSION, OPENAI_API_KEY)
+    seconds = round(time.monotonic() - started, 2)
+    calls = _openai_calls.get()
+    if calls is not None:
+        calls.append({"tipo": "audio", "modelo": audios.modelo(), "ok": bool(text), "segundos": seconds})
+    logger.info("Audio transcription: ok=%s reason=%s seconds=%s", bool(text), reason, seconds)
+    return text
 
 
 def save_message_once(memory, phone, key, direction, content):
@@ -5243,23 +5268,26 @@ def unreadable_reply(memory, phone):
     return f"¡Hola! 😊 Soy {ASSISTANT_NAME}, de {COMMERCIAL_BRAND}. {UNREADABLE_REPLY}" if previous is None else UNREADABLE_REPLY
 
 
-def handle_unreadable_message(memory, message, now=None):
+def handle_unreadable_message(memory, message, now=None, claim_token=None):
     """Guarda el mensaje, el contacto y el anuncio, y pide que lo escriba. Devuelve 'received', 'duplicate' o 'failed'.
 
     El CRM crea el contacto al ver el mensaje en el historial. La búsqueda no se toca: la última pregunta del bot sigue
     siendo la misma. El aviso se envía una vez por hora a cada cliente (un álbum llega como varios mensajes).
+    claim_token: el mensaje ya lo reclamó el webhook (un audio que no se pudo transcribir, audios.py).
     """
     sender, message_id = message["from"], message["id"]
     if not memory:
         return "duplicate"
-    claim_token = None
+    claimed = claim_token is not None
     try:
-        outcome, claim_token = memory.claim_work(message_id)
-        if outcome not in ("claimed", "reclaimed"):
-            return "duplicate"
+        if not claimed:
+            outcome, claim_token = memory.claim_work(message_id)
+            if outcome not in ("claimed", "reclaimed"):
+                return "duplicate"
         kind = UNREADABLE_KINDS.get(message["type"], "un mensaje que no se puede leer")
         save_message_once(memory, sender, f"in:{message_id}", "inbound", f"[El cliente envió {kind}]")
-        record_ad_referral(memory, sender, message)
+        if not claimed:
+            record_ad_referral(memory, sender, message)
         hour = (now or datetime.now(timezone.utc)).strftime("%Y%m%d%H")
         reply = None
         # Un sticker en plena conversación no pide respuesta.
@@ -5558,10 +5586,12 @@ def enqueue_agent_shadow(memory, message_id, sender, raw_text, previous, referra
         return False
 
 
-def webhook_turn(memory, claim_token, message_id, sender, text, referral, timings, webhook_started_at):
+def webhook_turn(memory, claim_token, message_id, sender, text, referral, timings, webhook_started_at, shown=None):
     """Un turno del bot para el mensaje del cliente (o la ráfaga, rafagas.py): decide la respuesta (agente IA o v1),
     la confirma en el commit atómico y la envía. Los errores de red o de commit suben al webhook, que marca el mensaje
-    como fallido y responde 500 para que Meta lo reintente."""
+    como fallido y responde 500 para que Meta lo reintente.
+
+    shown: lo que queda en el historial y ve el asesor, si no es el texto (un audio transcrito va con 🎤, audios.py)."""
     raw_text = text
     fallback = generate_reply(sender, text)
     started_at = time.monotonic()
@@ -5603,13 +5633,13 @@ def webhook_turn(memory, claim_token, message_id, sender, text, referral, timing
     started_at = time.monotonic()
     if memory:
         # All mandatory internal state commits before attempting Meta.
-        commit_consistent_turn(memory, claim_token, sender, message_id, text, reply, effective_observation, criteria, stage, summary, previous, turn_state, inventory_matches, inventory_cutoff, raw_inbound=raw_text, **handoff_choice)
+        commit_consistent_turn(memory, claim_token, sender, message_id, text, reply, effective_observation, criteria, stage, summary, previous, turn_state, inventory_matches, inventory_cutoff, raw_inbound=shown or raw_text, **handoff_choice)
     else:
         persist_conversation_turn(sender, message_id, text, reply, effective_observation, criteria, stage, summary, previous, timings, turn_state)
         profile_session = {**user_sessions.get(sender, {})}
         if criteria:
             profile_session.update({"intent": criteria.get("operation"), "district": ", ".join(criteria.get("districts", [])) or None, "budget": f"{criteria.get('currency')} {criteria.get('budget_max')}" if criteria.get("currency") and criteria.get("budget_max") else None, "bedrooms": str(criteria["bedrooms"]) if criteria.get("bedrooms") is not None else None})
-        get_lead_store().upsert_lead(sender, profile_session, raw_text, reply)
+        get_lead_store().upsert_lead(sender, profile_session, shown or raw_text, reply)
     timings["internal_commit_ms"] = round((time.monotonic() - started_at) * 1000)
     started_at = time.monotonic()
     try:
@@ -5627,7 +5657,7 @@ def webhook_turn(memory, claim_token, message_id, sender, text, referral, timing
         logger.warning("WhatsApp delivery failed after internal commit: category=%s", type(error).__name__)
     # The handoff is already committed; the notice to the advisor comes last so it
     # can never delay or break the client's reply.
-    notify_advisor_of_handoff(sender, stage, previous, effective_observation, text, criteria, inventory_matches, turn_state, summary, raw_text=raw_text, **handoff_choice)
+    notify_advisor_of_handoff(sender, stage, previous, effective_observation, text, criteria, inventory_matches, turn_state, summary, raw_text=shown or raw_text, **handoff_choice)
     timings["graph_ms"] = round((time.monotonic() - started_at) * 1000)
     timings["total_ms"] = round((time.monotonic() - webhook_started_at) * 1000)
     logger.info("Webhook timing: dedupe_ms=%s session_read_ms=%s context_ms=%s openai_ms=%s session_write_ms=%s messages_write_ms=%s lead_write_ms=%s graph_ms=%s total_ms=%s", timings.get("dedupe_ms"), timings.get("session_read_ms"), timings.get("context_ms"), timings.get("openai_ms"), timings.get("session_write_ms"), timings.get("messages_write_ms"), timings.get("lead_write_ms"), timings.get("graph_ms"), timings.get("total_ms"))
@@ -5639,7 +5669,7 @@ class BurstFailed(RuntimeError):
     """El turno de la ráfaga falló: sus mensajes absorbidos también responden 500 para que Meta los reintente."""
 
 
-def grouped_webhook_turn(memory, claim_token, message, sender, text, timings, webhook_started_at):
+def grouped_webhook_turn(memory, claim_token, message, sender, text, timings, webhook_started_at, audio=False):
     """Con AGRUPAR_RAFAGAS=on (rafagas.py): True si este mensaje respondió por la ráfaga; False si llegó otro después
     y lo absorbió (ese responde por los dos, en un solo turno).
 
@@ -5647,7 +5677,8 @@ def grouped_webhook_turn(memory, claim_token, message, sender, text, timings, we
     processed_messages cuando el turno ya está confirmado. Si el turno falla, los anteriores quedan fallidos y
     responden 500 junto con él: Meta reintenta todos. Si en la espera un asesor tomó la conversación, se guardan
     los mensajes y nadie responde."""
-    part = {"id": message["id"], "claim_token": claim_token, "texto": text, "referral": message.get("referral")}
+    part = {"id": message["id"], "claim_token": claim_token, "texto": text, "referral": message.get("referral"),
+            "audio": audio}
     burst, position = rafagas.RAFAGAS.entrar(sender, part)
     if not rafagas.RAFAGAS.esperar(burst, position):
         burst.terminada.wait(rafagas.ESPERA_DEL_RESTO)
@@ -5660,12 +5691,14 @@ def grouped_webhook_turn(memory, claim_token, message, sender, text, timings, we
         with rafagas.RAFAGAS.turno(sender):
             if crm_bot_paused(memory, sender):
                 for item in burst.partes:
-                    save_paused_inbound(memory, sender, item["id"], item["texto"])
+                    save_paused_inbound(memory, sender, item["id"], rafagas.texto([item], audios.MARCA))
                     memory.finish_work(item["id"], item["claim_token"])
                 logger.info("Bot paused by CRM during a burst: inbound stored, no reply")
             else:
+                shown = rafagas.texto(burst.partes, audios.MARCA)
                 webhook_turn(memory, claim_token, message["id"], sender, rafagas.texto(burst.partes),
-                             rafagas.referral(burst.partes), timings, webhook_started_at)
+                             rafagas.referral(burst.partes), timings, webhook_started_at,
+                             shown=shown if any(item.get("audio") for item in burst.partes) else None)
                 for item in absorbed:
                     try:
                         memory.finish_work(item["id"], item["claim_token"])
@@ -5695,7 +5728,7 @@ def receive_webhook():
         memory = get_conversation_memory_store()
         handled = sum(1 for message in consent_replies if handle_consent_reply(memory, message))
         return jsonify({"status": "received", "processed": handled}), 200
-    messages = iter_incoming_messages(data) + captioned_messages(data)
+    messages = iter_incoming_messages(data) + captioned_messages(data) + audio_messages(data)
     unreadable = [handle_unreadable_message(get_conversation_memory_store(), message) for message in unreadable_messages(data)]
     statuses = iter_delivery_statuses(data)
     if statuses:
@@ -5725,6 +5758,17 @@ def receive_webhook():
             sender, text = message["from"], message["text"]["body"]
             start_openai_usage()
             record_ad_referral(memory, sender, message)
+            shown = None
+            if message.get("type") == "audio":
+                # TRANSCRIBIR_AUDIOS=on (audios.py): el audio se atiende como si lo hubiera escrito; en el historial
+                # queda con 🎤. Si no se pudo transcribir, como hoy: se guarda el aviso y se pide que lo escriba.
+                text = transcribe_audio(message)
+                if not text:
+                    if memory and handle_unreadable_message(memory, message, claim_token=claim_token) == "failed":
+                        raise requests.ConnectionError("unreadable audio not saved")
+                    processed += 1
+                    continue
+                shown = audios.MARCA + text
             if is_advisor_checkin(sender, text):
                 # The "✅ Listo" outcome is saved like any reply (processed_messages.delivery_state): on 11/11 two
                 # check-ins got no reply and only Render's logs knew why.
@@ -5745,20 +5789,21 @@ def receive_webhook():
                 continue
             if memory and crm_bot_paused(memory, sender):
                 # Una persona atiende a este cliente desde el CRM: se guarda su mensaje y el bot no responde.
-                save_paused_inbound(memory, sender, message_id, text)
+                save_paused_inbound(memory, sender, message_id, shown or text)
                 memory.finish_work(message_id, claim_token)
                 logger.info("Bot paused by CRM: inbound stored, no reply")
                 processed += 1
                 continue
             if memory and rafagas.activas():
                 # AGRUPAR_RAFAGAS=on: el último mensaje de una ráfaga responde por todos (rafagas.py).
-                if not grouped_webhook_turn(memory, claim_token, message, sender, text, timings, webhook_started_at):
+                if not grouped_webhook_turn(memory, claim_token, message, sender, text, timings, webhook_started_at,
+                                            audio=bool(shown)):
                     grouped += 1
                     continue
             else:
                 with rafagas.RAFAGAS.turno(sender):
                     webhook_turn(memory, claim_token, message_id, sender, text, message.get("referral"), timings,
-                                 webhook_started_at)
+                                 webhook_started_at, shown=shown)
             processed += 1
         if grouped and not processed:
             # Lo respondió el último mensaje de la ráfaga, junto con este.
