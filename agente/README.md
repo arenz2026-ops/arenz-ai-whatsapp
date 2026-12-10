@@ -9,7 +9,7 @@ Estado: **el agente responde con `AGENTE_IA=campana`** (los leads de las unidade
 | Valor | Qué pasa |
 |---|---|
 | `off` (por defecto; vacío o mal escrito también es `off`) | Solo la v1. `app.py` ni siquiera importa este paquete |
-| `sombra` | Responde la v1. Después de enviar, el webhook deja una copia del turno en `agente_sombra`; Supabase llama cada minuto a `/tareas/agente-sombra` y el agente propone su respuesta en un hilo, sin enviar nada y con las escrituras simuladas (`sombra.py`) |
+| `sombra` | Responde la v1. Después de enviar, el webhook deja una copia del turno en `agente_sombra`; Supabase llama cada minuto a `/tareas/agente-sombra` y el agente propone su respuesta en un hilo, sin enviar nada y con las escrituras simuladas (`sombra.py`). Con `AGENTE_JUEZ_MODELO`, un juez compara a ciegas la respuesta de la v1 con la del agente (`juez.py`) |
 | `campana` | El agente responde a los leads de las unidades con campaña activa (`crm_ad_campaigns`): la que ya atiende, la del guion de la v1 o la del anuncio del mensaje (`crm_ad_units` y, si no, el texto del anuncio). Sus escrituras van en el mismo commit atómico de la v1. El resto de los leads, la v1. `AGENTE_IA_PORCENTAJE` (0–100, por defecto 100) hace un A/B estable por teléfono (`campana.py`) |
 | `on` | Como `campana` y, además, todos los demás leads del grupo del A/B (`AGENTE_IA_PORCENTAJE`): el agente pregunta qué busca, busca con `buscar_inventario` y muestra hasta 3 opciones con `mostrar_opciones` (la lista la escribe el código, en el formato de la v1). Un lead que escribe por un anuncio sin campaña empieza con esa unidad en foco (`busqueda.py`) |
 
@@ -45,6 +45,7 @@ la sesión; si `origen == "v1"`, trae el motivo y quien llama corre `plan_turn` 
 | `campana.py` | Modo campaña: A/B por teléfono, inventario visto por el cliente (las fotos que ya recibió no cuentan como nuevas), datos del lead → criterios de la v1 (plazo, pago, crédito, cochera, preferencias), visita o derivación → una sola solicitud de `handoff_requests` (la llamada solo si el cliente la pidió con sus palabras), etapa y paso del guion (seguimientos automáticos), plan de envío (la pregunta final después de las fotos) y la traza que se guarda con el mensaje. |
 | `busqueda.py` | Fase 6: `buscar_inventario` envuelve `InventoryStore.find_matches` de la v1 con solo lo que el cliente dijo (distritos que nombró, el monto y la moneda que escribió, dormitorios, cochera, piso; si no, devuelve el motivo para que la IA pregunte) y devuelve solo datos públicos de hasta 3 opciones que aún no vio; `mostrar_opciones` escribe la lista con el formato y las marcas `Ref.` de la v1 (la v1 entiende "la 2" aunque responda ella) y sigue la numeración con "más opciones". |
 | `sombra.py` | Modo sombra: copia del turno (estado antes del turno, mensaje y respuesta de la v1), cola en Supabase (`agente_sombra_encolar`, `_tomar`, `_guardar`), memoria propia por teléfono, una vuelta a la vez en un hilo. Nunca envía ni ejecuta escrituras. |
+| `juez.py` | Juez de la sombra (§3.1 y §3.2), apagado por defecto: con `AGENTE_JUEZ_MODELO` (p. ej. `claude-sonnet-5-5`) compara a ciegas (A y B en un orden que sale del id del mensaje) la respuesta de la v1 con la del agente: responde lo preguntado, natural, avanza (0 a 2) y seguridad. Da el veredicto en la escala de la revisión de Rildo (`mejor`, `igual`, `peor`, `violacion`) y queda en `resultado.juez`. Unos US$ 0.005 por turno con Sonnet 5.5. No cambia la propuesta y no reemplaza la revisión. |
 | `modelos.py` | Adaptador con `requests` para OpenAI (Responses) y Anthropic (Messages, `claude-haiku-5-5`, `claude-sonnet-5-5`): herramientas estrictas, caché del prompt, reintento corto dentro del tope del turno, uso de tokens y costo. Por defecto responde `claude-haiku-5-5` y, si falla o rechaza, `claude-sonnet-5-5` (decisión de ARENZ, 10/12); se cambian con `AGENTE_MODELO` y `AGENTE_MODELO_RESPALDO` (también `claude-opus-5-5` o `gpt-4.1-mini`). Claves `ANTHROPIC_API_KEY` y `OPENAI_API_KEY` en Render. |
 
 Pruebas:
@@ -59,4 +60,7 @@ guardas, latencia, costo): `select * from agente_campana_turnos_semanal;`.
 
 Informe de la sombra (§3.2), en el editor SQL de Supabase: `select * from agente_sombra_diario;` y, para revisar turno a
 turno, `select * from agente_sombra_lado_a_lado;` (la revisión se anota en `agente_sombra.revision`: `mejor`, `igual`,
-`peor` o `violacion`).
+`peor` o `violacion`). Con el juez encendido (`AGENTE_JUEZ_MODELO`), `lado_a_lado` muestra también su veredicto y su
+motivo, el informe diario suma los turnos juzgados, su costo y cuánto coincide con la revisión, y
+`select * from agente_sombra_calibracion;` cruza revisión y juez para decidir si el juez es confiable. Con el juez, la
+tarea procesa a lo más 2 turnos por llamada para no pasar el minuto del cron.

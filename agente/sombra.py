@@ -12,7 +12,9 @@ La sombra:
   - lleva su propia memoria del agente por teléfono (agente_sombra_memoria). El historial que ve es el real, con las
     respuestas de la v1: cada turno responde a "si el agente tomara la conversación aquí, ¿qué diría?";
   - procesa los turnos de un mismo teléfono en orden (la memoria avanza turno a turno) y como mucho 3 intentos por
-    turno; un error de la sombra nunca llega al cliente ni a la v1.
+    turno; un error de la sombra nunca llega al cliente ni a la v1;
+  - con AGENTE_JUEZ_MODELO, un juez compara a ciegas la respuesta de la v1 con la del agente (agente/juez.py) y su
+    calificación queda en resultado.juez. Entonces toma menos turnos por vuelta, para que todo quepa en el tiempo.
 
 Con AGENTE_IA=campana u on la sombra no corre: el agente responde de verdad a los leads de campaña (agente/campana.py).
 """
@@ -21,12 +23,13 @@ import logging
 import threading
 import time
 
-from agente import bucle
+from agente import bucle, juez as jueces
 from agente.ficha import Fichas
 
 logger = logging.getLogger("arenz.agente")
 
 LIMITE_POR_VUELTA = 4       # turnos por llamada de pg_cron (una por minuto)
+LIMITE_CON_JUEZ = 2         # con el juez: hasta 20 s del agente y 20 s del juez por turno
 PRESUPUESTO_SEGUNDOS = 150  # la vuelta no empieza un turno nuevo pasado este tiempo
 # Lo que no hace falta para el turno del agente y pesa en la foto: las búsquedas guardadas de la v1.
 CLAVES_PESADAS = ("searches", "legacy_searches")
@@ -122,11 +125,26 @@ def turno(fila, inventario, principal, respaldo=None, nombre_valido=None, fichas
                          fichas=fichas or Fichas(inventario, _FICHAS), **opciones)
 
 
+def calificacion(juez, fila, propuesta):
+    """La calificación del juez para la propuesta, o None. Nunca lanza: la propuesta se guarda igual."""
+    if juez is None:
+        return None
+    try:
+        return jueces.calificar(juez, fila, propuesta)
+    except Exception as error:  # noqa: BLE001 — sin calificación, pero con la propuesta del agente
+        logger.warning("Agente sombra: el juez falló (%s)", type(error).__name__)
+        return {"error": type(error).__name__}
+
+
 def procesar(store, inventario, modelos, nombre_valido=None, limite=LIMITE_POR_VUELTA,
-             presupuesto=PRESUPUESTO_SEGUNDOS, reloj=time.monotonic, **opciones):
-    """Una vuelta de la cola. Devuelve [(message_id, resultado)] con resultado agente | v1 | error | pospuesto."""
+             presupuesto=PRESUPUESTO_SEGUNDOS, reloj=time.monotonic, juez=None, **opciones):
+    """Una vuelta de la cola. Devuelve [(message_id, resultado)] con resultado agente | v1 | error | pospuesto.
+
+    juez: el adaptador del modelo del juez (agente/juez.py), o None si está apagado."""
     principal, respaldo = modelos
     inicio, hechos = reloj(), []
+    if juez is not None:
+        limite = min(limite, LIMITE_CON_JUEZ)
     for fila in store.tomar(limite):
         message_id = fila.get("message_id")
         if reloj() - inicio > presupuesto:
@@ -136,7 +154,11 @@ def procesar(store, inventario, modelos, nombre_valido=None, limite=LIMITE_POR_V
         try:
             resultado = turno(fila, inventario, principal, respaldo, nombre_valido, **opciones)
             memoria = (resultado.estado or {}).get("agente") if resultado.origen == "agente" else None
-            store.guardar(message_id, resumen(resultado), memoria)
+            propuesta = resumen(resultado)
+            juzgada = calificacion(juez, fila, propuesta)
+            if juzgada is not None:
+                propuesta["juez"] = juzgada
+            store.guardar(message_id, propuesta, memoria)
             hechos.append((message_id, resultado.origen))
         except Exception as error:  # noqa: BLE001 — la sombra registra el error y sigue con el turno siguiente
             logger.warning("Agente sombra: turno no procesado (%s)", type(error).__name__)
@@ -161,7 +183,7 @@ def estado():
     return dict(_estado)
 
 
-def iniciar(store, inventario, modelos, nombre_valido=None, en_hilo=True):
+def iniciar(store, inventario, modelos, nombre_valido=None, en_hilo=True, juez=None):
     """Corre procesar() en un hilo: un turno puede tardar hasta 20 s y gunicorn corta las peticiones a los 30 s. Una
     sola vuelta a la vez por proceso; False si ya hay una en curso."""
     if not _candado.acquire(blocking=False):
@@ -171,7 +193,7 @@ def iniciar(store, inventario, modelos, nombre_valido=None, en_hilo=True):
         _estado.update(status="running", inicio=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), fin=None,
                        resultado=None)
         try:
-            hechos = procesar(store, inventario, modelos, nombre_valido)
+            hechos = procesar(store, inventario, modelos, nombre_valido, juez=juez)
             _estado.update(status="done", resultado=[h for _, h in hechos])
         except Exception as error:  # noqa: BLE001 — p. ej. Supabase no responde al tomar la cola
             logger.warning("Agente sombra: vuelta fallida (%s)", type(error).__name__)

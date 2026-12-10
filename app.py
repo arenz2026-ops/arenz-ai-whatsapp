@@ -531,7 +531,8 @@ def run_agent_shadow_task():
     """Modo sombra del agente IA (agente/sombra.py): el agente atiende los turnos que ya respondió la v1 y guarda su
     propuesta al lado, sin enviar nada. Lo llama Supabase cada minuto solo si hay turnos en cola
     (sql/agente_sombra.sql). Protegido con X-Cron-Token. Corre en un hilo: un turno puede tardar 20 s y gunicorn corta
-    las peticiones a los 30 s, y el webhook no debe esperar a la sombra.
+    las peticiones a los 30 s, y el webhook no debe esperar a la sombra. Con AGENTE_JUEZ_MODELO, un juez califica cada
+    propuesta frente a la respuesta de la v1 (agente/juez.py).
     """
     memory = get_conversation_memory_store()
     if not cron_request_valid(memory):
@@ -544,7 +545,9 @@ def run_agent_shadow_task():
     principal, respaldo = agent_models.desde_entorno()
     if principal is None and respaldo is None:
         return jsonify({"status": "no_model"}), 503
-    started = sombra.iniciar(sombra.Store(memory), get_inventory_store(), (principal, respaldo), nombre_valido=bare_name)
+    from agente import juez
+    started = sombra.iniciar(sombra.Store(memory), get_inventory_store(), (principal, respaldo), nombre_valido=bare_name,
+                             juez=juez.desde_entorno())
     return jsonify({"status": "started" if started else "already_running"}), 202
 
 
