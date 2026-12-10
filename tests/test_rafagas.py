@@ -58,8 +58,8 @@ class SupabaseConCierres(Supabase):
 class Escena:
     """Varios mensajes del cliente, cada uno en su pedido y su hilo, separados por `pausa` segundos."""
 
-    def __init__(self, modo="off", modelo=None, supabase=None, pausado=(False,), agrupar="on"):
-        self.modo, self.modelo, self.agrupar = modo, modelo, agrupar
+    def __init__(self, modo="off", modelo=None, supabase=None, pausado=(False,), agrupar="on", entorno=None):
+        self.modo, self.modelo, self.agrupar, self.entorno = modo, modelo, agrupar, dict(entorno or {})
         self.supabase = supabase or SupabaseConCierres()
         self.enviados, self.pausados = [], []
         self._pausado = list(pausado)
@@ -82,15 +82,17 @@ class Escena:
             self.pausados.append((message_id, text))
 
     def escribir(self, *mensajes, pausa=0.05, referral=None):
-        """mensajes: textos (de TELEFONO) o (teléfono, texto). Devuelve [(id, código HTTP, cuerpo)] en orden."""
+        """mensajes: textos (de TELEFONO), (teléfono, texto) o el mensaje de WhatsApp sin id ni remitente (un audio).
+        Devuelve [(id, código HTTP, cuerpo)] en orden."""
         entorno = {"CONVERSACION_IA": "on", "AGENTE_IA": self.modo, "ADVISOR_PHONE": ASESOR, "ADVISOR_TEMPLATE": "",
-                   "AGRUPAR_RAFAGAS": self.agrupar, "RAFAGA_SILENCIO": str(SILENCIO), "RAFAGA_MAXIMO": "3"}
+                   "AGRUPAR_RAFAGAS": self.agrupar, "RAFAGA_SILENCIO": str(SILENCIO), "RAFAGA_MAXIMO": "3",
+                   **self.entorno}
         observacion = {**banco.ia("general_question", ""), "respuesta_cliente": banco.clasificacion("otra")}
         resultados = [None] * len(mensajes)
 
         def enviar(i, telefono, texto):
-            mensaje = {"id": f"wamid.{i}.{uuid.uuid4().hex[:8]}", "from": telefono, "type": "text",
-                       "text": {"body": texto}}
+            mensaje = {"id": f"wamid.{i}.{uuid.uuid4().hex[:8]}", "from": telefono}
+            mensaje.update(texto if isinstance(texto, dict) else {"type": "text", "text": {"body": texto}})
             if referral and i == 0:
                 mensaje["referral"] = referral
             respuesta = app.app.test_client().post("/webhook", json={"object": "whatsapp_business_account", "entry": [
@@ -112,7 +114,7 @@ class Escena:
                 mock.patch.object(app.requests, "post", side_effect=requests.ConnectionError("sin red")):
             hilos = []
             for i, m in enumerate(mensajes):
-                telefono, texto = m if isinstance(m, tuple) else (TELEFONO, m)
+                telefono, texto = m if isinstance(m, tuple) else (TELEFONO, m)   # texto: str o el mensaje
                 hilo = threading.Thread(target=enviar, args=(i, telefono, texto))
                 hilo.start()
                 hilos.append(hilo)

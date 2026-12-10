@@ -121,14 +121,16 @@ class Rafagas:
                     self._candados[telefono] = (candado_, usos - 1)
 
 
-def texto(partes):
-    """Los textos de la ráfaga, en el orden en que llegaron, uno por línea (sin repetir uno reenviado igual)."""
+def texto(partes, marca=None):
+    """Los textos de la ráfaga, en el orden en que llegaron, uno por línea (sin repetir uno reenviado igual).
+    marca: lo que va delante de cada audio transcrito en lo que se guarda (audios.MARCA); sin marca, el texto que se
+    atiende."""
     vistos, lineas = set(), []
     for parte in partes:
         linea = (parte.get("texto") or "").strip()
         if linea and linea not in vistos:
             vistos.add(linea)
-            lineas.append(linea)
+            lineas.append(f"{marca}{linea}" if marca and parte.get("audio") else linea)
     return "\n".join(lineas)
 
 
