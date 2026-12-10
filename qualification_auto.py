@@ -73,8 +73,7 @@ SCHEMA = _group({
 })
 
 INSTRUCTIONS = (
-    "Eres el registro comercial de una inmobiliaria en Lima. Recibes TODAS las fuentes de un cliente (lead): su perfil "
-    "actual, las notas que el asesor registró tras cada llamada, las tareas del asesor y la conversación de WhatsApp con "
+    "Eres el registro comercial de una inmobiliaria en Lima. Recibes TODAS las fuentes de un cliente (lead): las notas que el asesor registró tras cada llamada, las tareas del asesor y la conversación de WhatsApp con "
     "el cliente (mensajes del cliente, del bot y del asesor). Reconstruye el filtro de los 5 COMPLETO y vigente: QUÉ, "
     "DÓNDE, CUÁNTO, CÓMO y CUÁNDO. Las notas y tareas las escribió el asesor con lo que el cliente le dijo por teléfono: "
     "valen igual que lo que el cliente escribe.\n"
@@ -92,8 +91,6 @@ INSTRUCTIONS = (
     "nunca lo pongas como requisito ni en notes. Un dato es requisito solo si el cliente lo pidió o lo puso como "
     "condición («mínimo 80 m²», «hasta 300 mil», «máximo tercer piso»), o si la nota del asesor lo registra como lo "
     "que el cliente busca. Que el cliente consulte por un anuncio no hace del precio del anuncio su presupuesto.\n"
-    "- El perfil actual puede tener datos mal tomados de una oferta: consérvalo solo en lo que las fuentes confirman "
-    "como pedido del cliente.\n"
     "- Si el cliente acepta varias formas de pago («contado o banco»), usa contado o credito, no solo una.\n"
     "- DÓNDE: TODOS los distritos que el cliente acepta, no solo el primero. Usa nombres de distrito de Lima o Callao "
     "(Surco para Santiago de Surco, Magdalena para Magdalena del Mar, Cercado de Lima, San Juan de Miraflores, San "
@@ -113,15 +110,16 @@ INSTRUCTIONS = (
     "inmediata o no acepta proyectos en construcción, futura si acepta en planos.\n"
     "- notes: solo detalles útiles de ese bloque que no tienen campo propio, breves. Nunca nombres del asesor ni "
     "teléfonos.\n"
-    "- No inventes: si un dato nunca se dio, null. Si el perfil actual tiene un dato que ninguna fuente contradice, "
-    "consérvalo (también los que estén con otros nombres de campo).\n"
-    "- resumen_cambios: una línea con lo que cambió respecto del perfil actual, o 'sin cambios'.\n"
+    "- Los mensajes marcados «WhatsApp · bot (oferta)» los escribe la inmobiliaria: casi siempre describen el inmueble "
+    "ofrecido. De ellos no sale ningún requisito del cliente.\n"
+    "- No inventes: si un dato nunca se dio, null.\n"
+    "- resumen_cambios: una línea con lo principal que pide el cliente.\n"
     "Devuelve únicamente el JSON del esquema."
 )
 
 
 FUENTE = {"nota": "Nota del asesor (llamada)", "tarea": "Tarea del asesor", "cliente": "WhatsApp · cliente",
-          "asesor": "WhatsApp · asesor", "bot": "WhatsApp · bot"}
+          "asesor": "WhatsApp · asesor", "bot": "WhatsApp · bot (oferta)"}
 
 
 def timeline(sources):
@@ -145,8 +143,6 @@ def timeline(sources):
 
 def build_input(sources):
     return ("Lead: " + json.dumps(sources.get("lead") or {}, ensure_ascii=False, default=str) + "\n\n"
-            "Perfil actual (puede estar incompleto o desactualizado):\n"
-            + json.dumps(sources.get("perfil_actual") or {}, ensure_ascii=False, default=str) + "\n\n"
             "Línea de tiempo (de la más antigua a la más reciente):\n"
             + "\n".join(f"[{x['fecha']}] {x['fuente']}: {x['texto']}" for x in timeline(sources)))
 
@@ -231,8 +227,14 @@ def regenerate(store, phone, reasons, api_key, model, canonical_district=None, h
     has_text = sources.get("notas") or sources.get("tareas") or sources.get("whatsapp")
     if not has_text:
         return "sin_fuentes", None
-    response = (http or requests).post("https://api.openai.com/v1/responses", json=build_payload(sources, model), timeout=60,
-                                       headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"})
+    models = [m for m in dict.fromkeys(model if isinstance(model, (list, tuple)) else [model]) if m]
+    for i, name in enumerate(models):
+        response = (http or requests).post("https://api.openai.com/v1/responses", json=build_payload(sources, name), timeout=60,
+                                           headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"})
+        # Si el modelo preferido no está disponible para esta clave, se usa el siguiente (el del bot).
+        if response.status_code in (400, 403, 404) and i < len(models) - 1:
+            continue
+        break
     response.raise_for_status()
     text = output_text(response.json())
     result = json.loads(text)

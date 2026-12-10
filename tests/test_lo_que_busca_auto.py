@@ -38,6 +38,8 @@ RESPUESTA_IA = {
 
 
 class Respuesta:
+    status_code = 200
+
     def __init__(self, body):
         self.body = body
 
@@ -90,6 +92,25 @@ class RegeneraTest(unittest.TestCase):
         enviado = http.calls[0]
         self.assertIn("Jesús María", enviado["input"])            # la nota llega a la IA
         self.assertTrue(enviado["text"]["format"]["strict"])
+
+    def test_sin_perfil_actual_y_bot_marcado_como_oferta(self):
+        texto = qa.build_input(dict(FUENTES_MARUJITA, whatsapp=[{"fecha": "2026-12-05", "de": "bot", "texto": "Área: 72.9 m²"}]))
+        self.assertNotIn("Perfil actual", texto)
+        self.assertNotIn("30000", texto.split("Línea de tiempo")[0])     # el perfil viejo no llega a la IA
+        self.assertIn("WhatsApp · bot (oferta)", texto)
+
+    def test_si_el_modelo_preferido_no_existe_usa_el_del_bot(self):
+        class Http2(Http):
+            def post(self, url, json=None, timeout=None, headers=None):
+                self.calls.append(json)
+                if json["model"] == "gpt-4.1":
+                    r = Respuesta({}); r.status_code = 404; return r
+                return super().post(url, json, timeout, headers)
+        cola, http = Cola(FUENTES_MARUJITA), Http2(RESPUESTA_IA)
+        qa.run(cola, "sk", ["gpt-4.1", "gpt-4.1-mini"], app.canonical_district, http=http)
+        self.assertEqual([c["model"] for c in http.calls][0], "gpt-4.1")
+        self.assertEqual([c["model"] for c in http.calls][-1], "gpt-4.1-mini")
+        self.assertEqual(len(cola.aplicado), 1)
 
     def test_sin_fuentes_no_llama_a_la_ia(self):
         cola, http = Cola({"perfil_actual": {}, "notas": [], "tareas": [], "whatsapp": []}), Http(RESPUESTA_IA)
