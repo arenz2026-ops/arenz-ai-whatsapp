@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="crm-version" content="2026-12-09b">
+<meta name="crm-version" content="2026-12-10a">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#0B1F3A">
@@ -492,6 +492,7 @@ table.mini select{padding:4px 6px;font-size:12px}
       <button role="tab" data-view="cal" aria-selected="false">Calendario</button>
       <button role="tab" data-view="cadence" aria-selected="false">Cadencia</button>
       <button role="tab" data-view="clients" aria-selected="false">Clientes</button>
+      <button role="tab" data-view="inventory" aria-selected="false">Inventario</button>
       <button role="tab" data-view="campaigns" aria-selected="false">Campañas</button>
       <button role="tab" data-view="results" aria-selected="false">Resultados</button>
     </nav>
@@ -584,6 +585,19 @@ table.mini select{padding:4px 6px;font-size:12px}
       </div>
       <div class="scroll"><table class="grid"><thead><tr><th>Cliente</th><th>Qué</th><th>Dónde</th><th>Cuánto</th><th>Cómo</th><th>Cuándo</th><th>Etapa</th><th>Última actividad</th><th>Ofertas</th><th></th></tr></thead><tbody id="xRows"></tbody></table></div>
       <p class="hist" style="margin-top:8px">Para enviarle una oferta nueva, el cliente debe figurar con «Autorizó» en Ofertas; si no, primero pregúntale si desea recibirla. A quien pidió no ser contactado no se le escribe.</p>
+    </div>
+  </div>
+
+  <div id="view-inventory" class="hidden">
+    <div class="list">
+      <div class="toolbar" style="padding:12px 0">
+        <input id="invQ" type="search" placeholder="Buscar proyecto, referencia, distrito o dirección (ej. PR68, Surco)" style="flex:1;min-width:220px" aria-label="Buscar en el inventario">
+        <label class="chk"><input type="checkbox" id="invInc"> Solo con datos faltantes</label>
+        <button class="btn btn-primary" id="invGo" type="button">Buscar</button>
+      </div>
+      <p class="hist" style="margin:0 0 10px">Si la inmobiliaria confirma un dato distinto al de la lista de precios, usa «Corregir»: el cambio es inmediato, queda registrado con el motivo y la próxima carga de listas no lo pisa.</p>
+      <div id="invMsg" class="hist"></div>
+      <div class="scroll"><table class="grid"><thead><tr><th>Unidad</th><th>Distrito</th><th class="num">Precio</th><th>Dorm.</th><th>Estac.</th><th>Dirección</th><th>Antigüedad</th><th>Faltan</th><th></th></tr></thead><tbody id="invRows"></tbody></table></div>
     </div>
   </div>
 
@@ -2473,10 +2487,75 @@ function renderResults(){
 }
 ["rPeriod","rCampaign","rTest"].forEach(id => $(id).addEventListener("input", renderResults));
 
+/* ---------- Inventario: buscar unidades y corregir un dato confirmado por la inmobiliaria ---------- */
+const INV_FIELDS = [
+  ["estacionamiento", "Estacionamiento"], ["direccion", "Dirección (todo el proyecto)"], ["unidad", "N.º de unidad"],
+  ["piso", "Piso"], ["precio", "Precio"], ["dormitorios", "Dormitorios"], ["antiguedad", "Antigüedad (años)"],
+  ["disponibilidad", "Disponibilidad"] ];
+async function loadInventory(){
+  S.invLoaded = true;
+  $("invMsg").textContent = "Buscando…";
+  const r = await sb.rpc("crm_inventory_search", { p_q: $("invQ").value.trim(), p_incomplete: $("invInc").checked });
+  if (r.error) { $("invMsg").textContent = "No se pudo leer el inventario: " + r.error.message; return; }
+  S.inv = r.data || [];
+  $("invMsg").textContent = S.inv.length ? (S.inv.length >= 80 ? "Primeras 80 unidades; afina la búsqueda." : S.inv.length + " unidades") : "Sin resultados.";
+  $("invRows").innerHTML = S.inv.map((u, i) => {
+    const flag = u.flagged_state && u.flagged_state !== "active_confirmed"
+      ? ` <span class="tag" style="background:#FDE7E7;color:#9B1C1C">${u.flagged_state === "sold_rented" ? "Vendida" : "No disponible"}</span>` : "";
+    const last = (u.correcciones || [])[0];
+    return `<tr>
+      <td><b>${esc(u.proyecto || "—")}</b>${u.unidad && u.unidad !== "—" ? " · " + esc(u.unidad) : ""}${u.piso ? " · piso " + esc(u.piso) : ""}${flag}
+        <div class="hist">${esc(u.inmobiliaria || "")} · ${esc(u.ref)}${u.trello_url ? ` · <a href="${esc(u.trello_url)}" target="_blank" rel="noopener">Trello</a>` : ""}</div>
+        ${last ? `<div class="hist">Corregido: ${esc(last.campo)} → ${esc(last.ahora)} (${esc(last.motivo)}${last.por ? ", " + esc(last.por) : ""})</div>` : ""}</td>
+      <td>${esc(u.distrito || "")}</td>
+      <td class="num">${money(u.precio, u.moneda)}</td>
+      <td>${u.dormitorios ?? "—"}</td>
+      <td>${esc(u.estacionamiento || "")}</td>
+      <td>${esc(u.direccion || "")}</td>
+      <td>${esc(u.antiguedad || "")}</td>
+      <td>${(u.faltan || []).map(f => `<span class="tag">${esc(f)}</span>`).join(" ")}</td>
+      <td><button class="btn btn-ghost" type="button" data-inv="${i}">Corregir</button></td></tr>`;
+  }).join("");
+  $("invRows").querySelectorAll("[data-inv]").forEach(b => b.onclick = () => correctUnit(S.inv[+b.dataset.inv]));
+}
+function correctUnit(u){
+  const valueInput = f => f === "estacionamiento"
+      ? `<select id="icVal"><option value="0">No tiene</option><option value="1">Sí, 1</option><option value="2">Sí, 2</option><option value="3">Sí, 3</option></select>`
+    : f === "disponibilidad"
+      ? `<select id="icVal"><option value="vendida">Vendida</option><option value="no_disponible">No disponible / reservada</option><option value="disponible">Disponible</option></select>`
+    : `<input id="icVal" type="${["precio","dormitorios","antiguedad"].includes(f) ? "number" : "text"}" min="0" step="any" style="width:100%">`;
+  showDlg("Corregir unidad", `<p class="hist" style="margin:0 0 10px"><b>${esc(u.proyecto || "")}</b>${u.unidad && u.unidad !== "—" ? " · " + esc(u.unidad) : ""} · ${esc(u.ref)}</p>
+    <label for="icField">Dato</label><select id="icField">${INV_FIELDS.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select>
+    <div id="icNow" class="hist" style="margin:6px 0"></div>
+    <label for="icVal">Valor correcto</label><div id="icValBox"></div>
+    <label for="icWhy" style="margin-top:8px">Motivo (quién lo confirmó)</label>
+    <textarea id="icWhy" rows="2" style="width:100%" placeholder="Ej.: la inmobiliaria confirmó por WhatsApp que no tiene estacionamiento"></textarea>
+    <div class="row" style="margin-top:12px;gap:8px"><button class="btn btn-primary" id="icOk" type="button">Guardar corrección</button><button class="btn btn-ghost" id="icNo" type="button">Cancelar</button></div>`);
+  const current = { estacionamiento: u.estacionamiento, direccion: u.direccion, unidad: u.unidad, piso: u.piso,
+    precio: money(u.precio, u.moneda), dormitorios: u.dormitorios, antiguedad: u.antiguedad,
+    disponibilidad: u.flagged_state === "sold_rented" ? "Vendida" : u.flagged_state === "inactive" ? "No disponible" : "Disponible" };
+  const paint = () => { const f = $("icField").value; $("icValBox").innerHTML = valueInput(f);
+    $("icNow").textContent = "Hoy figura: " + (current[f] ?? "—") + (f === "direccion" ? " · se aplica a todas las unidades del proyecto" : ""); };
+  $("icField").onchange = paint; paint();
+  $("icNo").onclick = closeDlg;
+  $("icOk").onclick = async () => {
+    const field = $("icField").value, value = String($("icVal").value || "").trim(), why = $("icWhy").value.trim();
+    if (!value) return toast("Escribe el valor correcto.");
+    if (why.length < 5) return toast("Escribe el motivo: quién lo confirmó.");
+    const r = await sb.rpc("crm_inventory_correct", { p_ref: u.ref, p_field: field, p_value: value, p_reason: why });
+    if (r.error) return toast("No se guardó: " + r.error.message);
+    closeDlg(); toast("Corrección guardada"); loadInventory();
+  };
+}
+$("invGo").onclick = loadInventory;
+$("invQ").addEventListener("keydown", e => { if (e.key === "Enter") loadInventory(); });
+$("invInc").onchange = loadInventory;
+
 /* ---------- Pestañas ---------- */
 document.querySelectorAll("nav.tabs button").forEach(b => b.onclick = () => {
   document.querySelectorAll("nav.tabs button").forEach(x => x.setAttribute("aria-selected", x===b));
-  ["board","tasks","cal","cadence","clients","campaigns","results"].forEach(v => $("view-"+v).classList.toggle("hidden", v !== b.dataset.view));
+  ["board","tasks","cal","cadence","clients","inventory","campaigns","results"].forEach(v => $("view-"+v).classList.toggle("hidden", v !== b.dataset.view));
+  if (b.dataset.view === "inventory" && !S.invLoaded) loadInventory();
   if (b.dataset.view === "board") syncBoardBar();
   if (b.dataset.view === "cal") openCal();
   if (b.dataset.view === "clients") loadClients();
