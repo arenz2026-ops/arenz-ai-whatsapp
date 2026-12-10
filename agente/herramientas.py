@@ -72,11 +72,12 @@ ESPECIFICACIONES = [
 POR_NOMBRE = {e["nombre"]: e for e in ESPECIFICACIONES}
 ESCRITURA = {"guardar_dato_del_lead", "enviar_ficha", "enviar_fotos", "registrar_visita", "derivar_a_asesor",
              "cerrar_conversacion"}
-TIPOS = {"string": str, "integer": int, "boolean": bool, "object": dict}
+TIPOS = {"string": str, "integer": int, "boolean": bool, "object": dict, "array": list}
 
 
 def validar(esquema, argumentos):
-    """None si los argumentos cumplen el esquema (objeto plano con string, integer, boolean y enum); si no, el motivo."""
+    """None si los argumentos cumplen el esquema (objeto plano con string, integer, boolean, enum y listas de un tipo);
+    si no, el motivo."""
     if not isinstance(argumentos, dict):
         return "los argumentos deben ser un objeto JSON"
     propiedades = esquema.get("properties", {})
@@ -93,6 +94,9 @@ def validar(esquema, argumentos):
             return f"{nombre} debe ser {regla.get('type')}"
         if "enum" in regla and valor not in regla["enum"]:
             return f"{nombre} debe ser uno de: {', '.join(map(str, regla['enum']))}"
+        elemento = TIPOS.get((regla.get("items") or {}).get("type"))
+        if tipo is list and elemento and not all(isinstance(v, elemento) for v in valor):
+            return f"{nombre} debe ser una lista de {regla['items']['type']}"
     return None
 
 

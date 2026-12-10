@@ -1,7 +1,8 @@
-"""Herramientas de escritura del agente, en simulación (docs/AGENTE_IA_PROPUESTA.md §2.3).
+"""Herramientas de escritura del agente (docs/AGENTE_IA_PROPUESTA.md §2.3).
 
-La IA pide; el código valida y deja una acción pendiente en `Escritura.acciones`. En la fase 2 nada se ejecuta: no se
-escribe en Supabase ni se envía nada por WhatsApp. La memoria de la conversación sí se actualiza en el momento, para
+La IA pide; el código valida y deja una acción pendiente en `Escritura.acciones`. Aquí nada se ejecuta: no se escribe en
+Supabase ni se envía nada por WhatsApp. Con AGENTE_IA=campana, el webhook ejecuta las acciones de un turno que pasó las
+guardas, en el mismo commit atómico de la v1 (agente/campana.py); en la sombra quedan simuladas. La memoria de la conversación sí se actualiza en el momento, para
 que el resto del turno vea lo guardado (una ficha ya enviada no se vuelve a pedir, una foto no se repite).
 
 Cada herramienta devuelve {"ok": True, ...} con lo que de verdad se hizo ("hecho"), para que la respuesta de la IA
@@ -60,6 +61,12 @@ ENCAJE = (
     ("si", r"^\s*s[ií]\b|me gusta|me encanta|se adapta|perfecto|me sirve|me interesa|est[aá] bien|excelente"),
 )
 NORMALIZADORES = {"plazo": PLAZOS, "forma_pago": FORMAS_DE_PAGO, "estado_credito": ESTADOS_DE_CREDITO, "se_adapta": ENCAJE}
+# Una pregunta nunca es la respuesta a otra pregunta: "¿Tiene cochera?" no es un requisito ni un "no se adapta", y
+# "¿Se puede con crédito?" no es la forma de pago. Las objeciones y la preferencia de visita sí pueden venir como
+# pregunta ("¿No es muy caro?", "¿Puede ser el sábado?").
+NO_DESDE_PREGUNTA = {"nombre", "plazo", "forma_pago", "estado_credito", "se_adapta", "requisito"}
+INTERROGATIVA = re.compile(r"^\s*(?:y\s+)?(?:qué|cómo|cuánto|cuánta|cuántos|cuántas|cuál|cuáles|dónde|cuándo)\b",
+                           re.IGNORECASE)
 
 
 def plano(texto):
@@ -68,6 +75,17 @@ def plano(texto):
     sin_tildes = "".join(c for c in unicodedata.normalize("NFD", (texto or "").casefold())
                          if unicodedata.category(c) != "Mn")
     return " ".join(re.findall(r"[a-z0-9ñ]+", sin_tildes))
+
+
+def es_pregunta(cita, mensajes):
+    """True si la cita sale de una pregunta del cliente: la oración que la contiene lleva signo de interrogación o
+    empieza con una palabra interrogativa con tilde ("cuánto cuesta")."""
+    buscado = plano(cita)
+    for mensaje in mensajes or []:
+        for oracion in re.findall(r"[^.!?\n]+[.!?]*", mensaje or ""):
+            if buscado and buscado in plano(oracion):
+                return "?" in oracion or "¿" in oracion or bool(INTERROGATIVA.match(oracion.lstrip(" ¡¿")))
+    return False
 
 
 def normalizar(campo, valor, cita=""):
@@ -138,6 +156,8 @@ class Escritura:
             return self._error("valor o cita demasiado largos")
         if not self._citado(cita):
             return self._error("la cita tiene que copiar literalmente lo que escribió el cliente")
+        if campo in NO_DESDE_PREGUNTA and es_pregunta(cita, self.mensajes_cliente):
+            return self._error("eso es una pregunta del cliente, no una respuesta: respóndela y no la guardes como dato")
         lead = self.memoria["lead"]
         normalizado = None
         if campo == "nombre":

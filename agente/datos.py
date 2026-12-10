@@ -21,6 +21,7 @@ CAMPANA = "campana"              # crm_ad_campaigns
 MEMORIA = "memoria"              # lo que el código guardó en la conversación
 
 MARCA = os.getenv("COMMERCIAL_BRAND", "CREENZIA Inversiones")
+ASISTENTE = os.getenv("ASSISTANT_NAME", "Cecilia")
 
 
 def confirmado(valor, fuente):

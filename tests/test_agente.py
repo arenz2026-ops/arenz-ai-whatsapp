@@ -834,10 +834,23 @@ class ConfiguracionTest(unittest.TestCase):
         self.assertIsInstance(respaldo, modelos.OpenAI)
         self.assertEqual((principal.modelo, respaldo.modelo), ("claude-haiku-5-5", "gpt-4.1-mini"))
 
+    def test_por_defecto_haiku_con_sonnet_de_respaldo(self):
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "a", "OPENAI_API_KEY": "o"}, clear=True):
+            principal, respaldo = modelos.desde_entorno()
+        self.assertEqual((principal.modelo, respaldo.modelo), ("claude-haiku-5-5", "claude-sonnet-5-5"))
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "a", "AGENTE_MODELO": " ",
+                                          "AGENTE_MODELO_RESPALDO": ""}, clear=True):
+            principal, respaldo = modelos.desde_entorno()
+        self.assertEqual((principal.modelo, respaldo), ("claude-haiku-5-5", None))
+        # Sin la clave de Anthropic no hay agente: no se cambia de proveedor sin que ARENZ lo decida.
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "o"}, clear=True):
+            self.assertEqual(modelos.desde_entorno(), (None, None))
+
     def test_costo(self):
         uso = {"modelo": "claude-haiku-5-5", "entrada": 1_000_000, "cache_leida": 1_000_000, "cache_escrita": 0,
                "salida": 1_000_000}
         self.assertAlmostEqual(modelos.costo(uso), 0.61)
+        self.assertAlmostEqual(modelos.costo({**uso, "modelo": "claude-opus-5-5"}), 24.20)
         self.assertIsNone(modelos.costo({"modelo": "otro"}))
 
 
