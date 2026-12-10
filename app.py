@@ -57,6 +57,27 @@ def conversacion_ia_activa():
 
 
 logger.info("CONVERSACION_IA=%s", "on" if conversacion_ia_activa() else "off")
+
+AGENTE_IA_MODOS = ("off", "sombra", "campana", "on")
+
+
+def agente_ia_modo():
+    """Interruptor AGENTE_IA del agente de la etapa 2 (docs/AGENTE_IA_PROPUESTA.md §2.8), apagado por defecto.
+
+    off: solo la v1. sombra: responde la v1 y el agente corre aparte, sin enviar (agente/sombra.py). campana y on son
+    las fases 5 y 6: hasta entonces se tratan como sombra y la v1 sigue respondiendo. Un valor vacío o mal escrito
+    es off: el agente nunca se enciende por error.
+    """
+    modo = os.getenv("AGENTE_IA", "off").strip().casefold().replace("ñ", "n")
+    return modo if modo in AGENTE_IA_MODOS else "off"
+
+
+def agente_en_sombra():
+    return agente_ia_modo() != "off"
+
+
+logger.info("AGENTE_IA=%s%s", agente_ia_modo(),
+            " (todavía responde la v1: el agente corre en sombra)" if agente_ia_modo() in ("campana", "on") else "")
 ASSISTANT_NAME = os.getenv("ASSISTANT_NAME", "Cecilia")
 COMMERCIAL_BRAND = os.getenv("COMMERCIAL_BRAND", "CREENZIA Inversiones")
 PRIVACY_URL = os.getenv("PRIVACY_URL", "https://creenzia-crm.onrender.com/privacidad")
@@ -486,6 +507,28 @@ def run_qualification_task():
     for _, outcome, _ in results:
         counts[outcome] = counts.get(outcome, 0) + 1
     return jsonify({"status": "ok", "results": counts}), 200
+
+
+@app.route("/tareas/agente-sombra", methods=["POST"])
+def run_agent_shadow_task():
+    """Modo sombra del agente IA (agente/sombra.py): el agente atiende los turnos que ya respondió la v1 y guarda su
+    propuesta al lado, sin enviar nada. Lo llama Supabase cada minuto solo si hay turnos en cola
+    (sql/agente_sombra.sql). Protegido con X-Cron-Token. Corre en un hilo: un turno puede tardar 20 s y gunicorn corta
+    las peticiones a los 30 s, y el webhook no debe esperar a la sombra.
+    """
+    memory = get_conversation_memory_store()
+    if not cron_request_valid(memory):
+        return jsonify({"status": "forbidden"}), 403
+    if not agente_en_sombra():
+        return jsonify({"status": "off"}), 200
+    if not memory:
+        return jsonify({"status": "no_memory"}), 503
+    from agente import modelos as agent_models, sombra
+    principal, respaldo = agent_models.desde_entorno()
+    if principal is None and respaldo is None:
+        return jsonify({"status": "no_model"}), 503
+    started = sombra.iniciar(sombra.Store(memory), get_inventory_store(), (principal, respaldo), nombre_valido=bare_name)
+    return jsonify({"status": "started" if started else "already_running"}), 202
 
 
 @app.route("/tareas/inventario-trello", methods=["POST"])
@@ -5186,6 +5229,20 @@ def iter_incoming_messages(data):
     return [message for entry in data.get("entry", []) for change in entry.get("changes", []) for message in change.get("value", {}).get("messages", []) if message.get("type") == "text" and message.get("from") and message.get("text", {}).get("body")]
 
 
+def enqueue_agent_shadow(memory, message_id, sender, raw_text, previous, referral, plan):
+    """Deja una copia del turno para el agente en sombra (agente/sombra.py): el mensaje del cliente, la sesión antes
+    del turno y lo que respondió la v1. Va después del envío y nunca frena ni rompe la respuesta de la v1."""
+    if not memory or not agente_en_sombra():
+        return False
+    try:
+        from agente import sombra
+        return sombra.Store(memory).encolar(message_id, sender, sombra.foto_del_turno(previous, raw_text, referral),
+                                            sombra.respuesta_v1(plan))
+    except Exception as error:  # noqa: BLE001 — la sombra nunca afecta al cliente
+        logger.warning("Agent shadow enqueue failed: category=%s", type(error).__name__)
+        return False
+
+
 @app.route("/webhook", methods=["POST"])
 def receive_webhook():
     webhook_started_at = time.monotonic()
@@ -5305,6 +5362,8 @@ def receive_webhook():
             timings["graph_ms"] = round((time.monotonic() - started_at) * 1000)
             timings["total_ms"] = round((time.monotonic() - webhook_started_at) * 1000)
             logger.info("Webhook timing: dedupe_ms=%s session_read_ms=%s context_ms=%s openai_ms=%s session_write_ms=%s messages_write_ms=%s lead_write_ms=%s graph_ms=%s total_ms=%s", timings.get("dedupe_ms"), timings.get("session_read_ms"), timings.get("context_ms"), timings.get("openai_ms"), timings.get("session_write_ms"), timings.get("messages_write_ms"), timings.get("lead_write_ms"), timings.get("graph_ms"), timings.get("total_ms"))
+            # Con AGENTE_IA distinto de off, el agente atiende este mismo turno aparte (sombra), sin enviar nada.
+            enqueue_agent_shadow(memory, message_id, sender, raw_text, previous, message.get("referral"), plan)
             processed += 1
         return jsonify({"status":"received" if processed else "duplicate", "processed":processed}), 200
     except (requests.RequestException, RuntimeError, sqlite3.Error):
