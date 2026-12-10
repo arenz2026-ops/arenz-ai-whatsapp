@@ -67,8 +67,9 @@ def agente_ia_modo():
 
     off: solo la v1. sombra: responde la v1 y el agente corre aparte, sin enviar (agente/sombra.py). campana: el
     agente responde a los leads de las unidades con campaña activa (agente/campana.py), con AGENTE_IA_PORCENTAJE para
-    un A/B por teléfono; el resto, la v1. on es la fase 6 (todos los leads): hasta entonces se trata como campana. Un
-    valor vacío o mal escrito es off: el agente nunca se enciende por error.
+    un A/B por teléfono; el resto, la v1. on: el agente responde a todos los leads y busca en el inventario
+    (agente/busqueda.py); la v1 queda de respaldo. Un valor vacío o mal escrito es off: el agente nunca se enciende por
+    error.
     """
     modo = os.getenv("AGENTE_IA", "off").strip().casefold().replace("ñ", "n")
     return modo if modo in AGENTE_IA_MODOS else "off"
@@ -82,14 +83,18 @@ def agente_atiende_campanas():
     return agente_ia_modo() in ("campana", "on")
 
 
+def agente_atiende_todos():
+    return agente_ia_modo() == "on"
+
+
 def _agente_ia_porcentaje():
     from agente import campana
     return campana.porcentaje()
 
 
 logger.info("AGENTE_IA=%s%s", agente_ia_modo(),
-            f" (el agente responde a los leads de campaña; porcentaje={_agente_ia_porcentaje():g})"
-            if agente_atiende_campanas() else "")
+            f" (el agente responde a {'todos los leads' if agente_atiende_todos() else 'los leads de campaña'}; "
+            f"porcentaje={_agente_ia_porcentaje():g})" if agente_atiende_campanas() else "")
 ASSISTANT_NAME = os.getenv("ASSISTANT_NAME", "Cecilia")
 COMMERCIAL_BRAND = os.getenv("COMMERCIAL_BRAND", "CREENZIA Inversiones")
 PRIVACY_URL = os.getenv("PRIVACY_URL", "https://creenzia-crm.onrender.com/privacidad")
@@ -5280,7 +5285,7 @@ def iter_incoming_messages(data):
     return [message for entry in data.get("entry", []) for change in entry.get("changes", []) for message in change.get("value", {}).get("messages", []) if message.get("type") == "text" and message.get("from") and message.get("text", {}).get("body")]
 
 
-# ---------------------------------------------------------------- AGENTE_IA=campana (agente/campana.py)
+# ---------------------------------------------------------------- AGENTE_IA=campana y on (agente/campana.py)
 # Las fichas del agente las escribe el código, una vez por unidad y proceso (se regeneran si cambian los datos).
 AGENT_FICHAS = {}
 # Si el agente no terminó a los AGENT_HEDGE_SECONDS, la v1 prepara su observación en paralelo: si el agente cae a la v1
@@ -5322,9 +5327,9 @@ def agent_history(memory, phone, limit=AGENT_HISTORY_LIMIT):
 def agent_campaign_reference(sender, previous, text, referral, store):
     """La unidad de campaña por la que el agente IA atiende este turno, o None: responde la v1.
 
-    Con AGENTE_IA=campana (y on, hasta la fase 6): el teléfono cae en el grupo del A/B (AGENTE_IA_PORCENTAJE) y el
-    lead escribe por una unidad con campaña activa (crm_ad_campaigns): la que ya atiende el agente, la del guion de la
-    v1, o la del anuncio de este mensaje (crm_ad_units y, si no, el texto del anuncio, como la v1)."""
+    Con AGENTE_IA=campana u on: el teléfono cae en el grupo del A/B (AGENTE_IA_PORCENTAJE) y el lead escribe por una
+    unidad con campaña activa (crm_ad_campaigns): la que ya atiende el agente, la del guion de la v1, o la del anuncio de
+    este mensaje (crm_ad_units y, si no, el texto del anuncio, como la v1)."""
     if not agente_atiende_campanas() or not store:
         return None
     from agente import campana
@@ -5343,6 +5348,34 @@ def agent_campaign_reference(sender, previous, text, referral, store):
         row = ad_unit_from_text(store, ad_text) if ad_text else None
     reference = (row or {}).get("public_reference") if isinstance(row, dict) else None
     return reference if reference and campaign_is_active(store, reference) else None
+
+
+def agent_lead_route(sender, previous, text, referral, store):
+    """A quién atiende el agente en este turno: {"campaign": referencia o None, "focus": referencia o None}, o None si
+    responde la v1.
+
+    campana: solo los leads de campaña (agent_campaign_reference). on: además, todos los demás leads del grupo del A/B;
+    "focus" es la unidad del anuncio por el que escribe un lead sin campaña, si está activa en el inventario. Un pedido
+    de no ser contactado lo cierra el agente sin modelo, con el texto aprobado de la v1 (agente/bucle.NO_CONTACTAR)."""
+    if not agente_atiende_campanas() or not store:
+        return None
+    from agente import campana
+    reference = agent_campaign_reference(sender, previous, text, referral, store)
+    if reference:
+        return {"campaign": reference, "focus": None}
+    if not agente_atiende_todos() or not campana.en_el_grupo(sender, campana.porcentaje()):
+        return None
+    focus = None
+    try:
+        row = ad_unit_row(store, referral)
+        if not row:
+            ad_text = ad_arrival_text(previous, text, None)
+            row = ad_unit_from_text(store, ad_text) if ad_text else None
+        candidate = row.get("public_reference") if isinstance(row, dict) else None
+        focus = candidate if candidate and store.unit_item(candidate) else None
+    except (requests.RequestException, ValueError, AttributeError, TypeError):
+        focus = None
+    return {"campaign": None, "focus": focus}
 
 
 def run_agent_with_hedge(work, hedge):
@@ -5374,8 +5407,47 @@ def run_agent_with_hedge(work, hedge):
     return box.get("result"), observation
 
 
+def _without_empty(criteria):
+    """Los criterios sin los campos que el agente quitó (None o lista vacía), como los deja la v1."""
+    return {k: v for k, v in (criteria or {}).items() if v is not None and v != []}
+
+
+def agent_search(previous, text):
+    """La sesión con una búsqueda activa: la que ya tenía el lead o una nueva de compra de departamento (como la abre
+    la v1 con el primer criterio), para guardar los criterios y la solicitud del agente."""
+    if active_search_id(previous or {}):
+        return previous
+    observation = {"intent": "new_search", "slot_updates": {"operation": "compra", "property_type": "departamento"},
+                   "criteria_actions": [], "criteria_change": True, "handoff": False}
+    turn_state, _ = search_state_for_turn(previous, observation, text)
+    if turn_state.get("active_search_id"):
+        searches = dict(turn_state["searches"])
+        searches[turn_state["active_search_id"]] = {**searches[turn_state["active_search_id"]],
+                                                    "criteria": {"operation": "compra", "property_type": "departamento"}}
+        turn_state = {**turn_state, "searches": searches}
+    return {**(previous or {}), "state": turn_state}
+
+
+def agent_general_result(previous, text, observation, updates, plan, stage, summary, **state):
+    """El turno del agente para un lead sin campaña, en la forma de plan_turn (como campaign_result, sin guion)."""
+    neutral = {**(observation or {}), "intent": "confirmation", "slot_updates": {}, "criteria_actions": [],
+               "criteria_change": False, "handoff": False}
+    turn_state, criteria = search_state_for_turn(previous, neutral, text)
+    criteria = _without_empty({**criteria, **(updates or {})})
+    if turn_state.get("active_search_id"):
+        searches = dict(turn_state["searches"])
+        searches[turn_state["active_search_id"]] = {**searches[turn_state["active_search_id"]], "criteria": criteria}
+        turn_state = {**turn_state, "searches": searches}
+    # Sin campaña: un guion de campaña viejo (ya inactiva) no sigue en la sesión ni en los seguimientos.
+    turn_state = {**turn_state, **state, "campaign": None, "ad_text": ""}
+    return {"observation": observation, "search_state": turn_state, "criteria": criteria, "stage": stage,
+            "summary": summary, "plan": plan, "inventory_matches": None, "inventory_cutoff": None}
+
+
 def agent_turn_plan(previous, text, raw_text, store, reference, result):
-    """El turno del agente en la forma de plan_turn, con la solicitud de asesor ya decidida (turn["handoff"])."""
+    """El turno del agente en la forma de plan_turn, con la solicitud de asesor ya decidida (turn["handoff"]).
+
+    reference: la unidad de la campaña, o None para un lead sin campaña (AGENTE_IA=on)."""
     from agente import campana
     from agente.memoria import paso_v1
     state_after = result.estado if isinstance(result.estado, dict) else {}
@@ -5386,6 +5458,19 @@ def agent_turn_plan(previous, text, raw_text, store, reference, result):
     stage = campana.etapa(agent_memory, handoff, (previous or {}).get("stage") if isinstance(previous, dict) else None)
     observation = {"intent": "agente", "slot_updates": {}, "criteria_actions": [], "criteria_change": False,
                    "handoff": bool(handoff), "agente": campana.traza(result)}
+    marker = photo_reference_marker(focus) if focus and stage in ("property_detail", "handoff") else ""
+    plan = campana.plan(result, marker)
+    extra = {"agente": agent_memory}
+    if state_after.get("customer_name"):
+        extra["customer_name"] = state_after["customer_name"]
+    summary = campana.resumen(campaign_ref, result.escrituras, handoff)
+    if not campaign_ref:
+        needs_search = (agent_memory.get("busqueda") or agent_memory.get("fichas_enviadas") or handoff
+                        or active_search_id(previous or {}))
+        previous_now = agent_search(previous, text) if needs_search else previous
+        updates = campana.criterios(agent_memory, conversation_state(previous_now))
+        turn = agent_general_result(previous_now, text, observation, updates, plan, stage, summary, **extra)
+        return {**turn, "handoff": handoff}
     prior_state = (previous or {}).get("state") if isinstance(previous, dict) else None
     prior_memory = prior_state.get("agente") if isinstance(prior_state, dict) else None
     known = (isinstance(prior_memory, dict) and prior_memory.get("campana") == campaign_ref) or \
@@ -5399,23 +5484,26 @@ def agent_turn_plan(previous, text, raw_text, store, reference, result):
             row = None
         previous_now, _ = campaign_search(previous, text, None, row if isinstance(row, dict) else {})
     updates = campana.criterios(agent_memory, conversation_state(previous_now))
-    marker = photo_reference_marker(focus) if focus and stage in ("property_detail", "handoff") else ""
-    plan = campana.plan(result, marker)
-    extra = {"agente": agent_memory}
-    if state_after.get("customer_name"):
-        extra["customer_name"] = state_after["customer_name"]
     turn = campaign_result(previous_now, text, observation, campaign_ref, paso_v1(agent_memory), plan["text"], stage,
-                           campana.resumen(campaign_ref, result.escrituras, handoff), updates, plan=plan, **extra)
-    return {**turn, "handoff": handoff}
+                           summary, updates, plan=plan, **extra)
+    criteria = _without_empty(turn["criteria"])
+    search_state = turn["search_state"]
+    if search_state.get("active_search_id"):
+        searches = dict(search_state["searches"])
+        searches[search_state["active_search_id"]] = {**searches[search_state["active_search_id"]], "criteria": criteria}
+        search_state = {**search_state, "searches": searches}
+    return {**turn, "criteria": criteria, "search_state": search_state, "handoff": handoff}
 
 
-def agent_campaign_turn(memory, sender, previous, text, raw_text, referral, store, reference, hedge):
-    """El turno del agente IA para un lead de campaña: (turno, traza, observación de la v1).
+def agent_campaign_turn(memory, sender, previous, text, raw_text, referral, store, reference, hedge, focus=None):
+    """El turno del agente IA: (turno, traza, observación de la v1).
 
+    reference: la unidad de la campaña del lead, o None para un lead sin campaña (AGENTE_IA=on; focus es la unidad del
+    anuncio por el que escribe, si hay). Con AGENTE_IA=on el agente también busca en el inventario (Buscador).
     turno: en la forma de plan_turn, o None si responde la v1 (sin modelo, error, tiempo, guardas, sin historial o un
     fallo al armarlo). traza: lo que se guarda del agente con el mensaje (agente/campana.traza). La observación de la
     v1 viene si se preparó en paralelo (run_agent_with_hedge)."""
-    from agente import bucle, campana, modelos as agent_models
+    from agente import bucle, busqueda, campana, modelos as agent_models
     from agente.ficha import Fichas
     principal, backup = agent_models.desde_entorno()
     if principal is None and backup is None:
@@ -5424,15 +5512,20 @@ def agent_campaign_turn(memory, sender, previous, text, raw_text, referral, stor
     if history is None:
         return None, {"origen": "v1", "motivo": "sin_historial"}, None
     state = copy.deepcopy(previous.get("state")) if isinstance(previous, dict) and isinstance(previous.get("state"), dict) else {}
-    if not isinstance(state.get("agente"), dict) and not campaign_state(previous):
+    if reference and not isinstance(state.get("agente"), dict) and not campaign_state(previous):
         # El lead llega por el anuncio: la unidad de la campaña es la unidad en foco desde el primer mensaje.
         state["campaign"] = {"ref": reference, "step": "name"}
+    if not reference and campaign_state(previous):
+        # La campaña del guion de la v1 ya no está activa: el agente lo atiende como una búsqueda.
+        state.pop("campaign", None)
     lead = crm_lead_name(memory, sender)
     inventory = campana.InventarioDelCliente(store, sender)
+    finder = busqueda.Buscador(inventory, canonical_district) if agente_atiende_todos() else None
 
     def work():
         return bucle.atender(principal, inventory, state, raw_text or text, history, lead, referral, backup,
-                             nombre_valido=bare_name, fichas=Fichas(inventory, AGENT_FICHAS))
+                             nombre_valido=bare_name, fichas=Fichas(inventory, AGENT_FICHAS), buscador=finder,
+                             foco=focus)
 
     result, observation = run_agent_with_hedge(work, hedge)
     if result is None:
@@ -5543,13 +5636,15 @@ def receive_webhook():
             inventory_store = get_inventory_store()
             referral = message.get("referral")
             turn, agent_trace, observation = None, None, None
-            # AGENTE_IA=campana: el agente IA atiende a los leads de las campañas activas; si cae a la v1, responde la v1.
-            agent_reference = agent_campaign_reference(sender, previous, text, referral, inventory_store) if memory else None
-            if agent_reference:
+            # AGENTE_IA=campana: el agente IA atiende a los leads de las campañas activas; on: a todos. Si cae a la v1,
+            # responde la v1.
+            agent_route = agent_lead_route(sender, previous, text, referral, inventory_store) if memory else None
+            if agent_route:
                 started_at = time.monotonic()
                 turn, agent_trace, observation = agent_campaign_turn(
-                    memory, sender, previous, text, raw_text, referral, inventory_store, agent_reference,
-                    hedge=lambda: observe_conversation(sender, text, fallback, timings, previous, True, raw_text=raw_text))
+                    memory, sender, previous, text, raw_text, referral, inventory_store, agent_route["campaign"],
+                    hedge=lambda: observe_conversation(sender, text, fallback, timings, previous, True, raw_text=raw_text),
+                    focus=agent_route["focus"])
                 timings["agent_ms"] = round((time.monotonic() - started_at) * 1000)
             if turn is None:
                 if observation is None:

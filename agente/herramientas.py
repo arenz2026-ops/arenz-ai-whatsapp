@@ -10,7 +10,7 @@ import copy
 import json
 import logging
 
-from agente import lectura
+from agente import busqueda, lectura
 from agente.escritura import CAMPOS, MAX_FOTOS, MOTIVOS_DE_CIERRE, SIN_PREFERENCIA, TIPOS_DE_DERIVACION, Escritura
 
 logger = logging.getLogger("arenz.agente")
@@ -69,9 +69,34 @@ ESPECIFICACIONES = [
      "descripcion": "Cierra la conversación cuando el cliente no sigue (lo pensará, no le interesa, solo alquila…).",
      "parametros": _objeto({"motivo": {"type": "string", "enum": list(MOTIVOS_DE_CIERRE)}})},
 ]
-POR_NOMBRE = {e["nombre"]: e for e in ESPECIFICACIONES}
+# Fase 6 (AGENTE_IA=on): solo se ofrecen con un Buscador (agente/busqueda.py).
+DE_BUSQUEDA = [
+    {"nombre": "buscar_inventario",
+     "descripcion": "Busca departamentos en venta con lo que pidió el cliente. Cada criterio tiene que ser lo que él "
+                    "dijo: si falta el distrito, el presupuesto o la moneda, pregúntalo en vez de suponerlo. Devuelve "
+                    "hasta 3 opciones nuevas, el total y lo que no se puede confirmar.",
+     "parametros": _objeto({
+         "distritos": {"type": "array", "items": {"type": "string"},
+                       "description": f"Hasta {busqueda.MAX_DISTRITOS} distritos de Lima que nombró el cliente; vacío "
+                                      "solo si dijo que le da igual el distrito."},
+         "presupuesto": {"type": "integer", "description": "El monto máximo que dijo el cliente (300 mil = 300000)."},
+         "moneda": {"type": "string", "enum": list(busqueda.MONEDAS), "description": "PEN (soles) o USD (dólares)."},
+         "dormitorios": {"type": "integer", "description": "Mínimo de dormitorios que pidió, o 0 si no lo dijo."},
+         "cochera": {"type": "boolean", "description": "true solo si pidió cochera o estacionamiento."},
+         "piso_max": {"type": "integer", "description": "Piso más alto que acepta, o 0 si no lo dijo."},
+         "entrega": {"type": "string", "enum": list(busqueda.ENTREGAS),
+                     "description": "inmediata (ya entregado), futura (en construcción) o cualquiera."}})},
+    {"nombre": "mostrar_opciones",
+     "descripcion": "Envía al cliente la lista numerada de opciones de buscar_inventario (la escribe el código, con "
+                    "precio, dormitorios, área y entrega, y la pregunta para elegir). Tu mensaje la acompaña en una "
+                    "frase, sin datos de las opciones y sin preguntas.",
+     "parametros": _objeto({"referencias": {"type": "array", "items": {"type": "string"},
+                                            "description": f"De 1 a {busqueda.MAX_OPCIONES} referencias de la "
+                                                           "última búsqueda."}})},
+]
+POR_NOMBRE = {e["nombre"]: e for e in ESPECIFICACIONES + DE_BUSQUEDA}
 ESCRITURA = {"guardar_dato_del_lead", "enviar_ficha", "enviar_fotos", "registrar_visita", "derivar_a_asesor",
-             "cerrar_conversacion"}
+             "cerrar_conversacion", "mostrar_opciones"}
 TIPOS = {"string": str, "integer": int, "boolean": bool, "object": dict, "array": list}
 
 
@@ -107,10 +132,12 @@ class Herramientas:
     respuesta contra estos resultados). acciones: las escrituras pendientes (simuladas en la fase 2).
     """
 
-    def __init__(self, inventario, memoria, mensajes_cliente, referido=None, nombre_valido=None):
+    def __init__(self, inventario, memoria, mensajes_cliente, referido=None, nombre_valido=None, buscador=None):
         self.inventario = inventario
         self.memoria = memoria
         self.referido = referido
+        self.buscador = buscador
+        self.mensajes_cliente = [m for m in mensajes_cliente or [] if isinstance(m, str) and m.strip()]
         self.escritura = Escritura(inventario, memoria, mensajes_cliente, nombre_valido=nombre_valido)
         self.registro = []
         self.fallo = False
@@ -118,6 +145,10 @@ class Herramientas:
     @staticmethod
     def especificaciones():
         return copy.deepcopy(ESPECIFICACIONES)
+
+    def ofrecidas(self):
+        """Las herramientas de este turno: las de búsqueda solo con un Buscador (AGENTE_IA=on)."""
+        return copy.deepcopy(ESPECIFICACIONES + (DE_BUSQUEDA if self.buscador else []))
 
     @property
     def acciones(self):
@@ -131,6 +162,8 @@ class Herramientas:
             except ValueError:
                 argumentos = None
         especificacion = POR_NOMBRE.get(nombre)
+        if especificacion in DE_BUSQUEDA and not self.buscador:
+            especificacion = None
         if not especificacion:
             resultado = {"ok": False, "error": f"herramienta desconocida: {nombre}"}
         else:
@@ -156,4 +189,9 @@ class Herramientas:
             return lectura.datos_del_anuncio(self.inventario, argumentos["referencia"])
         if nombre == "respuesta_aprobada":
             return lectura.respuesta_aprobada(self.inventario, argumentos["tema"], argumentos["referencia"])
+        if nombre == "buscar_inventario":
+            return busqueda.buscar_inventario(self.buscador, self.memoria, self.mensajes_cliente, **argumentos)
+        if nombre == "mostrar_opciones":
+            return busqueda.mostrar_opciones(self.inventario, self.memoria, self.escritura.acciones,
+                                             argumentos["referencias"])
         return getattr(self.escritura, nombre)(**argumentos)

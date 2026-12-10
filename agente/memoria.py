@@ -7,6 +7,7 @@ También deja al día los campos de la v1 (customer_name, recent_turns y el paso
 turno vuelve a la v1 (respaldo por error o por tiempo), la v1 no repita preguntas ya respondidas.
 """
 import copy
+import re
 
 from agente.escritura import normalizar
 
@@ -14,6 +15,9 @@ VERSION = 1
 LIMITE_HISTORIAL = 12
 # Pasos del guion de campaña de la v1 (app.campaign_turn), en orden.
 PASOS_V1 = ("name", "fit", "timeline", "payment", "after", "done")
+# El listado de la v1 (app.brief_listing) y su marca de unidad (app.photo_reference_marker).
+OPCION_V1 = re.compile(r"(?m)^(\d{1,2})\.\s[^\n]*\n[^\n]*?\bRef\.\s*([A-Za-z0-9-]+)")
+REFERENCIA_V1 = re.compile(r"\bRef\.\s*([A-Za-z0-9-]+)")
 
 
 def nueva():
@@ -30,6 +34,9 @@ def nueva():
         "visitas": [],
         "pendientes_asesor": [],
         "cerrada": None,
+        "busqueda": None,         # lo que pidió el cliente (agente/busqueda.py), en la forma de buscar_inventario
+        "resultados": [],         # referencias de la última búsqueda (mostrar_opciones solo muestra estas)
+        "opciones_mostradas": [], # referencias en el orden en que se numeraron para el cliente ("la 2")
         "turnos": 0,
     }
 
@@ -67,6 +74,8 @@ def cargar(estado, lead_crm=None):
         if isinstance(campana, dict) and campana.get("ref"):
             memoria["campana"] = memoria["unidad_en_foco"] = campana["ref"]
             _sembrar_guion(memoria, campana.get("step"), _criterios_v1(estado))
+        else:
+            _sembrar_busqueda(memoria, estado)
     if isinstance(lead_crm, dict) and lead_crm.get("full_name_source") == "manual" and lead_crm.get("full_name"):
         nombre = str(lead_crm["full_name"]).strip()
         memoria["lead"]["nombre"] = {"valor": nombre, "texto": nombre, "cita": None, "fuente": "manual"}
@@ -98,6 +107,37 @@ def _sembrar_guion(memoria, paso, criterios):
             "por_definir": "por_definir"}.get(criterios.get("payment_method"))
     if pago:
         lead["forma_pago"] = _de_la_v1(pago)
+
+
+def _sembrar_busqueda(memoria, estado):
+    """Un lead que buscaba con la v1 (p. ej. al encender AGENTE_IA=on): su búsqueda, las opciones que vio (con su
+    número) o la unidad cuya ficha recibió. Así el agente no vuelve a preguntar lo que ya dijo y entiende "la 2"."""
+    criterios = _criterios_v1(estado)
+    if criterios.get("budget_max") and criterios.get("currency") in ("PEN", "USD"):
+        memoria["busqueda"] = {
+            "distritos": [d for d in criterios.get("districts") or [] if isinstance(d, str)][:3],
+            "presupuesto": int(criterios["budget_max"]), "moneda": criterios["currency"],
+            "dormitorios": criterios["bedrooms"] if isinstance(criterios.get("bedrooms"), int) else 0,
+            "cochera": criterios.get("parking_required") is True, "piso_max": 0,
+            "entrega": criterios.get("delivery_preference") if criterios.get("delivery_preference") in
+            ("inmediata", "futura") else "cualquiera", "fuente": "v1"}
+    busquedas = estado.get("searches") if isinstance(estado.get("searches"), dict) else {}
+    activa = busquedas.get(estado.get("active_search_id")) or {}
+    turnos = activa.get("recent_turns") if isinstance(activa, dict) else None
+    turnos = turnos if isinstance(turnos, list) else estado.get("recent_turns") or []
+    for turno in reversed(turnos if isinstance(turnos, list) else []):
+        contenido = turno.get("content") if isinstance(turno, dict) and turno.get("direction") == "assistant" else None
+        if not isinstance(contenido, str) or "Ref." not in contenido:
+            continue
+        numeradas = sorted({int(n): r for n, r in OPCION_V1.findall(contenido)}.items())
+        if numeradas:
+            memoria["opciones_mostradas"] = [r for _, r in numeradas]
+            memoria["resultados"] = list(memoria["opciones_mostradas"])
+        else:
+            referencias = list(dict.fromkeys(REFERENCIA_V1.findall(contenido)))
+            if len(referencias) == 1:
+                memoria["unidad_en_foco"] = referencias[0]
+        break
 
 
 def historial(filas, limite=LIMITE_HISTORIAL):

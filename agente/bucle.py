@@ -20,11 +20,12 @@ Aquí no se importa app.py: quien llama (el webhook, en la fase 4) pasa el inven
 import copy
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 
-from agente import guardas, instrucciones, memoria as memorias, tarjeta
-from agente.datos import ANUNCIO, CAMPANA, CONFIRMADO
+from agente import busqueda, guardas, instrucciones, memoria as memorias, tarjeta
+from agente.datos import ANUNCIO, CAMPANA, CONFIRMADO, MARCA
 from agente.escritura import MAX_FOTOS
 from agente.ficha import Fichas
 from agente.herramientas import Herramientas, validar
@@ -57,6 +58,19 @@ RESPONDER = {
 SIN_MODELO, SIN_TEXTO, ERROR_MODELO, TIEMPO = "sin_modelo", "sin_texto", "error_modelo", "tiempo"
 HERRAMIENTA, SALIDA_INVALIDA, RONDAS, GUARDAS = "herramienta", "salida_invalida", "rondas", "guardas"
 
+# "No me escriban": un pedido de no ser contactado lo cierra el código, sin modelo, con el texto aprobado de la v1
+# (app.customer_pause_reply) y la etapa do_not_contact (cerrar_conversacion con no_le_interesa). Solo formas que piden
+# no recibir mensajes: "el asesor no me escribió" o "no escribí bien" no lo son. Si a la vez pide otro medio
+# ("no me escriban, llámenme"), decide el modelo: puede ser un pedido de llamada.
+NO_CONTACTAR = re.compile(
+    r"\bno\s+(?:me|nos)\s+(?:(?:vuelvas?|vuelvan|sigas?|sigan)\s+(?:a\s+)?)?"
+    r"(?:escrib(?:a|as|an|ir|iendo)|contact(?:e|es|en|ar|ando)|mand(?:e|es|en)\s+m[aá]s)\b"
+    r"|\bdej(?:a|e|en)\s+de\s+(?:escribir|contactar|mandar|enviar)(?:me|nos)\b"
+    r"|\bno\s+(?:quiero|deseo)\s+(?:que\s+me\s+(?:sigan\s+)?(?:escrib|contact)\w*|recibir\s+m[aá]s\s+mensajes)",
+    re.IGNORECASE)
+OTRO_MEDIO = re.compile(r"\bll[aá]m\w*|\bcorreo\b|\be-?mail\b|\bvisit\w*", re.IGNORECASE)
+RESPUESTA_NO_CONTACTAR = f"Entendido. Respetaré tu decisión y cierro esta consulta. Gracias por escribir a {MARCA}."
+
 
 @dataclass
 class Resultado:
@@ -65,6 +79,8 @@ class Resultado:
     detalle: str = ""                   # el error del proveedor, sin datos del cliente
     mensaje: str = ""                   # lo que escribió la IA y pasó las guardas
     ficha: str = None                   # la ficha escrita por el código, si se envía en este turno
+    listado: str = None                 # la lista de opciones escrita por el código (lo que ve el cliente)
+    listado_guardado: str = None        # la misma lista con las marcas "Ref." de la v1 (lo que queda en el historial)
     fotos: list = field(default_factory=list)       # [{reference, url}] solo aprobadas
     escrituras: list = field(default_factory=list)  # acciones pendientes, para el commit atómico del webhook
     estado: dict = None                 # conversation_sessions.state después del turno
@@ -123,7 +139,16 @@ def _conversacion(historial):
 
 
 def _precargar(herramientas, memoria):
-    """La unidad por la que escribe el cliente y su ficha_unidad, registradas como salidas de herramienta del turno."""
+    """La unidad por la que escribe el cliente y su ficha_unidad, registradas como salidas de herramienta del turno.
+
+    Con un Buscador (AGENTE_IA=on), un lead sin unidad en foco escribe sin anuncio: no se adivina una campaña, se le
+    pregunta qué busca."""
+    if herramientas.buscador and not memoria.get("unidad_en_foco"):
+        unidad = {"referencia": {"valor": None, "fuente": None, "estado": "sin_dato"}, "candidatas": [],
+                  "nota": "El cliente no escribe por un anuncio: pregúntale qué busca (distrito, presupuesto y "
+                          "dormitorios) y usa buscar_inventario."}
+        herramientas.registro.append({"nombre": "unidad_del_anuncio", "argumentos": {}, "resultado": unidad})
+        return unidad, None
     unidad = herramientas.ejecutar("unidad_del_anuncio", {})
     referencia = unidad.get("referencia") if isinstance(unidad, dict) else None
     if not isinstance(referencia, dict) or referencia.get("estado") != CONFIRMADO:
@@ -187,10 +212,12 @@ def _fotos_de_la_ficha(inventario, memoria, referencia):
 def _resultado(turno, inventario, estado, texto, memoria, herramientas, argumentos, fichas):
     mensaje = argumentos["mensaje"].strip()
     hechos = [str(h) for h in argumentos.get("hechos_usados") or []]
-    ficha, fotos = None, []
+    ficha, fotos, listado, listado_guardado = None, [], None, None
     try:
         for accion in herramientas.acciones:
-            if accion["tipo"] == "enviar_ficha":
+            if accion["tipo"] == "mostrar_opciones":
+                listado, listado_guardado = busqueda.listado(inventario, memoria, accion["referencias"], MARCA)
+            elif accion["tipo"] == "enviar_ficha":
                 ficha = fichas.ficha(accion["referencia"])
                 fotos += [{"reference": accion["referencia"], "url": u}
                           for u in _fotos_de_la_ficha(inventario, memoria, accion["referencia"])]
@@ -204,33 +231,37 @@ def _resultado(turno, inventario, estado, texto, memoria, herramientas, argument
         if clave and clave not in dicho:
             dicho.append(clave)
     memoria.setdefault("ofrecido", []).extend(_ofertas(mensaje) + (_ofertas(ficha) if ficha else []))
-    saliente = f"{mensaje}\n\n{ficha}" if ficha else mensaje
+    saliente = "\n\n".join(p for p in (mensaje, listado_guardado, ficha) if p)
+    visible = "\n\n".join(p for p in (mensaje, listado, ficha) if p)
     return Resultado(
-        origen="agente", mensaje=mensaje, ficha=ficha, fotos=fotos, escrituras=copy.deepcopy(herramientas.acciones),
-        estado=memorias.a_estado_v1(memoria, estado, texto, saliente),
-        plan={"text": saliente, "stored": saliente, "photos": fotos}, hechos_usados=hechos, modelo=turno.modelo,
+        origen="agente", mensaje=mensaje, ficha=ficha, listado=listado, listado_guardado=listado_guardado, fotos=fotos,
+        escrituras=copy.deepcopy(herramientas.acciones), estado=memorias.a_estado_v1(memoria, estado, texto, saliente),
+        plan={"text": visible, "stored": saliente, "photos": fotos}, hechos_usados=hechos, modelo=turno.modelo,
         llamadas=turno.llamadas, uso=turno.uso, costo=round(sum(costo(u) or 0 for u in turno.uso), 6),
         segundos=turno.segundos(), guardas=[str(f) for f in turno.guardas], registro=turno.registro)
 
 
 def _intento(turno, adaptador, inventario, estado, texto, base, historial, mensajes_cliente, referido, nombre_valido,
-             fichas):
+             fichas, buscador=None):
     """Un intento completo con un modelo. Devuelve el Resultado o lanza _Respaldo."""
     turno.modelo = getattr(adaptador, "modelo", "")
     memoria = copy.deepcopy(base)
-    herramientas = Herramientas(inventario, memoria, mensajes_cliente, referido=referido, nombre_valido=nombre_valido)
+    herramientas = Herramientas(inventario, memoria, mensajes_cliente, referido=referido, nombre_valido=nombre_valido,
+                                buscador=buscador)
     turno.registro = herramientas.registro
     unidad, ficha = _precargar(herramientas, memoria)
     if herramientas.fallo:
         raise _Respaldo(HERRAMIENTA, "precarga")
     primer_contacto = not any(t["rol"] == "bot" for t in historial)
     conversacion = _conversacion(historial)
-    ultimo = {"rol": "usuario", "texto": instrucciones.contexto(memoria, unidad, ficha, primer_contacto, texto)}
+    ultimo = {"rol": "usuario", "texto": instrucciones.contexto(memoria, unidad, ficha, primer_contacto, texto,
+                                                               busqueda=bool(buscador))}
     if conversacion and conversacion[-1]["rol"] == "usuario":
         conversacion[-1]["texto"] += "\n\n" + ultimo["texto"]
     else:
         conversacion.append(ultimo)
-    especificaciones = herramientas.especificaciones() + [copy.deepcopy(RESPONDER)]
+    especificaciones = herramientas.ofrecidas() + [copy.deepcopy(RESPONDER)]
+    sistema = instrucciones.INSTRUCCIONES_CON_BUSQUEDA if buscador else instrucciones.INSTRUCCIONES
     internos_cache = {}
     reintentado = False
     while True:
@@ -240,7 +271,7 @@ def _intento(turno, adaptador, inventario, estado, texto, base, historial, mensa
         if restante < MINIMO_PARA_LLAMAR:
             raise _Respaldo(TIEMPO)
         try:
-            respuesta = adaptador.responder(instrucciones.INSTRUCCIONES, conversacion, especificaciones,
+            respuesta = adaptador.responder(sistema, conversacion, especificaciones,
                                             limite=restante)
         except ErrorDelModelo as error:
             raise _Respaldo(ERROR_MODELO, str(error)) from None
@@ -299,7 +330,7 @@ def _intento(turno, adaptador, inventario, estado, texto, base, historial, mensa
 
 
 def atender(modelo, inventario, estado, texto, filas=None, lead_crm=None, referido=None, modelo_de_respaldo=None,
-            nombre_valido=None, fichas=None, reloj=time.monotonic, limite=LIMITE_SEGUNDOS):
+            nombre_valido=None, fichas=None, reloj=time.monotonic, limite=LIMITE_SEGUNDOS, buscador=None, foco=None):
     """Un turno del agente.
 
     modelo, modelo_de_respaldo: adaptadores de agente/modelos.py (o cualquier objeto con responder()); None si falta
@@ -307,6 +338,8 @@ def atender(modelo, inventario, estado, texto, filas=None, lead_crm=None, referi
     del cliente. filas: conversation_messages de la conversación, más antiguas primero. lead_crm: la fila de crm_leads
     (full_name y full_name_source). referido: el referral de Meta (headline, body). nombre_valido: validación adicional
     del nombre (app.bare_name). fichas: agente.ficha.Fichas con su almacén, para reutilizar la ficha guardada.
+    buscador: agente.busqueda.Buscador (AGENTE_IA=on): ofrece buscar_inventario y mostrar_opciones. foco: la unidad
+    del anuncio por el que escribe un lead sin campaña, si el agente aún no tiene una unidad en foco.
     """
     turno = _Turno(reloj, limite)
     texto = (texto or "").strip()
@@ -316,6 +349,10 @@ def atender(modelo, inventario, estado, texto, filas=None, lead_crm=None, referi
     if not modelos:
         return _a_la_v1(turno, SIN_MODELO)
     base = memorias.cargar(estado, lead_crm)
+    if NO_CONTACTAR.search(texto) and not OTRO_MEDIO.search(texto):
+        return _no_contactar(turno, inventario, estado, texto, base, fichas or Fichas(inventario))
+    if foco and not base.get("unidad_en_foco"):
+        base["unidad_en_foco"] = foco
     historial = memorias.historial(filas)
     if historial and historial[-1]["rol"] == "cliente" and historial[-1]["texto"] == texto:
         historial = historial[:-1]   # el webhook ya guardó el mensaje entrante
@@ -325,7 +362,7 @@ def atender(modelo, inventario, estado, texto, filas=None, lead_crm=None, referi
     for adaptador in modelos:
         try:
             resultado = _intento(turno, adaptador, inventario, estado, texto, base, historial, mensajes_cliente,
-                                 referido, nombre_valido, fichas)
+                                 referido, nombre_valido, fichas, buscador)
         except _Respaldo as motivo:
             respaldo = motivo
             if motivo.motivo != ERROR_MODELO:
@@ -335,6 +372,19 @@ def atender(modelo, inventario, estado, texto, filas=None, lead_crm=None, referi
         _registrar(resultado)
         return resultado
     return _a_la_v1(turno, respaldo.motivo, respaldo.detalle)
+
+
+def _no_contactar(turno, inventario, estado, texto, base, fichas):
+    """El cierre de un pedido de no ser contactado: sin modelo y siempre igual."""
+    memoria = copy.deepcopy(base)
+    herramientas = Herramientas(inventario, memoria, [texto])
+    turno.registro = herramientas.registro
+    if herramientas.ejecutar("cerrar_conversacion", {"motivo": "no_le_interesa"}).get("ok") is False:
+        return _a_la_v1(turno, HERRAMIENTA, "cierre")
+    resultado = _resultado(turno, inventario, estado, texto, memoria, herramientas,
+                           {"mensaje": RESPUESTA_NO_CONTACTAR, "hechos_usados": []}, fichas)
+    _registrar(resultado)
+    return resultado
 
 
 def _a_la_v1(turno, motivo, detalle=""):

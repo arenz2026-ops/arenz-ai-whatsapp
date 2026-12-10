@@ -15,7 +15,7 @@ from agente.datos import MARCA
 
 CAMPOS = ("nombre", "plazo", "forma_pago", "estado_credito", "se_adapta", "requisito", "objecion",
           "preferencia_visita")
-TIPOS_DE_DERIVACION = ("llamada", "asesor", "dato_pendiente", "negociacion", "legal")
+TIPOS_DE_DERIVACION = ("llamada", "asesor", "dato_pendiente", "negociacion", "legal", "sin_resultados")
 MOTIVOS_DE_CIERRE = ("lo_pensara", "no_le_interesa", "solo_alquiler", "fuera_de_lima", "otro")
 MAX_FOTOS = 5
 SIN_PREFERENCIA = "sin_preferencia"
