@@ -1,0 +1,28 @@
+# Pruebas: la batería completa (scripts/bateria.py, docs/AGENTE_IA_PROPUESTA.md §3.5) en cada PR y en cada push a main.
+# Las 9 combinaciones de CONVERSACION_IA × AGENTE_IA. Sin secretos ni red: Meta, Supabase y los modelos son simulados.
+# Solo informa: no despliega nada ni toca Render o Supabase.
+name: Pruebas
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pruebas-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  bateria:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Dependencias
+        run: pip install -r requirements.txt
+      - name: Batería (9 combinaciones)
+        run: python scripts/bateria.py

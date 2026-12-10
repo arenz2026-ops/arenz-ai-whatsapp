@@ -45,6 +45,11 @@ python app.py
 python -m unittest discover -s tests -v
 ```
 
+La batería completa corre las mismas pruebas con las 9 combinaciones de `CONVERSACION_IA` (vacío, off, on) ×
+`AGENTE_IA` (off, campana, on), en paralelo y sin claves: `python scripts/bateria.py` (`-k nombre` filtra pruebas,
+`--combinacion on/campana` corre una sola). GitHub la corre en cada PR y en cada push a `main`
+(`.github/workflows/pruebas.yml`); solo informa, no despliega nada.
+
 El banco de conversaciones difíciles (`tests/banco_conversaciones.py`) simula OpenAI y el inventario:
 no necesita red. Los casos que el bot aún resuelve mal figuran como fallo esperado (`hoy_falla`).
 Para medir los tokens que se envían a OpenAI en cada caso: `python scripts/medir_tokens.py`.
