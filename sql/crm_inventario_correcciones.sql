@@ -1,3 +1,4 @@
+-- Aplicado en Supabase el 10/12/2026.
 -- CRM CREENZIA · Inventario: buscar unidades y corregir a mano un dato confirmado por la inmobiliaria (10/12/2026)
 -- Caso PR68 (Proretorno): Jordi confirmó que no tiene estacionamiento, pero el inventario era una vista de solo lectura
 -- y no se podía corregir desde el CRM. Ahora la pestaña «Inventario» busca unidades y cada una tiene «Corregir»:
@@ -17,9 +18,13 @@ create table if not exists public.crm_inventory_corrections (
 );
 create index if not exists crm_inventory_corrections_ref on public.crm_inventory_corrections(ref, created_at desc);
 alter table public.crm_inventory_corrections enable row level security;
-drop policy if exists crm_inventory_corrections_read on public.crm_inventory_corrections;
-create policy crm_inventory_corrections_read on public.crm_inventory_corrections
-  for select to authenticated using (public.crm_current_user_id() is not null);
+do $$ begin
+  if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'crm_inventory_corrections'
+                  and policyname = 'crm_inventory_corrections_read') then
+    create policy crm_inventory_corrections_read on public.crm_inventory_corrections
+      for select to authenticated using (public.crm_current_user_id() is not null);
+  end if;
+end $$;
 grant select on public.crm_inventory_corrections to authenticated;
 
 -- Búsqueda: proyecto, referencia, distrito, inmobiliaria o dirección; opcionalmente solo las que tienen datos faltantes.
@@ -52,7 +57,7 @@ create or replace function public.crm_inventory_correct(p_ref text, p_field text
 returns json language plpgsql security definer set search_path = '' as $$
 declare
   v_user uuid := public.crm_current_user_id(); p record; c record; v text := btrim(coalesce(p_value, ''));
-  why text := btrim(coalesce(p_reason, '')); old text; ov_field text; ov_value text; n int;
+  why text := btrim(coalesce(p_reason, '')); old text; ov_field text; ov_value text;
 begin
   if v_user is null then raise exception 'No autorizado'; end if;
   if v = '' then raise exception 'Falta el valor'; end if;
@@ -110,8 +115,9 @@ begin
 
   -- Para que la próxima carga de listas no lo pise (mismo mecanismo que ya usa la carga semanal).
   if ov_field is not null then
-    delete from public.inventory_overrides where source_reference = p.source_reference and field = ov_field;
-    if not (ov_field = 'lifecycle_state' and ov_value = 'active_confirmed') then
+    update public.inventory_overrides set value = ov_value, reason = why || ' (corregido en el CRM)', created_at = now()
+     where source_reference = p.source_reference and field = ov_field;
+    if not found and not (ov_field = 'lifecycle_state' and ov_value = 'active_confirmed') then
       insert into public.inventory_overrides(source_reference, field, value, reason, created_at)
       values (p.source_reference, ov_field, ov_value, why || ' (corregido en el CRM)', now());
     end if;
