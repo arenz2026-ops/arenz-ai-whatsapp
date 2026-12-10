@@ -354,7 +354,7 @@ class TareaTest(unittest.TestCase):
     def llamar(self, modo="sombra", token=CLAVE_CRON, memoria="sí", claves=None, iniciar=True):
         memoria = mock.Mock() if memoria == "sí" else memoria
         entorno = {"CRON_TOKEN": CLAVE_CRON, "OPENAI_API_KEY": "", "ANTHROPIC_API_KEY": "", "AGENTE_MODELO": "",
-                   "AGENTE_MODELO_RESPALDO": "", **(claves or {})}
+                   **(claves or {})}
         with mock.patch.dict(os.environ, entorno), \
                 mock.patch.object(app, "get_conversation_memory_store", return_value=memoria), \
                 mock.patch.object(app, "get_inventory_store", return_value=Inventario()), \
@@ -362,8 +362,9 @@ class TareaTest(unittest.TestCase):
             os.environ.pop("AGENTE_IA", None)
             if modo is not None:
                 os.environ["AGENTE_IA"] = modo
-            if not (claves or {}).get("AGENTE_MODELO"):
-                os.environ.pop("AGENTE_MODELO", None)
+            for variable in ("AGENTE_MODELO", "AGENTE_MODELO_RESPALDO"):
+                if variable not in (claves or {}):
+                    os.environ.pop(variable, None)
             respuesta = app.app.test_client().post("/tareas/agente-sombra", headers={"X-Cron-Token": token})
         return respuesta, inicio
 
@@ -389,15 +390,17 @@ class TareaTest(unittest.TestCase):
     def test_lanza_la_vuelta_en_segundo_plano(self):
         for modo in ("sombra", "campana", "on"):
             with self.subTest(modo=modo):
-                respuesta, inicio = self.llamar(modo, claves={"ANTHROPIC_API_KEY": "k", "AGENTE_MODELO": "claude-haiku-5-5"})
+                respuesta, inicio = self.llamar(modo, claves={"ANTHROPIC_API_KEY": "k", "AGENTE_MODELO_RESPALDO": ""})
                 self.assertEqual((respuesta.status_code, respuesta.get_json()), (202, {"status": "started"}))
                 store, inventario, (principal, respaldo) = inicio.call_args.args
                 self.assertIsInstance(store, sombra.Store)
                 self.assertIsInstance(principal, modelos.Anthropic)
                 self.assertIsNone(respaldo)
                 self.assertIs(inicio.call_args.kwargs["nombre_valido"], app.bare_name)
-        respuesta, _ = self.llamar(claves={"OPENAI_API_KEY": "k"}, iniciar=False)
+        respuesta, inicio = self.llamar(claves={"ANTHROPIC_API_KEY": "k"}, iniciar=False)
         self.assertEqual((respuesta.status_code, respuesta.get_json()), (202, {"status": "already_running"}))
+        principal, respaldo = inicio.call_args.args[2]
+        self.assertEqual((principal.modelo, respaldo.modelo), ("claude-haiku-5-5", "claude-sonnet-5-5"))
 
 
 if __name__ == "__main__":

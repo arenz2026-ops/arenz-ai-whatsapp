@@ -43,7 +43,13 @@ PRECIOS = {
     "gpt-4.1-mini": {"entrada": 0.40, "cache_leida": 0.10, "cache_escrita": 0.40, "salida": 1.60},
     "claude-haiku-5-5": {"entrada": 0.10, "cache_leida": 0.01, "cache_escrita": 0.125, "salida": 0.50},
     "claude-sonnet-5-5": {"entrada": 2.00, "cache_leida": 0.10, "cache_escrita": 2.50, "salida": 10.00},
+    "claude-opus-5-5": {"entrada": 4.00, "cache_leida": 0.20, "cache_escrita": 5.00, "salida": 20.00},
 }
+# Decisión de ARENZ (10/12): modelos de Anthropic. Haiku 5.5 responde; Sonnet 5.5 entra solo si Haiku falla o rechaza la
+# solicitud (Haiku no tiene respaldo del lado del servidor). AGENTE_MODELO y AGENTE_MODELO_RESPALDO los cambian en
+# Render; AGENTE_MODELO_RESPALDO vacío deja al agente sin respaldo (responde la v1).
+MODELO_POR_DEFECTO = "claude-haiku-5-5"
+RESPALDO_POR_DEFECTO = "claude-sonnet-5-5"
 
 
 class ErrorDelModelo(Exception):
@@ -321,6 +327,6 @@ def adaptador(modelo, **opciones):
 
 def desde_entorno():
     """(principal, respaldo) según AGENTE_MODELO y AGENTE_MODELO_RESPALDO; cualquiera puede ser None."""
-    principal = os.getenv("AGENTE_MODELO", "gpt-4.1-mini")
-    respaldo = os.getenv("AGENTE_MODELO_RESPALDO", "")
+    principal = os.getenv("AGENTE_MODELO", "").strip() or MODELO_POR_DEFECTO
+    respaldo = os.getenv("AGENTE_MODELO_RESPALDO", RESPALDO_POR_DEFECTO).strip()
     return adaptador(principal), (adaptador(respaldo) if respaldo and respaldo != principal else None)

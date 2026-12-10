@@ -32,7 +32,7 @@ la sesión; si `origen == "v1"`, trae el motivo y quien llama corre `plan_turn` 
 | `guardas.py` | G1 cifras, G2 afirmaciones y adjetivos de venta, G3 promesas ↔ acciones, G4 datos internos, G5 legal, G6 forma, G7 evidencia. Sin red ni modelo; devuelven el motivo para el reintento. |
 | `bucle.py` | Precarga, modelo ⇄ herramientas (máx. 4 llamadas: 3 rondas + 1 reintento), `responder {mensaje, hechos_usados}`, guardas, un reintento, modelo de respaldo, tope de 20 s y respaldo a la v1 con motivo (`sin_modelo`, `error_modelo`, `tiempo`, `herramienta`, `salida_invalida`, `rondas`, `guardas`). |
 | `sombra.py` | Modo sombra: copia del turno (estado antes del turno, mensaje y respuesta de la v1), cola en Supabase (`agente_sombra_encolar`, `_tomar`, `_guardar`), memoria propia por teléfono, una vuelta a la vez en un hilo. Nunca envía ni ejecuta escrituras. |
-| `modelos.py` | Adaptador con `requests` para OpenAI (Responses) y Anthropic (Messages, `claude-haiku-5-5`, `claude-sonnet-5-5`): herramientas estrictas, caché del prompt, reintento corto dentro del tope del turno, uso de tokens y costo. Configuración: `AGENTE_MODELO`, `AGENTE_MODELO_RESPALDO`; claves `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` en Render. |
+| `modelos.py` | Adaptador con `requests` para OpenAI (Responses) y Anthropic (Messages, `claude-haiku-5-5`, `claude-sonnet-5-5`): herramientas estrictas, caché del prompt, reintento corto dentro del tope del turno, uso de tokens y costo. Por defecto responde `claude-haiku-5-5` y, si falla o rechaza, `claude-sonnet-5-5` (decisión de ARENZ, 10/12); se cambian con `AGENTE_MODELO` y `AGENTE_MODELO_RESPALDO` (también `claude-opus-5-5` o `gpt-4.1-mini`). Claves `ANTHROPIC_API_KEY` y `OPENAI_API_KEY` en Render. |
 
 Pruebas:
 
