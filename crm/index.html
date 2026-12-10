@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="crm-version" content="2026-12-10a">
+<meta name="crm-version" content="2026-12-10b">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#0B1F3A">
@@ -245,6 +245,14 @@ aside.sheet{position:fixed;top:0;right:0;bottom:0;width:min(760px,100%);backgrou
 .days .d:hover .tip,.days .d:focus .tip{display:block}
 .axis{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:4px;font-variant-numeric:tabular-nums}
 .scroll{overflow-x:auto}
+/* Sombra: la respuesta del agente al lado de la de la v1 */
+.sh-card{margin-top:10px}
+.sh-cmp{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:8px 0}
+@media (max-width:720px){.sh-cmp{grid-template-columns:1fr}}
+.sh-msg{white-space:pre-wrap;font-size:14px;line-height:1.4;padding:8px 10px;border-radius:var(--r-s);margin:4px 0;border:1px solid var(--line)}
+.sh-msg.in{background:var(--mist)}
+.sh-msg.out{background:#fff}
+.sh-msg.warn{background:#FFF6E0;border-color:#E9C46A}
 table.grid td.num,table.grid th.num{text-align:right;font-variant-numeric:tabular-nums}
 table.grid td.num{white-space:nowrap}
 .reasons{display:flex;flex-wrap:wrap;gap:8px}
@@ -493,6 +501,7 @@ table.mini select{padding:4px 6px;font-size:12px}
       <button role="tab" data-view="cadence" aria-selected="false">Cadencia</button>
       <button role="tab" data-view="clients" aria-selected="false">Clientes</button>
       <button role="tab" data-view="inventory" aria-selected="false">Inventario</button>
+      <button role="tab" data-view="shadow" aria-selected="false" id="tabShadow" class="hidden">Sombra</button>
       <button role="tab" data-view="campaigns" aria-selected="false">Campañas</button>
       <button role="tab" data-view="results" aria-selected="false">Resultados</button>
     </nav>
@@ -598,6 +607,22 @@ table.mini select{padding:4px 6px;font-size:12px}
       <p class="hist" style="margin:0 0 10px">Si la inmobiliaria confirma un dato distinto al de la lista de precios, usa «Corregir»: el cambio es inmediato, queda registrado con el motivo y la próxima carga de listas no lo pisa.</p>
       <div id="invMsg" class="hist"></div>
       <div class="scroll"><table class="grid"><thead><tr><th>Unidad</th><th>Distrito</th><th class="num">Precio</th><th>Dorm.</th><th>Estac.</th><th>Dirección</th><th>Antigüedad</th><th>Faltan</th><th></th></tr></thead><tbody id="invRows"></tbody></table></div>
+    </div>
+  </div>
+
+  <div id="view-shadow" class="hidden">
+    <div class="list">
+      <div class="toolbar" style="padding:12px 0">
+        <select id="shFilter" aria-label="Qué turnos ver">
+          <option value="pendientes">Por revisar</option><option value="revisados">Revisados</option>
+          <option value="todos">Todos</option><option value="fallidos">Fallidos</option>
+        </select>
+        <button class="btn btn-primary" id="shGo" type="button">Actualizar</button>
+      </div>
+      <p class="hist" style="margin:0 0 6px">Modo sombra: la v1 respondió al cliente y el agente IA propuso su respuesta sin enviarla. Califica la del agente frente a la de la v1. «Violación» es romper una regla: una cifra que no sale de los datos, un dato interno, una afirmación legal o una promesa sin registro. Primero salen los turnos que el juez marcó peor o violación y los que activaron guardas.</p>
+      <div id="shSum"></div>
+      <div id="shMsg" class="hist"></div>
+      <div id="shRows"></div>
     </div>
   </div>
 
@@ -767,6 +792,7 @@ async function start(){
   $("login").classList.add("hidden"); $("app").classList.remove("hidden");
   $("who").textContent = S.me.full_name + (S.me.role==="admin" ? " · administrador" : " · asesora");
   $("campForm").classList.toggle("hidden", S.me.role !== "admin");
+  $("tabShadow").classList.toggle("hidden", S.me.role !== "admin");
   $("fAssigned").innerHTML = '<option value="">Todos los responsables</option>' + S.users.map(x=>`<option value="${x.id}">${esc(x.full_name)}</option>`).join("");
   fillCampaignFilter();
   await refresh(true);
@@ -2551,11 +2577,83 @@ $("invGo").onclick = loadInventory;
 $("invQ").addEventListener("keydown", e => { if (e.key === "Enter") loadInventory(); });
 $("invInc").onchange = loadInventory;
 
+/* ---------- Sombra: revisar al agente IA al lado de la v1 (sql/crm_sombra_revision.sql; solo el administrador) ---------- */
+const SH_REV = [["mejor", "Mejor"], ["igual", "Igual"], ["peor", "Peor"], ["violacion", "Violación"]];
+// Los criterios de docs/AGENTE_IA_PROPUESTA.md §3.2 para pasar a campaña.
+const shCriteria = r => [
+  ["Violaciones", r.violaciones ?? 0, (r.violaciones ?? 0) === 0, "0"],
+  ["Igual o mejor", r.igual_o_mejor_pct == null ? "—" : r.igual_o_mejor_pct + " %", r.igual_o_mejor_pct != null && r.igual_o_mejor_pct >= 85, "85 % o más de lo revisado"],
+  ["Respaldo a la v1", r.respaldo_pct == null ? "—" : r.respaldo_pct + " %", r.respaldo_pct != null && r.respaldo_pct < 5, "menos de 5 %"],
+  ["Tiempo p50", r.p50_s == null ? "—" : r.p50_s + " s", r.p50_s != null && r.p50_s <= 7, "7 s o menos"],
+  ["Tiempo p90", r.p90_s == null ? "—" : r.p90_s + " s", r.p90_s != null && r.p90_s <= 14, "14 s o menos"]];
+async function loadShadow(){
+  S.shLoaded = true;
+  $("shMsg").textContent = "Cargando…";
+  const r = await sb.rpc("crm_shadow_list", { p_filtro: $("shFilter").value, p_limite: 30 });
+  if (r.error) { $("shMsg").textContent = "No se pudo leer la sombra: " + r.error.message; $("shRows").innerHTML = ""; return; }
+  const res = (r.data && r.data.resumen) || {};
+  S.sh = (r.data && r.data.turnos) || [];
+  $("shSum").innerHTML = `<div class="hist">${res.turnos || 0} turnos · ${res.procesados || 0} procesados · ${res.en_cola || 0} en cola · ${res.fallidos || 0} fallidos · ${res.revisados || 0} revisados (${res.mejor || 0} mejor, ${res.igual || 0} igual, ${res.peor || 0} peor, ${res.violaciones || 0} violación) · costo US$ ${esc(res.costo_usd ?? 0)}</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 10px">${shCriteria(res).map(([k, v, ok, goal]) =>
+      `<span class="tag ${ok ? "qok" : "qmiss"}" title="Para pasar a campaña: ${esc(goal)}">${ok ? "✓" : "✗"} ${esc(k)}: ${esc(v)}</span>`).join("")}</div>`;
+  $("shMsg").textContent = S.sh.length ? (S.sh.length >= 30 ? "Primeros 30 turnos." : "") : ($("shFilter").value === "pendientes" ? "No hay turnos por revisar." : "Sin turnos.");
+  $("shRows").innerHTML = S.sh.map(shadowCard).join("");
+  $("shRows").querySelectorAll("[data-shrev]").forEach(b => b.onclick = () => reviewShadow(b.dataset.id, b.dataset.shrev));
+  $("shRows").querySelectorAll("[data-shlead]").forEach(b => b.onclick = () => openLead(b.dataset.shlead));
+}
+function shadowCard(t){
+  const ctx = (t.contexto || []).map(m => `<div class="sh-msg ${m.de === "inbound" ? "in" : "out"}"><b>${m.de === "inbound" ? "Cliente" : "Bot"}</b> · ${esc(fmtDate(m.at))}
+${esc(m.texto)}</div>`).join("");
+  const lead = t.lead_id && S.leads.some(x => x.id === t.lead_id)
+    ? `<button class="btn btn-ghost" type="button" data-shlead="${esc(t.lead_id)}" style="padding:2px 10px">${esc(t.lead_nombre || "Ver ficha")}</button>`
+    : esc(t.lead_nombre || "Sin ficha en el CRM");
+  const judge = t.juez ? ` · <span class="tag ${t.juez === "peor" || t.juez === "violacion" ? "stop" : ""}" title="${esc(t.juez_motivo || "")}">Juez: ${esc(t.juez)}</span>` : "";
+  const writes = (t.escrituras || []).map(a => `<span class="tag" title="${esc(JSON.stringify(a))}">${esc(a.tipo || "?")}</span>`).join(" ");
+  const agent = t.origen === "v1"
+    ? `<div class="sh-msg warn">El agente no respondió: el turno cayó a la v1 (${esc(t.motivo || "?")}${t.detalle ? ": " + esc(t.detalle) : ""}).</div>`
+    : `<div class="sh-msg out">${esc(t.agente_texto || "")}</div>`;
+  const facts = [(t.guardas || []).length ? "Guardas: " + t.guardas.map(g => `<span class="tag">${esc(g)}</span>`).join(" ") : "",
+    writes ? "Escrituras simuladas: " + writes : "", esc(t.modelo || ""), t.segundos != null ? esc(t.segundos) + " s" : "",
+    t.costo_usd != null ? "US$ " + esc(t.costo_usd) : ""].filter(Boolean).join(" · ");
+  return `<div class="panel sh-card">
+    <div class="hist">${esc(fmtDate(t.recibido_at))} · ${lead} · ···${esc(t.telefono_fin || "")}${judge}</div>
+    ${ctx ? `<details><summary class="hist">Conversación previa (${(t.contexto || []).length} mensajes)</summary>${ctx}</details>` : ""}
+    <div class="sh-msg in"><b>Cliente</b>
+${esc(t.cliente || "")}</div>
+    <div class="sh-cmp">
+      <div><div class="hist"><b>Respondió la v1</b>${t.v1_fotos ? ` · ${esc(t.v1_fotos)} fotos` : ""}</div><div class="sh-msg out">${esc(t.v1_texto || "")}</div></div>
+      <div><div class="hist"><b>Habría respondido el agente</b>${t.agente_fotos ? ` · ${esc(t.agente_fotos)} fotos` : ""}${t.agente_ficha ? " · ficha" : ""}</div>${agent}</div>
+    </div>
+    ${facts ? `<div class="hist">${facts}</div>` : ""}
+    ${t.ultimo_error ? `<div class="hist">Error: ${esc(t.ultimo_error)} (${esc(t.intentos)} intentos)</div>` : ""}
+    ${t.origen ? shadowReviewBar(t) : ""}
+  </div>`;
+}
+function shadowReviewBar(t){
+  return `<div class="row" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center">
+    ${SH_REV.map(([k, l]) => `<button type="button" class="btn ${t.revision === k ? "btn-primary" : "btn-ghost"}" data-shrev="${k}" data-id="${esc(t.message_id)}" style="padding:6px 12px" aria-pressed="${t.revision === k}">${l}</button>`).join("")}
+    <input type="text" id="shNote-${esc(t.message_id)}" value="${esc(t.revision_nota || "")}" placeholder="Nota (obligatoria en una violación: qué regla rompe)" style="flex:1;min-width:200px" aria-label="Nota de la revisión">
+    ${t.revision ? `<button type="button" class="btn btn-ghost" data-shrev="" data-id="${esc(t.message_id)}" style="padding:6px 12px">Quitar</button>` : ""}
+  </div>
+  ${t.revision ? `<div class="hist">Revisado ${esc(fmtDate(t.revisado_at))}${t.revisado_por ? " por " + esc(t.revisado_por) : ""}</div>` : ""}`;
+}
+async function reviewShadow(id, rev){
+  const note = (document.getElementById("shNote-" + id) || {}).value || "";
+  if (rev === "violacion" && note.trim().length < 5) return toast("Escribe en la nota qué regla rompe.");
+  const r = await sb.rpc("crm_shadow_review", { p_message_id: id, p_revision: rev || null, p_nota: note });
+  if (r.error) return toast("No se guardó: " + r.error.message);
+  toast(rev ? "Revisión guardada" : "Revisión quitada");
+  loadShadow();
+}
+$("shGo").onclick = loadShadow;
+$("shFilter").onchange = loadShadow;
+
 /* ---------- Pestañas ---------- */
 document.querySelectorAll("nav.tabs button").forEach(b => b.onclick = () => {
   document.querySelectorAll("nav.tabs button").forEach(x => x.setAttribute("aria-selected", x===b));
-  ["board","tasks","cal","cadence","clients","inventory","campaigns","results"].forEach(v => $("view-"+v).classList.toggle("hidden", v !== b.dataset.view));
+  ["board","tasks","cal","cadence","clients","inventory","shadow","campaigns","results"].forEach(v => $("view-"+v).classList.toggle("hidden", v !== b.dataset.view));
   if (b.dataset.view === "inventory" && !S.invLoaded) loadInventory();
+  if (b.dataset.view === "shadow") loadShadow();
   if (b.dataset.view === "board") syncBoardBar();
   if (b.dataset.view === "cal") openCal();
   if (b.dataset.view === "clients") loadClients();
