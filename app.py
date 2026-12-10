@@ -2103,7 +2103,7 @@ def unit_question_reply(previous, item, user_text, observation):
             "constructora, desarrolladora, contactos ni teléfonos. Si el dato no está, dilo y ofrece que un asesor lo confirme. "
             "Termina con una pregunta breve para continuar.",
             f"Pregunta: {user_text}\nDatos de la unidad: {unit_facts(item)}\nTarjeta del proyecto:\n{card}", 400)
-        if brief and brief.strip() != last_assistant_message(previous).strip():
+        if brief and brief.strip() != last_assistant_message(previous).strip() and not LEGAL_CLAIM.search(brief):
             return brief
     if LOCATION_WORDS.search(user_text or ""):
         extra = public.get("public_location_reference") or public.get("zone")
@@ -2169,6 +2169,23 @@ def with_notice(text, item):
 BUILDING_DATA_HEADER = re.compile(r"🔍\W*DATOS DEL? EDIFICIO", re.IGNORECASE)
 
 
+# 31/10: la ficha que redacta la IA afirmó "📃 Documentos en regla y listo para mudarse" (línea de la tarjeta de un
+# inmueble) a dos clientes. La situación legal nunca se afirma: la confirma un asesor con la partida registral, y el
+# aviso de carga lo escribe el sistema (CHARGE_NOTICE). Ninguna línea legal de la tarjeta llega a la IA, y ninguna
+# respuesta de la IA que afirme algo legal llega al cliente.
+LEGAL_CARD_LINE = re.compile(
+    r"embargo|hipoteca(?!ri)|grav[aá]men|\bcargas?\b|partida|registral|sunarp|independiz|saneamiento|sanead[oa]|"
+    r"en regla|t[ií]tulo de propiedad|\bpapeles\b|documentos?\s+(?:en|al)\s|libre de|situaci[oó]n legal|legalmente",
+    re.IGNORECASE)
+LEGAL_CLAIM = re.compile(
+    r"libre de (?:hipotecas?|cargas?|grav[aá]men(?:es)?|deudas?|embargos?)|"
+    r"\bsin (?:ninguna )?(?:hipotecas?|cargas?|grav[aá]men(?:es)?|deudas?|embargos?|problemas legales)\b|"
+    r"\bsanead[oa]s?\b|\ben regla\b|\bpapeles (?:en orden|al d[ií]a|completos)\b|"
+    r"\bdocumentos? (?:en orden|al d[ií]a|completos)\b|\bindependizad[oa]\b|"
+    r"\bno (?:tiene|registra|presenta|hay) (?:ninguna? )?(?:hipotecas?|cargas?|grav[aá]men(?:es)?|deudas?|embargos?)\b|"
+    r"\blegalmente (?:limpio|sano|en orden)\b|\btodo (?:est[aá] )?en orden\b", re.IGNORECASE)
+
+
 def clean_card_text(card):
     """Drop the internal header of a Trello card (owner, contacts, internal comments) before the model sees it."""
     text = card or ""
@@ -2186,6 +2203,7 @@ def clean_card_text(card):
     # Ningún precio de la tarjeta: puede diferir del inventario (Universo 407: tarjeta S/ 285,000 "negociable",
     # inventario S/ 295,000) y el cliente recibía dos precios distintos.
     text = re.sub(r"(?im)^.*(precio|ratio de venta|negociable).*$", "", text)
+    text = "\n".join(line for line in text.split("\n") if not LEGAL_CARD_LINE.search(line))
     return text[:6000]
 
 
@@ -2288,7 +2306,7 @@ def ficha_ai_sections(text):
     """The AI's summary and descriptive sections, without any line that states a unit fact."""
     kept = [line.rstrip() for line in (text or "").splitlines()
             if not AI_TEXT_FORBIDDEN.search(line) and not FICHA_LINE_FORBIDDEN.search(line)
-            and not line.lstrip().startswith(("🏠", "💰", "🚗", "¿"))]
+            and not LEGAL_CARD_LINE.search(line) and not line.lstrip().startswith(("🏠", "💰", "🚗", "¿"))]
     summary = next((line for line in kept if line.lstrip().startswith("✨")), None)
     body = [line for line in kept if line is not summary]
     # A section whose every line was dropped leaves no orphan header behind.
@@ -2439,9 +2457,27 @@ def _handoff_payload(phone, handoff, search_id, criteria):
             "contact_preference": "phone_call" if consent else None, "callback_consent": consent}
 
 
+# 10/12: solo se reconocían "no me escribas", "no me contacten" y "no me contactes"; "no me escriban", "no me vuelvan a
+# escribir" o "dejen de escribirme" seguían la calificación. Solo formas que piden no recibir mensajes: "el asesor no me
+# escribió" o "no escribí bien" no lo son. Si a la vez pide otro medio ("no me escriban, llámenme"), no se cierra: puede
+# ser un pedido de llamada.
+DO_NOT_CONTACT_PATTERN = re.compile(
+    r"\bno\s+(?:me|nos)\s+(?:(?:vuelvas?|vuelvan|sigas?|sigan)\s+(?:a\s+)?)?"
+    r"(?:escrib(?:a|as|an|ir|iendo)|contact(?:e|es|en|ar|ando)|mand(?:e|es|en)\s+m[aá]s)\b"
+    r"|\bdej(?:a|e|en)\s+de\s+(?:escribir|contactar|mandar|enviar)(?:me|nos)\b"
+    r"|\bno\s+(?:quiero|deseo)\s+(?:que\s+me\s+(?:sigan\s+)?(?:escrib|contact)\w*|recibir\s+m[aá]s\s+mensajes)",
+    re.IGNORECASE)
+OTHER_CHANNEL_PATTERN = re.compile(r"\bll[aá]m\w*|\bcorreo\b|\be-?mail\b|\bvisit\w*", re.IGNORECASE)
+
+
+def asks_not_to_be_contacted(text):
+    """El cliente pide no recibir más mensajes (sin pedir otro medio)."""
+    return bool(DO_NOT_CONTACT_PATTERN.search(text or "")) and not OTHER_CHANNEL_PATTERN.search(text or "")
+
+
 def customer_pause_reply(text):
     normalized = " ".join((text or "").casefold().split())
-    if any(phrase in normalized for phrase in ("no me escribas", "no me contacten", "no me contactes", "no me interesa")):
+    if asks_not_to_be_contacted(text) or "no me interesa" in normalized:
         return f"Entendido. Respetaré tu decisión y cierro esta consulta. Gracias por escribir a {COMMERCIAL_BRAND}.", "do_not_contact"
     family_review = re.search(r"(?:voy a|quiero|necesito|debo|tengo que|lo)\s+consult\w*.{0,35}(?:familia|hijas|hijos|esposa|esposo|pareja)", normalized)
     if family_review or any(phrase in normalized for phrase in ("consultar con mi familia", "consultarlo con mi familia", "consultarlo con mis hijas", "consultar con mis hijas", "consultarlo con mi esposa", "consultarlo con mi esposo", "lo voy a consultar", "te escribo después", "te escribo luego", "yo te aviso", "yo les aviso")):
@@ -3484,7 +3520,8 @@ def ai_reply_text(observation, previous):
     if not isinstance(reply, str):
         return None
     reply = reply.strip()
-    if not reply or len(reply) > 300 or reply.count("?") > 1 or AI_TEXT_FORBIDDEN.search(reply):
+    if not reply or len(reply) > 300 or reply.count("?") > 1 or AI_TEXT_FORBIDDEN.search(reply) \
+            or LEGAL_CLAIM.search(reply):
         return None
     last = customer_visible_reply(last_bot_message(previous)).casefold()
     if last and difflib.SequenceMatcher(None, last, reply.casefold()).ratio() > 0.8:
@@ -4555,6 +4592,9 @@ def plan_turn(sender, previous, text, observation, fallback, inventory_store, re
     Name answer: thank by name and ask the pending question. Agents writing for a client
     get the collaboration terms once. A client arriving from an ad gets that unit's ficha.
     """
+    if asks_not_to_be_contacted(text):
+        # 10/12: el guion de campaña y la ficha del anuncio no se adelantan a "no me contacten" (do_not_contact).
+        return _plan_turn(sender, previous, text, observation, fallback, inventory_store)
     campaign = campaign_state(previous)
     if campaign and inventory_store and campaign_is_active(inventory_store, campaign["ref"]):
         result = campaign_turn(sender, previous, text, observation, inventory_store, campaign)
@@ -4659,7 +4699,8 @@ def bridge_phrase(observation, previous):
     if not isinstance(phrase, str):
         return None
     phrase = " ".join(phrase.split()).strip()
-    if not 3 <= len(phrase) <= 110 or BRIDGE_FORBIDDEN.search(phrase) or AI_TEXT_FORBIDDEN.search(phrase):
+    if not 3 <= len(phrase) <= 110 or BRIDGE_FORBIDDEN.search(phrase) or AI_TEXT_FORBIDDEN.search(phrase) \
+            or LEGAL_CLAIM.search(phrase):
         return None
     last = customer_visible_reply(last_bot_message(previous)).casefold()
     if last and phrase.casefold() in last:
