@@ -34,6 +34,8 @@ exception when others then
   raise warning 'inventory_link_trello_trg: %', sqlerrm;
   return null;
 end $$;
+-- Solo como disparador: nadie la llama por la API.
+revoke all on function public.inventory_link_trello_trg() from public, anon, authenticated;
 drop trigger if exists inventory_staging_link_trello on public.inventory_staging;
 create trigger inventory_staging_link_trello after insert on public.inventory_staging
   for each statement execute function public.inventory_link_trello_trg();

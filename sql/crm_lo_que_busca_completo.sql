@@ -35,6 +35,8 @@ begin
   values (new.phone, nq, oq, w, public.crm_current_user_id());
   return null;
 end $$;
+-- Solo como disparador: nadie la llama por la API.
+revoke all on function public.lead_profiles_qualification_history() from public, anon, authenticated;
 drop trigger if exists lead_profiles_qualification_history on public.lead_profiles;
 create trigger lead_profiles_qualification_history after insert or update of conversation on public.lead_profiles
   for each row execute function public.lead_profiles_qualification_history();
