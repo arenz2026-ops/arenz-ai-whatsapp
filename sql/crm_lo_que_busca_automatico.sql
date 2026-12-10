@@ -53,6 +53,8 @@ exception when others then
   raise warning 'crm_qual_enqueue_trg: %', sqlerrm;
   return null;
 end $$;
+-- Solo como disparador: nadie la llama por la API.
+revoke all on function public.crm_qual_enqueue_trg() from public, anon, authenticated;
 
 drop trigger if exists crm_notes_qual_queue on public.crm_notes;
 create trigger crm_notes_qual_queue after insert or update of body on public.crm_notes
@@ -145,6 +147,8 @@ begin
   values (new.phone, nq, oq, w, public.crm_current_user_id(), nullif(current_setting('crm.source', true), ''));
   return null;
 end $$;
+-- Solo como disparador: nadie la llama por la API.
+revoke all on function public.lead_profiles_qualification_history() from public, anon, authenticated;
 
 -- La ficha muestra de dónde vino cada versión.
 do $$

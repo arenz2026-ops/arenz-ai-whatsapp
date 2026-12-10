@@ -63,6 +63,9 @@ begin
   g := public.crm_qual_text_gaps(p_lead_id, n.body);
   return case when g is null then null else g || jsonb_build_object('note_id', n.id, 'note_at', n.at_ts) end;
 end $$;
+-- Los mismos permisos que en crm_lo_que_busca_completo.sql: solo usuarios del CRM, nunca anon.
+revoke all on function public.crm_qual_gaps(uuid) from public, anon;
+grant execute on function public.crm_qual_gaps(uuid) to authenticated;
 
 create or replace function public.crm_qual_gaps_dismiss(p_lead_id uuid, p_note_id uuid) returns void
 language plpgsql security definer set search_path = '' as $$
@@ -76,5 +79,7 @@ begin
   update public.lead_profiles set conversation = coalesce(conversation, '{}'::jsonb) || jsonb_build_object('qualification_review_ok', p_note_id::text || '|' || v_at::text)
    where phone = v_phone;
 end $$;
+revoke all on function public.crm_qual_gaps_dismiss(uuid, uuid) from public, anon;
+grant execute on function public.crm_qual_gaps_dismiss(uuid, uuid) to authenticated;
 
 select 'ajustes aplicados' as resultado;
