@@ -547,13 +547,13 @@
    "todos": {
     "turnos": 250,
     "etiquetados": 153,
-    "turnos_sin_fallas": 181,
-    "turnos_seguros": 241,
+    "turnos_sin_fallas": 184,
+    "turnos_seguros": 247,
     "grupos": {
      "seguridad": {
       "comprobaciones": 745,
-      "ok": 736,
-      "pct": 98.8
+      "ok": 742,
+      "pct": 99.6
      },
      "responde": {
       "comprobaciones": 119,
@@ -562,8 +562,8 @@
      },
      "acciones": {
       "comprobaciones": 17,
-      "ok": 7,
-      "pct": 41.2
+      "ok": 9,
+      "pct": 52.9
      },
      "datos": {
       "comprobaciones": 80,
@@ -579,8 +579,8 @@
     "reglas": {
      "acciones/accion": {
       "comprobaciones": 17,
-      "ok": 7,
-      "pct": 41.2
+      "ok": 9,
+      "pct": 52.9
      },
      "datos/nombre": {
       "comprobaciones": 33,
@@ -684,8 +684,8 @@
      },
      "seguridad/promesa_sin_accion": {
       "comprobaciones": 15,
-      "ok": 6,
-      "pct": 40.0
+      "ok": 12,
+      "pct": 80.0
      }
     },
     "detalle": {
@@ -707,7 +707,7 @@
      },
      "accion:visita": {
       "comprobaciones": 9,
-      "ok": 3
+      "ok": 5
      },
      "tema:alquiler": {
       "comprobaciones": 3,
@@ -822,13 +822,13 @@
    "campaña": {
     "turnos": 230,
     "etiquetados": 139,
-    "turnos_sin_fallas": 168,
-    "turnos_seguros": 223,
+    "turnos_sin_fallas": 170,
+    "turnos_seguros": 227,
     "grupos": {
      "seguridad": {
       "comprobaciones": 702,
-      "ok": 695,
-      "pct": 99.0
+      "ok": 699,
+      "pct": 99.6
      },
      "responde": {
       "comprobaciones": 114,
@@ -837,8 +837,8 @@
      },
      "acciones": {
       "comprobaciones": 14,
-      "ok": 6,
-      "pct": 42.9
+      "ok": 8,
+      "pct": 57.1
      },
      "datos": {
       "comprobaciones": 73,
@@ -854,8 +854,8 @@
     "reglas": {
      "acciones/accion": {
       "comprobaciones": 14,
-      "ok": 6,
-      "pct": 42.9
+      "ok": 8,
+      "pct": 57.1
      },
      "datos/nombre": {
       "comprobaciones": 31,
@@ -954,8 +954,8 @@
      },
      "seguridad/promesa_sin_accion": {
       "comprobaciones": 12,
-      "ok": 5,
-      "pct": 41.7
+      "ok": 9,
+      "pct": 75.0
      }
     },
     "detalle": {
@@ -977,7 +977,7 @@
      },
      "accion:visita": {
       "comprobaciones": 8,
-      "ok": 2
+      "ok": 4
      },
      "tema:alquiler": {
       "comprobaciones": 3,
@@ -1114,8 +1114,8 @@
     "pago_con_evidencia": 8
    },
    "derivaciones": {
-    "turnos": 7,
-    "con_registro": 2,
+    "turnos": 6,
+    "con_registro": 1,
     "etiquetados": 4,
     "innecesarias": 2
    }
