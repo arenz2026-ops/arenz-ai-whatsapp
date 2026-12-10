@@ -1671,12 +1671,28 @@ class InventoryStore:
         return rows[0].get("public_reference") if rows and isinstance(rows[0], dict) else None
 
     def ad_facts(self, reference):
-        """Textos de los anuncios activos de la unidad (inventory_ad_facts), aprobados por ARENZ."""
+        """Textos de los anuncios activos de la unidad (inventory_ad_facts), aprobados por ARENZ.
+
+        Los datos verificados de la unidad (inventory_unit_attributes: cocina, vista, balcón…) van primero y reemplazan
+        las líneas del anuncio sobre el mismo ambiente: el anuncio puede ser aproximado («cocina cerrada»), el dato
+        verificado no (Jr. Universo 305: puerta desde el pasillo y mostrador con vista a la sala).
+        """
         response = requests.get(f"{self.url}/rest/v1/inventory_ad_facts", headers=self.headers, timeout=10,
                                 params={"select": "facts", "public_reference": f"eq.{reference}", "active": "eq.true",
                                         "order": "ad_code.asc"})
         response.raise_for_status()
-        return [row["facts"] for row in response.json() if row.get("facts")]
+        texts = [row["facts"] for row in response.json() if row.get("facts")]
+        return with_verified_attributes(texts, self.unit_attributes(reference))
+
+    def unit_attributes(self, reference):
+        """{atributo: frase verificada} de la unidad; vacío si la tabla no existe o falla."""
+        try:
+            response = requests.get(f"{self.url}/rest/v1/inventory_unit_attributes", headers=self.headers, timeout=10,
+                                    params={"select": "attribute,sentence", "public_reference": f"eq.{reference}"})
+            response.raise_for_status()
+            return {row["attribute"]: row["sentence"] for row in response.json() if row.get("sentence")}
+        except (requests.RequestException, ValueError, KeyError, TypeError):
+            return {}
 
     def recent_ads(self, days=30):
         """Textos de los anuncios por los que llegaron clientes con etiqueta de Meta en los últimos días."""
@@ -1927,6 +1943,33 @@ AD_FACT_TOPICS = (
     (r"cerca|alrededor|\bzona\b|avenida|centro comercial|colegio|real plaza", r"\bcerca de\b"),
     (r"remodel|estado|reparaci|arreglo|entrar a vivir|mudar", r"remodelad|listo para"),
 )
+# Qué líneas del anuncio quedan reemplazadas por cada dato verificado de la unidad (inventory_unit_attributes).
+VERIFIED_ATTRIBUTE_LINES = {
+    "cocina": r"cocina",
+    "vista": r"\bvista\b",
+    "balcon": r"balc[oó]n|terraza",
+    "lavanderia": r"lavander",
+    "areas_comunes": r"[aá]reas? (?:verdes|comunes)|parrilla|juegos para",
+    "estacionamiento": r"estacionamiento|cochera",
+    "estado": r"remodelad|listo para",
+    "dormitorios": r"dormitorio",
+    "banos": r"\bba[nñ]os?\b",
+}
+
+
+def with_verified_attributes(texts, attributes):
+    """Los textos del anuncio sin las líneas que contradicen un dato verificado, con los datos verificados primero."""
+    if not attributes:
+        return texts
+    patterns = [re.compile(VERIFIED_ATTRIBUTE_LINES.get(name, re.escape(name)), re.IGNORECASE) for name in attributes]
+    cleaned = []
+    for text in texts:
+        lines = [line for line in (text or "").splitlines() if not any(p.search(line) for p in patterns)]
+        if any(line.strip() for line in lines):
+            cleaned.append("\n".join(lines))
+    return ["\n".join(attributes.values())] + cleaned
+
+
 AD_LINE_PREFIX = re.compile(r"^(?:raz[oó]n\s*\d+|adem[aá]s)\s*:\s*", re.IGNORECASE)
 
 
