@@ -2351,9 +2351,27 @@ def _handoff_payload(phone, handoff, search_id, criteria):
             "contact_preference": "phone_call" if consent else None, "callback_consent": consent}
 
 
+# 10/12: solo se reconocían "no me escribas", "no me contacten" y "no me contactes"; "no me escriban", "no me vuelvan a
+# escribir" o "dejen de escribirme" seguían la calificación. Solo formas que piden no recibir mensajes: "el asesor no me
+# escribió" o "no escribí bien" no lo son. Si a la vez pide otro medio ("no me escriban, llámenme"), no se cierra: puede
+# ser un pedido de llamada.
+DO_NOT_CONTACT_PATTERN = re.compile(
+    r"\bno\s+(?:me|nos)\s+(?:(?:vuelvas?|vuelvan|sigas?|sigan)\s+(?:a\s+)?)?"
+    r"(?:escrib(?:a|as|an|ir|iendo)|contact(?:e|es|en|ar|ando)|mand(?:e|es|en)\s+m[aá]s)\b"
+    r"|\bdej(?:a|e|en)\s+de\s+(?:escribir|contactar|mandar|enviar)(?:me|nos)\b"
+    r"|\bno\s+(?:quiero|deseo)\s+(?:que\s+me\s+(?:sigan\s+)?(?:escrib|contact)\w*|recibir\s+m[aá]s\s+mensajes)",
+    re.IGNORECASE)
+OTHER_CHANNEL_PATTERN = re.compile(r"\bll[aá]m\w*|\bcorreo\b|\be-?mail\b|\bvisit\w*", re.IGNORECASE)
+
+
+def asks_not_to_be_contacted(text):
+    """El cliente pide no recibir más mensajes (sin pedir otro medio)."""
+    return bool(DO_NOT_CONTACT_PATTERN.search(text or "")) and not OTHER_CHANNEL_PATTERN.search(text or "")
+
+
 def customer_pause_reply(text):
     normalized = " ".join((text or "").casefold().split())
-    if any(phrase in normalized for phrase in ("no me escribas", "no me contacten", "no me contactes", "no me interesa")):
+    if asks_not_to_be_contacted(text) or "no me interesa" in normalized:
         return f"Entendido. Respetaré tu decisión y cierro esta consulta. Gracias por escribir a {COMMERCIAL_BRAND}.", "do_not_contact"
     family_review = re.search(r"(?:voy a|quiero|necesito|debo|tengo que|lo)\s+consult\w*.{0,35}(?:familia|hijas|hijos|esposa|esposo|pareja)", normalized)
     if family_review or any(phrase in normalized for phrase in ("consultar con mi familia", "consultarlo con mi familia", "consultarlo con mis hijas", "consultar con mis hijas", "consultarlo con mi esposa", "consultarlo con mi esposo", "lo voy a consultar", "te escribo después", "te escribo luego", "yo te aviso", "yo les aviso")):
@@ -4439,6 +4457,9 @@ def plan_turn(sender, previous, text, observation, fallback, inventory_store, re
     Name answer: thank by name and ask the pending question. Agents writing for a client
     get the collaboration terms once. A client arriving from an ad gets that unit's ficha.
     """
+    if asks_not_to_be_contacted(text):
+        # 10/12: el guion de campaña y la ficha del anuncio no se adelantan a "no me contacten" (do_not_contact).
+        return _plan_turn(sender, previous, text, observation, fallback, inventory_store)
     campaign = campaign_state(previous)
     if campaign and inventory_store and campaign_is_active(inventory_store, campaign["ref"]):
         result = campaign_turn(sender, previous, text, observation, inventory_store, campaign)
