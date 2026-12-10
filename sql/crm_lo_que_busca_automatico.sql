@@ -164,8 +164,9 @@ create or replace function public.crm_qual_apply_auto(p_phone text, p_q jsonb, p
 language plpgsql security definer set search_path = '' as $$
 declare
   oq jsonb; g text; ng jsonb; og jsonb; patch jsonb := '{}'::jsonb; grp jsonb; k text; q jsonb;
-  core text[] := array['operation','property_type','bedrooms','districts','currency','budget_max','budget_min',
-                       'payment_method','purchase_timeline','price_offer'];
+  -- El presupuesto ya no se conserva por omisión (10/12): la IA regenera desde las fuentes y, si ninguna lo menciona,
+  -- no hay presupuesto; antes se quedaba pegado el precio del anuncio (S/ 285,000 del Universo).
+  core text[] := array['operation','property_type','bedrooms','districts','payment_method','purchase_timeline','price_offer'];
 begin
   if jsonb_typeof(p_q) is distinct from 'object' then raise exception 'Datos inválidos'; end if;
   select coalesce(case when jsonb_typeof(conversation->'qualification') = 'object' then conversation->'qualification' end, '{}'::jsonb)
@@ -177,13 +178,13 @@ begin
   foreach g in array array['que','donde','cuanto','como','cuando'] loop
     ng := case when jsonb_typeof(p_q->g) = 'object' then jsonb_strip_nulls(p_q->g) else '{}'::jsonb end;
     ng := (select coalesce(jsonb_object_agg(e.key, e.value), '{}'::jsonb) from jsonb_each(ng) e where not public.crm_q_empty(e.value));
-    if ng = '{}'::jsonb then continue; end if;
+    if ng = '{}'::jsonb and g <> 'cuanto' then continue; end if;
     og := case when jsonb_typeof(oq->g) = 'object' then oq->g else '{}'::jsonb end;
     grp := ng;
     for k in select jsonb_object_keys(og) loop
       if not (grp ? k) and not (k = any(core)) then grp := grp || jsonb_build_object(k, null); end if;   -- null = se quita
     end loop;
-    patch := patch || jsonb_build_object(g, grp);
+    if grp <> '{}'::jsonb then patch := patch || jsonb_build_object(g, grp); end if;
   end loop;
   if patch = '{}'::jsonb then return oq; end if;
   perform set_config('crm.writer', 'auto', true);
