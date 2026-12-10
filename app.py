@@ -5677,8 +5677,9 @@ def grouped_webhook_turn(memory, claim_token, message, sender, text, timings, we
     processed_messages cuando el turno ya está confirmado. Si el turno falla, los anteriores quedan fallidos y
     responden 500 junto con él: Meta reintenta todos. Si en la espera un asesor tomó la conversación, se guardan
     los mensajes y nadie responde."""
+    # "uso": lo que ya gastó este mensaje (la transcripción de un audio); va al turno que responde por la ráfaga.
     part = {"id": message["id"], "claim_token": claim_token, "texto": text, "referral": message.get("referral"),
-            "audio": audio}
+            "audio": audio, "uso": openai_usage()}
     burst, position = rafagas.RAFAGAS.entrar(sender, part)
     if not rafagas.RAFAGAS.esperar(burst, position):
         burst.terminada.wait(rafagas.ESPERA_DEL_RESTO)
@@ -5696,6 +5697,10 @@ def grouped_webhook_turn(memory, claim_token, message, sender, text, timings, we
                 logger.info("Bot paused by CRM during a burst: inbound stored, no reply")
             else:
                 shown = rafagas.texto(burst.partes, audios.MARCA)
+                calls = _openai_calls.get()
+                if calls is not None:
+                    for item in absorbed:
+                        calls.extend(item.get("uso") or [])
                 webhook_turn(memory, claim_token, message["id"], sender, rafagas.texto(burst.partes),
                              rafagas.referral(burst.partes), timings, webhook_started_at,
                              shown=shown if any(item.get("audio") for item in burst.partes) else None)

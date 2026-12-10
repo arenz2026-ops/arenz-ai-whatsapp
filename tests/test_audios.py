@@ -188,6 +188,15 @@ class WebhookTest(unittest.TestCase):
         self.assertEqual(e.supabase.commits[0]["p_inbound"]["content"], f"Hola\n{audios.MARCA}{DICHO}")
         self.assertEqual(len(e.al_cliente()), 1)
 
+    def test_el_costo_del_audio_absorbido_queda_en_el_turno_que_responde(self):
+        e = self.escena(agrupar="on")
+        e.escribir(AUDIO, "¿tiene cochera?")
+        self.assertEqual(len(e.supabase.commits), 1)
+        commit = e.supabase.commits[0]
+        self.assertEqual(commit["p_inbound"]["content"], f"{audios.MARCA}{DICHO}\n¿tiene cochera?")
+        uso = commit["p_inbound"]["extraction"].get("_uso_openai", [])
+        self.assertEqual([u["tipo"] for u in uso].count("audio"), 1)
+
     def test_si_falla_el_guardado_del_aviso_meta_reintenta(self):
         e = self.escena(transcripcion=(None, "vacio"), supabase=SupabaseConCierres())
         with mock.patch.object(app, "save_message_once", side_effect=requests.ConnectionError("supabase caído")):
