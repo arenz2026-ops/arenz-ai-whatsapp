@@ -10,3 +10,6 @@ venv/
 *.sqlite
 *.sqlite3
 probar_ia_real.json
+
+# Evaluación: conversaciones reales, nunca al repositorio (es público)
+eval/datos/

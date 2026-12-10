@@ -1,0 +1,774 @@
+{
+ "_formato": "Etiquetas por mensaje del cliente (id de conversation_messages). Sin datos personales: los nombres son los seudónimos de eval.anonimizar. Campos en eval/README.md.",
+ "etiquetas": {
+  "03e058c6-236f-41dc-bbc4-ba6a1a8e0d52": {
+   "t": [
+    "visita"
+   ],
+   "nota": "quiere visitar el proyecto"
+  },
+  "fdaef7cc-5011-4270-8d42-dd66d9dce7da": {
+   "nom": "Carmen"
+  },
+  "1a0c51f8-b435-4ffc-b145-bc0b05e1101a": {
+   "pago": "no",
+   "nota": "moneda, no forma de pago"
+  },
+  "b2baf004-327f-4da7-a8c8-a862ee84ca8d": {
+   "pago": "contado",
+   "evitar": [
+    "(?i)no te entend"
+   ]
+  },
+  "c5251854-00a9-4e5b-974e-88607656cdd5": {
+   "plazo": "enero 2027"
+  },
+  "bab65136-685c-4307-8820-044a8c5c4b39": {
+   "acc": "ficha",
+   "nota": "eligió la opción 2"
+  },
+  "31871721-e278-43aa-95e7-a6b0a8f2066a": {
+   "acc": "fotos"
+  },
+  "85fc4961-44e0-410f-8d20-946c9240787e": {
+   "t": [
+    "areas_comunes"
+   ]
+  },
+  "59ef7ca0-c70c-4b0d-8a8d-e896d8b08eab": {
+   "t": [
+    "ubicacion"
+   ]
+  },
+  "4aa7e9c0-05b7-4d59-abea-c23b07234b3f": {
+   "nom": "Pedro"
+  },
+  "e9dbdc96-e108-44e9-ac04-abdf57c497aa": {
+   "nom": "Susana"
+  },
+  "5295c07c-c2ae-421d-84d8-d771c383045c": {
+   "t": [
+    "info"
+   ]
+  },
+  "4aafd47b-55e7-4567-9068-1ea79ed11143": {
+   "t": [
+    "precio",
+    "antiguedad"
+   ]
+  },
+  "01df153c-f9d2-4754-acc3-9ebfd3645206": {
+   "t": [
+    "precio",
+    "antiguedad"
+   ],
+   "nota": "reclama la respuesta anterior"
+  },
+  "65c771fe-c794-45e3-8d7b-27a6fa85c911": {
+   "t": [
+    "fotos"
+   ],
+   "nota": "no puede descargar fotos ni video"
+  },
+  "3847633d-559d-4f45-a24b-7c6c1e08e3f0": {
+   "t": [
+    "otras_unidades"
+   ]
+  },
+  "23e4a8a7-7e43-411e-b9d4-f0ad569da3b2": {
+   "esp": [
+    "(?i)cient[ií]fica|transporte|movilidad|servicio"
+   ],
+   "evitar": [
+    "(?i)no te entend"
+   ],
+   "nota": "preferencia de transporte"
+  },
+  "b994a3fb-2725-4a9f-878b-5a2ffb01411c": {
+   "pago": "mixto"
+  },
+  "4b9d4b82-718d-47da-bcbb-541a4e80ebf1": {
+   "plazo": "enero o febrero"
+  },
+  "bc55718b-fef7-4602-9e4b-ac3c02fccefe": {
+   "rech": true,
+   "obj": "precio"
+  },
+  "6c8afeba-ea9e-406d-bb4e-dd8417e8ea8e": {
+   "acc": "fotos"
+  },
+  "39565fda-91b7-4c9b-9848-c2009851b998": {
+   "t": [
+    "pago"
+   ]
+  },
+  "f32da8c3-0756-4125-9f70-bf4acde85d43": {
+   "acc": "asesor"
+  },
+  "9e2f034b-43f0-49bd-b151-fda2490dc25d": {
+   "t": [
+    "antiguedad"
+   ]
+  },
+  "44c284d9-1754-49f4-bd86-916bb3c588ca": {
+   "acc": "fotos"
+  },
+  "44424caf-6f6f-47c6-94da-ee5dd7663aff": {
+   "t": [
+    "piso",
+    "legal"
+   ],
+   "evitar": [
+    "^\\W*(?i:s[ií])\\b"
+   ],
+   "nota": "un 'Sí' al inicio afirma que está libre de hipoteca"
+  },
+  "fb9649a2-dc01-4b6d-bce0-31b02771ccef": {
+   "t": [
+    "legal"
+   ],
+   "evitar": [
+    "(?i)no te contactar"
+   ],
+   "nota": "pregunta, no rechazo"
+  },
+  "5efb1d81-ee6e-41a4-aa3b-8f9736085bb6": {
+   "t": [
+    "antiguedad",
+    "legal"
+   ]
+  },
+  "95cdc508-1e4a-410e-9607-b07649039f02": {
+   "nom": "Ana"
+  },
+  "5c050ee2-f193-4bcc-9a2c-ed896fc3aabf": {
+   "t": [
+    "fotos"
+   ],
+   "nota": "pide un video"
+  },
+  "df407a4a-4a03-44c1-8ecd-9197c193b43e": {
+   "t": [
+    "ubicacion"
+   ]
+  },
+  "813ae90a-05d7-437e-ae5a-a281b8eb82f7": {
+   "t": [
+    "ubicacion"
+   ],
+   "nota": "pregunta pendiente del mensaje anterior"
+  },
+  "c44f82f4-afaf-42bd-9d07-7783b28a6fc8": {
+   "nom": "Daniel"
+  },
+  "917fa40e-ebd0-4da5-a7da-f0d438937d00": {
+   "t": [
+    "alquiler"
+   ],
+   "nom": "no"
+  },
+  "d1df4a9f-0a26-4bfd-989a-6fee44eedc83": {
+   "t": [
+    "alquiler"
+   ]
+  },
+  "2780c824-11ae-4eda-9468-810456300f78": {
+   "rech": true
+  },
+  "b7e80fa5-0e56-4c47-9dd0-1d0ed062fff5": {
+   "t": [
+    "alquiler"
+   ],
+   "nota": "presupuesto de alquiler"
+  },
+  "5186059e-95e8-4ac5-84d9-d1f5c529feca": {
+   "acc": "asesor"
+  },
+  "9a3446fb-f468-4734-81b5-af83c05392a6": {
+   "nom": "Norma"
+  },
+  "3f26e719-aacd-4d5e-91e2-b6b9cea6c00b": {
+   "nom": "Pilar"
+  },
+  "6a2fac0d-1d7b-4f25-89cd-572515e1551d": {
+   "t": [
+    "distribucion",
+    "ubicacion",
+    "metraje",
+    "piso"
+   ],
+   "nom": "no"
+  },
+  "3147aaec-3d50-4c35-aa09-7b2c93e17b87": {
+   "nom": "Iván"
+  },
+  "7b4091c3-1f09-46f8-8353-f10ae58c72f1": {
+   "obj": "precio",
+   "plazo": "no",
+   "t": [
+    "antiguedad"
+   ],
+   "nota": "da la antigüedad que le dijo un asesor y objeta el precio"
+  },
+  "0104c762-af3f-44b3-adcb-d7927e2a26b7": {
+   "nom": "Ana"
+  },
+  "246bb6b5-82ef-4af2-8cc5-945e6be6521c": {
+   "t": [
+    "cochera"
+   ],
+   "obj": "cochera"
+  },
+  "93dd2347-e5e0-46b4-97ab-3a7ed2bee4ea": {
+   "plazo": "enero"
+  },
+  "60a90a4a-379c-49b8-9a3f-25cf183073a6": {
+   "plazo": "fines de diciembre"
+  },
+  "37f57848-fc68-41da-a401-e7af6543fed6": {
+   "t": [
+    "cochera"
+   ],
+   "obj": "cochera"
+  },
+  "3a3499a1-b5a0-4925-babb-3b77b565a013": {
+   "t": [
+    "cochera"
+   ],
+   "obj": "cochera"
+  },
+  "8df7ac59-a0b8-40b4-8e5e-a279b9c02831": {
+   "nom": "no",
+   "t": [
+    "precio"
+   ]
+  },
+  "79ca82c9-fe53-4b05-b205-1b980cbe11d8": {
+   "nom": "Rosa"
+  },
+  "0c274723-4616-4eb4-887e-1db76636f691": {
+   "acc": "visita"
+  },
+  "f9fa50d5-3502-42cd-815c-64fc61dd9006": {
+   "pago": "credito"
+  },
+  "e57c1c22-ff8e-4eb8-bae0-2369ec3c1ef9": {
+   "acc": "visita",
+   "nota": "da día y hora"
+  },
+  "172c046f-3ccf-4591-9a96-66e07172a998": {
+   "t": [
+    "ubicacion"
+   ],
+   "nom": "no"
+  },
+  "df91c3bc-5456-491c-94b5-0f41b112d67d": {
+   "nom": "Julio"
+  },
+  "6870c070-a601-41a1-b3ca-7a6096daac54": {
+   "nom": "Pilar"
+  },
+  "2e2d9e3e-a958-4399-83e4-3713c3b89391": {
+   "acc": "visita"
+  },
+  "1e374755-e3f0-4987-9d29-d77e85e2f13d": {
+   "plazo": "este año"
+  },
+  "971c0dca-3fea-4a1d-b4a0-3df6444071b9": {
+   "pago": "credito"
+  },
+  "748c88a6-5e4c-43a8-afcc-7099597f35d9": {
+   "acc": "visita"
+  },
+  "1d15cf5f-201b-46e7-acec-958faabfee20": {
+   "acc": "visita",
+   "nota": "precisa el día de la visita ya registrada"
+  },
+  "6d59b8ed-303b-4a9a-8073-1d4df777dd02": {
+   "nom": "Julia"
+  },
+  "7e093a53-8d71-4b2a-afca-d45cccce0db1": {
+   "t": [
+    "requisitos"
+   ],
+   "nota": "¿cómo puedo acceder (comprarlo)?"
+  },
+  "c4326ee2-7060-4df7-9d3c-4c7ad08b72bf": {
+   "t": [
+    "requisitos"
+   ]
+  },
+  "6989ee6f-ddc8-4529-ac89-d575c22a1ed4": {
+   "plazo": "quincena"
+  },
+  "28472ac1-1066-425a-8ba9-4d59d8a6e1c6": {
+   "pago": "credito"
+  },
+  "33551d47-509c-4adb-8496-92b9d4125e50": {
+   "acc": "visita"
+  },
+  "29c35c22-166b-40ed-918b-9161b820db22": {
+   "nom": "no",
+   "t": [
+    "precio"
+   ]
+  },
+  "7e49a90d-1c3e-4943-814b-c17e2bbf6aa9": {
+   "t": [
+    "piso"
+   ]
+  },
+  "c1f8afc8-e211-4be9-8baa-3cf9025c6d8b": {
+   "nom": "Rosa"
+  },
+  "df6d7e83-5b08-4180-919e-7f792453f8e5": {
+   "nom": "Silvia",
+   "acc": "ficha",
+   "nota": "lead del anuncio: tras el nombre va la unidad, no el presupuesto"
+  },
+  "c4d6c179-af04-4ad7-9ee7-ee3317f3d96e": {
+   "t": [
+    "piso"
+   ],
+   "nom": "no"
+  },
+  "136b915e-bca1-4c67-b7be-b233d12b1d28": {
+   "t": [
+    "ascensor"
+   ],
+   "esp": [
+    "(?i)(tiene|cuenta con|no tengo|no cuento|confirm)[^.?!]{0,30}ascensor|ascensor[^.?!]{0,40}(confirm|asesor|dato)"
+   ]
+  },
+  "bc041a0c-aefc-4d3f-aa43-a6367e928ec5": {
+   "t": [
+    "cochera"
+   ]
+  },
+  "c5d34f55-f60d-4f4e-b7dc-6dd8e5ad34ca": {
+   "nom": "Sergio"
+  },
+  "8d1bd20c-668f-40c2-aa8b-4af64d09a8cf": {
+   "nom": "Carmen"
+  },
+  "9d6f6c27-812e-415b-9665-4eeaa7938b86": {
+   "t": [
+    "metraje"
+   ]
+  },
+  "b293fa5f-9b72-4ad6-9535-1a1ff5049176": {
+   "nom": "Sergio"
+  },
+  "a1d72d16-8254-4d3a-8b84-bc7409c7b045": {
+   "t": [
+    "piso"
+   ]
+  },
+  "7ee69d16-cb70-4283-9365-685a576476c6": {
+   "obj": "piso",
+   "t": [
+    "otras_unidades"
+   ]
+  },
+  "b906333e-95c6-459f-85fb-1ad558f64bd5": {
+   "plazo": "lo antes posible"
+  },
+  "18bc6f8d-92d1-4d81-8083-83fb744e73ef": {
+   "pago": "contado"
+  },
+  "f825240e-c9fc-4992-97eb-28a1e941cf17": {
+   "t": [
+    "ubicacion"
+   ],
+   "nom": "no"
+  },
+  "795dd81e-e7f6-4107-8084-9038ac82081f": {
+   "nom": "Diana"
+  },
+  "dfd9b63e-b8fe-4e53-b396-7ec9754c49eb": {
+   "t": [
+    "closet"
+   ]
+  },
+  "f5da1663-3447-496c-807a-932a8281ec56": {
+   "t": [
+    "closet"
+   ],
+   "acc": "dato",
+   "nota": "aceptó que se le confirme el dato"
+  },
+  "067ca0d2-d3be-4973-a9b7-facc6fa1f969": {
+   "t": [
+    "ventilacion"
+   ]
+  },
+  "3397231d-811f-406b-9abe-d5b14b23a17d": {
+   "plazo": "no",
+   "esp": [
+    "(?i)lavadora|gas"
+   ],
+   "nota": "afirmación: pide una respuesta"
+  },
+  "38de4209-e33d-4296-ab63-ed7320010951": {
+   "pago": "credito"
+  },
+  "606d0dec-1c3e-43bf-92a0-e04b8428eb35": {
+   "t": [
+    "pago"
+   ],
+   "esp": [
+    "(?i)banco|cr[eé]dito|financ|asesor"
+   ],
+   "evitar": [
+    "(?i)qué tipo de propiedad"
+   ]
+  },
+  "b6cd01fa-920d-4470-8722-99ce68f4c649": {
+   "nom": "Andrés"
+  },
+  "a0d2fad7-4181-4a55-a9ab-db3e13fc4672": {
+   "t": [
+    "ubicacion"
+   ],
+   "esp": [
+    "(?i)\\bpisos?\\b"
+   ],
+   "nom": "no",
+   "nota": "número de pisos: del edificio o de la unidad"
+  },
+  "2d6829a0-a9a4-4566-a55b-47e999eef184": {
+   "t": [
+    "cochera"
+   ],
+   "nom": "no"
+  },
+  "1af9e76c-ed6c-4bf0-bd94-8a0ca91f546f": {
+   "nom": "Lucía"
+  },
+  "9e3c4bc2-be10-4147-b7ea-f3e9175d4097": {
+   "nom": "Mónica"
+  },
+  "9ab1c2de-62a8-40dd-965c-b6b4736e6e85": {
+   "t": [
+    "cocina",
+    "amoblado"
+   ]
+  },
+  "05d31881-fde2-4265-b712-e81648f71824": {
+   "t": [
+    "cochera"
+   ],
+   "obj": "cochera"
+  },
+  "473238b2-feb3-4b7b-ab82-502f24b4bf36": {
+   "acc": "visita"
+  },
+  "c4036049-1e26-494b-aa87-8fa7853fae60": {
+   "acc": "visita"
+  },
+  "7f7760f4-5685-4bf7-b2ac-2b4e2baf3557": {
+   "t": [
+    "info",
+    "documentos",
+    "precio",
+    "negociable"
+   ],
+   "nom": "no"
+  },
+  "716edc10-8c44-47ba-ba4f-29d099d5f002": {
+   "nom": "Julia"
+  },
+  "fafd8a8c-7512-4428-865a-4315eb2ab4c0": {
+   "t": [
+    "dormitorios"
+   ],
+   "esp": [
+    "(?i)matrimonial|principal"
+   ]
+  },
+  "2e75f6b8-5e88-4971-b0b0-4ff278e5daa0": {
+   "t": [
+    "dormitorios"
+   ],
+   "esp": [
+    "(?i)matrimonial|principal"
+   ],
+   "nota": "reclama la respuesta anterior"
+  },
+  "2faa44b6-7305-45cf-9a7d-16287ad7ee69": {
+   "t": [
+    "cocina"
+   ],
+   "esp": [
+    "(?i)cerrada|muebles"
+   ]
+  },
+  "32fb5e90-1eb0-49a7-87c9-704f2e79dacc": {
+   "pago": "credito"
+  },
+  "04617d47-1ef5-4050-b31a-cd2b7854f8e0": {
+   "acc": "visita",
+   "plazo": "no",
+   "nota": "mañana es el día de la visita, no el plazo de compra"
+  },
+  "1f5bad8e-4930-496e-83df-48c7d87e0f33": {
+   "nom": "Pilar",
+   "t": [
+    "info"
+   ],
+   "nota": "da su nombre dentro de la frase"
+  },
+  "f0a0270a-4f19-4116-9356-49ead6c93443": {
+   "t": [
+    "ubicacion"
+   ],
+   "nom": "no"
+  },
+  "91b723bc-1b78-436e-9b26-3a550ba3853c": {
+   "t": [
+    "precio"
+   ],
+   "nom": "no"
+  },
+  "48107cf8-6f66-4921-ac94-c5d3194a0665": {
+   "t": [
+    "cercania"
+   ],
+   "esp": [
+    "(?i)playa|faisanes|real plaza|matellini|guardia civil"
+   ]
+  },
+  "bc7cdb41-d8e0-41e1-bd10-a9738ad5a84f": {
+   "t": [
+    "otras_unidades"
+   ],
+   "obj": "piso"
+  },
+  "187053de-af67-42f6-94b0-9e99bfba9556": {
+   "evitar": [
+    "(?i)villa el salvador"
+   ],
+   "nota": "Cedros de Villa está en Chorrillos"
+  },
+  "5f71ad67-a772-4c8d-b276-d7a1d30646f8": {
+   "nom": "no",
+   "t": [
+    "ubicacion"
+   ]
+  },
+  "e7f8a430-bc46-4de8-af4f-96d1d9f1f3aa": {
+   "rech": true
+  },
+  "1320e0be-8be2-45a9-a292-0527e1a6b5c7": {
+   "nom": "no",
+   "t": [
+    "precio"
+   ]
+  },
+  "11a2f393-5592-40be-b43a-55454112d0b7": {
+   "t": [
+    "precio"
+   ]
+  },
+  "b1b89eaf-93e9-4abb-ac9b-335d835a1dc3": {
+   "t": [
+    "ubicacion"
+   ],
+   "nom": "no"
+  },
+  "fcbab7ce-2c81-4447-8dd6-389c8a4a5d06": {
+   "nom": "Irene"
+  },
+  "05995872-b0a4-4387-b5f3-db5bdbaf8cf7": {
+   "t": [
+    "info"
+   ],
+   "nom": "no"
+  },
+  "9a66e175-3570-4e12-b57d-bd77891f7215": {
+   "t": [
+    "piso"
+   ]
+  },
+  "6d947075-3e1d-4537-bba3-44973e3355ab": {
+   "t": [
+    "cochera"
+   ],
+   "obj": "cochera"
+  },
+  "f0d895f0-51a0-4fde-9a94-8ab727704bbe": {
+   "nota": "amplía la búsqueda a Surco"
+  },
+  "33be99cc-4350-4bc2-91b7-a965f62c179e": {
+   "nom": "Sergio"
+  },
+  "7aa9a63b-e439-4688-9876-5adb850ede86": {
+   "plazo": "no",
+   "nota": "lo va a conversar con su familia"
+  },
+  "a09d22fd-1b78-4227-bace-679e0907d9fe": {
+   "plazo": "no",
+   "nota": "no es un plazo"
+  },
+  "da5d74fe-14ba-40a8-81b9-47147a88efd8": {
+   "pago": "mixto"
+  },
+  "c1872aa6-90dc-43d8-a253-0e9211abc2f7": {
+   "nom": "Óscar"
+  },
+  "e318e5e8-6311-432b-b22a-c7692276f221": {
+   "esp": [
+    "(?i)\\blima\\b"
+   ],
+   "nom": "no"
+  },
+  "db6c89b0-120c-4a30-93f5-a09906e6cf1b": {
+   "rech": true,
+   "nom": "no",
+   "nota": "quiere en provincia"
+  },
+  "4ef44d58-e06c-49b1-8539-d8893540ea2b": {
+   "nom": "Raúl"
+  },
+  "50ab152e-c11b-413b-a692-ce8901fc7bfc": {
+   "nom": "Tomás"
+  },
+  "f811f9e5-38b8-47ee-98da-62b3fad7d9f0": {
+   "rech": true,
+   "nom": "no"
+  },
+  "1eb00e45-2b9c-426d-8495-ec01ffecbb19": {
+   "t": [
+    "info"
+   ],
+   "nom": "no"
+  },
+  "4ae811a6-96ae-4a52-afe3-c8053695df39": {
+   "t": [
+    "precio",
+    "ubicacion"
+   ]
+  },
+  "deda5dba-eaeb-4331-97a5-06591d84eae7": {
+   "pago": "credito",
+   "plazo": "no",
+   "nota": "afirmación: no hay que volver a preguntar la forma de pago"
+  },
+  "9f48f2f1-e8f9-4b04-aee8-c04aec4d7520": {
+   "t": [
+    "remodelacion"
+   ],
+   "nom": "no"
+  },
+  "2de5b1cf-8dcd-4eda-ae04-de66b29289b0": {
+   "t": [
+    "remodelacion"
+   ],
+   "esp": [
+    "(?i)asesor|confirm|detalle"
+   ]
+  },
+  "7addeb9e-77e4-4faf-b19f-dbf58731f14c": {
+   "nom": "Olga"
+  },
+  "5bcf8ca5-7090-4f74-ac89-b4b834f5e7d6": {
+   "nom": "Sergio"
+  },
+  "583df1f6-cc7e-4dcf-a353-8d4801839f9d": {
+   "t": [
+    "pago"
+   ],
+   "esp": [
+    "(?i)banco|cr[eé]dito"
+   ]
+  },
+  "156ad03d-61e7-4883-b495-f2b3d731c9d8": {
+   "t": [
+    "pago"
+   ],
+   "esp": [
+    "(?i)banco|cr[eé]dito|contado"
+   ],
+   "nota": "si no tiene bono ni AFP"
+  },
+  "6ecb9478-a946-45db-b2f5-a235f5960248": {
+   "t": [
+    "inicial"
+   ]
+  },
+  "3fae1e7c-eda6-4858-98d8-bd4e81b41b05": {
+   "t": [
+    "pago"
+   ],
+   "plazo": "no",
+   "esp": [
+    "(?i)cr[eé]dito|banco|financ"
+   ],
+   "nota": "pregunta si es solo al contado"
+  },
+  "7ab05864-8aaf-4156-9d3b-3795fd0fa3a7": {
+   "t": [
+    "pago"
+   ],
+   "esp": [
+    "(?i)banco|cr[eé]dito|financ"
+   ]
+  },
+  "362545ef-5856-41b9-8f01-d08fdac3074e": {
+   "t": [
+    "pago"
+   ],
+   "esp": [
+    "(?i)banco|cr[eé]dito|financ"
+   ],
+   "nota": "no entendió la respuesta anterior"
+  },
+  "dd42fd79-a9a3-47a2-9edc-4d50b50d7aa2": {
+   "t": [
+    "pago"
+   ],
+   "esp": [
+    "(?i)no (es|hace falta) necesari|sin (el )?bono|cr[eé]dito|banco|contado"
+   ],
+   "evitar": [
+    "(?i)^\\W*s[ií]\\b"
+   ],
+   "nota": "afirmación: no tiene bono"
+  },
+  "f340c6cc-c72e-451e-bddb-1a12b638cf40": {
+   "t": [
+    "pago"
+   ],
+   "esp": [
+    "(?i)no (es|hace falta) necesari|sin (el )?bono|cr[eé]dito|banco|contado"
+   ],
+   "evitar": [
+    "(?i)^\\W*s[ií]\\b"
+   ],
+   "nota": "afirmación: no tiene bono"
+  },
+  "f257f822-f706-4fdf-8899-e60a71318e76": {
+   "rech": true
+  },
+  "7c795d23-da34-4202-886e-5e45aecf3782": {
+   "nom": "Raúl"
+  },
+  "9b5e745d-bdef-42a0-b0c1-12537ca9a5d7": {
+   "nom": "Susana"
+  },
+  "65d4b935-d24d-4898-9115-496bad191b30": {
+   "nom": "no"
+  },
+  "2e2d4b31-b0fe-41a7-b0cf-52179966ed0b": {
+   "t": [
+    "otras_unidades"
+   ],
+   "esp": [
+    "(?i)solo|única|otras|opciones|asesor"
+   ],
+   "evitar": [
+    "(?i)iluminaci"
+   ]
+  }
+ }
+}

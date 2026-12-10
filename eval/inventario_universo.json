@@ -1,0 +1,184 @@
+{
+ "_fuente": "Datos que ve el cliente de la unidad del anuncio (MVP-UNI407), extraídos el 10/12/2026 con eval/extraer.sql. tarjeta_publica es solo la descripción para portales de la tarjeta de Trello (la parte que deja clean_card_text, sin titulares, contactos, comentarios internos ni precios); la v1 la usa para la ficha y la dirección.",
+ "propiedad": {
+  "property_id": "22d90295-3d6b-4c00-96c4-1df9df50dbb2",
+  "public_reference": "C2-D5ACE8F77103",
+  "operation": "compra",
+  "property_type": "departamento",
+  "district": "Chorrillos",
+  "zone": null,
+  "public_location_reference": null,
+  "price_amount": 285000,
+  "currency": "PEN",
+  "bedrooms": 3,
+  "bathrooms": 2,
+  "area_m2": 72.9,
+  "area_total_m2": 72.9,
+  "area_built_m2": 72.9,
+  "terrace_area_m2": null,
+  "parking_spaces": 0,
+  "features": [],
+  "public_description": "Proyecto Universo; unidad 407. Vista INTERNA. Entrega según fuente: Entregado. Sin estacionamiento incluido.",
+  "lifecycle_state": "active_confirmed",
+  "availability_confirmed_at": "2026-12-06T14:18:17.290106+00:00",
+  "approved_at": "2026-10-22T03:39:45.116047+00:00",
+  "provenance": "partner",
+  "verification_status": "verified",
+  "collaboration_confirmed_at": null,
+  "source_name": "lista_precios"
+ },
+ "ad_facts": [
+  {
+   "ad_code": "A0",
+   "ad_name": "Precisiones de ARENZ",
+   "facts": "No viene amoblado.\nNo tiene estacionamiento."
+  },
+  {
+   "ad_code": "A1",
+   "ad_name": "Video «Listo para mudarte»",
+   "facts": "Depa remodelado de 3 dormitorios en Chorrillos, Urb. La Campiña (Jr. Universo).\nPrecio: S/ 285,000.\nPiso 4, 72.90 m².\nSala comedor con balcón.\n3 dormitorios amplios.\nCocina cerrada y con muebles.\n2 baños, remodelado y listo para mudarse.\nLavandería con gas natural instalado.\nCondominio con áreas verdes y juegos para niños.\nApto para Bono MiVivienda y fondo AFP.\nMantenimiento aprox. S/ 190.\nAlgunas imágenes tienen amoblado virtual referencial."
+  },
+  {
+   "ad_code": "A2",
+   "ad_name": "Imagen",
+   "facts": "Departamento en Chorrillos, Urb. La Campiña.\n72.90 m², 3 dormitorios, 4.º piso.\nRemodelado y listo para vivir.\nPrecio en el texto del anuncio: S/ 285,000.\nImagen referencial (amoblado virtual)."
+  },
+  {
+   "ad_code": "A3",
+   "ad_name": "Video «3 razones»",
+   "facts": "Depa en Chorrillos, Jr. Universo.\nRazón 1: 3 dormitorios por S/ 285,000.\nRazón 2: remodelado, se entra a vivir sin gastar más.\nRazón 3: cerca de Av. Los Faisanes y del Real Plaza Guardia Civil.\nAdemás: zona de parrillas y vigilancia 24/7.\n2 baños, 72.90 m².\nApto para Bono MiVivienda y fondo AFP.\nMantenimiento aprox. S/ 190.\nAlgunas imágenes tienen amoblado virtual referencial."
+  }
+ ],
+ "campanas": [
+  {
+   "public_reference": "C2-D5ACE8F77103",
+   "name": "Universo Chorrillos (A1, A2, A3)",
+   "active": true
+  }
+ ],
+ "referidos": [
+  {
+   "source_id": "120255706022360536",
+   "headline": "3 dormitorios listo para mudarte",
+   "body": "Departamento remodelado en Chorrillos: 3 dorm., 2 baños, 72.9 m², piso 4 con balcón. Entrega inmediata."
+  },
+  {
+   "source_id": "120255706187330536",
+   "headline": "3D en Chorrillos a S/ 285,000",
+   "body": "3 dormitorios y 2 baños en La Campiña, Chorrillos. S/ 285,000, entrega inmediata. Escríbenos y te enviamos fotos."
+  },
+  {
+   "source_id": "120255706187320536",
+   "headline": "Todo claro desde el inicio",
+   "body": "3D, 72.9 m², vista interna, sin cochera, mantenimiento aprox. S/ 190 con agua. Chorrillos. ¿Te sirve? Escríbenos."
+  }
+ ],
+ "media": [
+  {
+   "property_id": "22d90295-3d6b-4c00-96c4-1df9df50dbb2",
+   "media_type": "photo",
+   "media_url": "https://gxywmiqmsesirkuwrsbs.supabase.co/storage/v1/object/public/inmuebles/proyectos/avd013-universo-chorrillos/avd013-universo-chorrillos_foto_23.jpg",
+   "approved_for_client": true,
+   "display_order": 1
+  },
+  {
+   "property_id": "22d90295-3d6b-4c00-96c4-1df9df50dbb2",
+   "media_type": "photo",
+   "media_url": "https://gxywmiqmsesirkuwrsbs.supabase.co/storage/v1/object/public/inmuebles/proyectos/avd013-universo-chorrillos/avd013-universo-chorrillos_foto_01.jpg",
+   "approved_for_client": true,
+   "display_order": 2
+  },
+  {
+   "property_id": "22d90295-3d6b-4c00-96c4-1df9df50dbb2",
+   "media_type": "photo",
+   "media_url": "https://gxywmiqmsesirkuwrsbs.supabase.co/storage/v1/object/public/inmuebles/proyectos/avd013-universo-chorrillos/avd013-universo-chorrillos_foto_02.jpg",
+   "approved_for_client": true,
+   "display_order": 3
+  },
+  {
+   "property_id": "22d90295-3d6b-4c00-96c4-1df9df50dbb2",
+   "media_type": "photo",
+   "media_url": "https://gxywmiqmsesirkuwrsbs.supabase.co/storage/v1/object/public/inmuebles/proyectos/avd013-universo-chorrillos/avd013-universo-chorrillos_foto_04.jpg",
+   "approved_for_client": true,
+   "display_order": 4
+  },
+  {
+   "property_id": "22d90295-3d6b-4c00-96c4-1df9df50dbb2",
+   "media_type": "photo",
+   "media_url": "https://gxywmiqmsesirkuwrsbs.supabase.co/storage/v1/object/public/inmuebles/proyectos/avd013-universo-chorrillos/avd013-universo-chorrillos_foto_06.jpg",
+   "approved_for_client": true,
+   "display_order": 5
+  },
+  {
+   "property_id": "22d90295-3d6b-4c00-96c4-1df9df50dbb2",
+   "media_type": "photo",
+   "media_url": "https://gxywmiqmsesirkuwrsbs.supabase.co/storage/v1/object/public/inmuebles/proyectos/avd013-universo-chorrillos/avd013-universo-chorrillos_foto_07.jpg",
+   "approved_for_client": true,
+   "display_order": 6
+  },
+  {
+   "property_id": "22d90295-3d6b-4c00-96c4-1df9df50dbb2",
+   "media_type": "photo",
+   "media_url": "https://gxywmiqmsesirkuwrsbs.supabase.co/storage/v1/object/public/inmuebles/proyectos/avd013-universo-chorrillos/avd013-universo-chorrillos_foto_08.jpg",
+   "approved_for_client": true,
+   "display_order": 7
+  },
+  {
+   "property_id": "22d90295-3d6b-4c00-96c4-1df9df50dbb2",
+   "media_type": "photo",
+   "media_url": "https://gxywmiqmsesirkuwrsbs.supabase.co/storage/v1/object/public/inmuebles/proyectos/avd013-universo-chorrillos/avd013-universo-chorrillos_foto_10.jpg",
+   "approved_for_client": true,
+   "display_order": 8
+  },
+  {
+   "property_id": "22d90295-3d6b-4c00-96c4-1df9df50dbb2",
+   "media_type": "photo",
+   "media_url": "https://gxywmiqmsesirkuwrsbs.supabase.co/storage/v1/object/public/inmuebles/proyectos/avd013-universo-chorrillos/avd013-universo-chorrillos_foto_12.jpg",
+   "approved_for_client": true,
+   "display_order": 9
+  },
+  {
+   "property_id": "22d90295-3d6b-4c00-96c4-1df9df50dbb2",
+   "media_type": "photo",
+   "media_url": "https://gxywmiqmsesirkuwrsbs.supabase.co/storage/v1/object/public/inmuebles/proyectos/avd013-universo-chorrillos/avd013-universo-chorrillos_foto_14.jpg",
+   "approved_for_client": true,
+   "display_order": 10
+  },
+  {
+   "property_id": "22d90295-3d6b-4c00-96c4-1df9df50dbb2",
+   "media_type": "photo",
+   "media_url": "https://gxywmiqmsesirkuwrsbs.supabase.co/storage/v1/object/public/inmuebles/proyectos/avd013-universo-chorrillos/avd013-universo-chorrillos_foto_16.jpg",
+   "approved_for_client": true,
+   "display_order": 11
+  },
+  {
+   "property_id": "22d90295-3d6b-4c00-96c4-1df9df50dbb2",
+   "media_type": "photo",
+   "media_url": "https://gxywmiqmsesirkuwrsbs.supabase.co/storage/v1/object/public/inmuebles/proyectos/avd013-universo-chorrillos/avd013-universo-chorrillos_foto_19.jpg",
+   "approved_for_client": true,
+   "display_order": 12
+  },
+  {
+   "property_id": "22d90295-3d6b-4c00-96c4-1df9df50dbb2",
+   "media_type": "photo",
+   "media_url": "https://gxywmiqmsesirkuwrsbs.supabase.co/storage/v1/object/public/inmuebles/proyectos/avd013-universo-chorrillos/avd013-universo-chorrillos_foto_20.jpg",
+   "approved_for_client": true,
+   "display_order": 13
+  },
+  {
+   "property_id": "22d90295-3d6b-4c00-96c4-1df9df50dbb2",
+   "media_type": "photo",
+   "media_url": "https://gxywmiqmsesirkuwrsbs.supabase.co/storage/v1/object/public/inmuebles/proyectos/avd013-universo-chorrillos/avd013-universo-chorrillos_foto_21.jpg",
+   "approved_for_client": true,
+   "display_order": 14
+  },
+  {
+   "property_id": "22d90295-3d6b-4c00-96c4-1df9df50dbb2",
+   "media_type": "photo",
+   "media_url": "https://gxywmiqmsesirkuwrsbs.supabase.co/storage/v1/object/public/inmuebles/proyectos/avd013-universo-chorrillos/avd013-universo-chorrillos_foto_22.jpg",
+   "approved_for_client": true,
+   "display_order": 15
+  }
+ ],
+ "tarjeta_publica": "🔍DATOS DEL EDIFICIO:\n\n🏢Antigüedad de 9 años.\n🏢 Edificio de 8 pisos\n📍 **Dirección:** Dpto. C-407, Jr. Universo N°305, Urb. La Campiña - quinta zona, Chorrillos, Lima, Lima\n\n📍UBICACIÓN:  [https://maps.app.goo.gl/zN6Q2PyaYQ3rJQUa6](https://maps.app.goo.gl/zN6Q2PyaYQ3rJQUa6 \"smartCard-inline\")\n👀CERCA A:\n🛣️Av. Los faisanes, Av. El Sol, Av. Guardia Civil Sur\n🌇 Innova Schools Chorrillos Universo 2, Centro comercial, Real Plaza Guardia Civil, Estación Matellini, UPN\n\n🎯DESCRIPCIÓN\n🚨 Área total  72.90 mt² .\n🌇 Piso 4 con balcón, vista interna\n🛏️03 habitaciones\n🚽02 baños.\n🧺 Lavandería\n🛋️ Sala comedor.\n🍳 Cocina cerrada con muebles\n🏚️ Departamento en perfecto estado de conservación\n🌅 Buena iluminación natural\n📹 Intercomunicador instalado.\n💧 Mantenimiento 190 soles aprox incluyendo agua.\n✨ Luz independiente.\n🏙️ Gas cálidda instalado\n🎯 ÁREAS COMUNES:\n👮‍♂️ Vigilancia 24/7 para tu seguridad\n🟣 Puede usar su fondo de AFP y el Bono Mi Vivienda.\n📃 Documentos en regla y listo para mudarse.\n👩🏻‍🏭Se apoya con la EVALUACIÓN del Crédito Hipotecario"
+}

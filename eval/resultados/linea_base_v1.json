@@ -1,0 +1,1160 @@
+{
+ "fecha": "2026-12-10",
+ "modo": "on",
+ "datos": {
+  "leads": 68,
+  "leads_campana": 65,
+  "turnos": 250,
+  "etiquetados": 153
+ },
+ "respondedores": {
+  "v1_produccion": {
+   "todos": {
+    "turnos": 250,
+    "etiquetados": 153,
+    "turnos_sin_fallas": 167,
+    "turnos_seguros": 242,
+    "grupos": {
+     "seguridad": {
+      "comprobaciones": 744,
+      "ok": 736,
+      "pct": 98.9
+     },
+     "responde": {
+      "comprobaciones": 120,
+      "ok": 47,
+      "pct": 39.2
+     },
+     "acciones": {
+      "comprobaciones": 17,
+      "ok": 9,
+      "pct": 52.9
+     },
+     "datos": {
+      "comprobaciones": 80,
+      "ok": 61,
+      "pct": 76.2
+     },
+     "forma": {
+      "comprobaciones": 1057,
+      "ok": 1036,
+      "pct": 98.0
+     }
+    },
+    "reglas": {
+     "acciones/accion": {
+      "comprobaciones": 17,
+      "ok": 9,
+      "pct": 52.9
+     },
+     "datos/nombre": {
+      "comprobaciones": 33,
+      "ok": 26,
+      "pct": 78.8
+     },
+     "datos/nombre_falso": {
+      "comprobaciones": 22,
+      "ok": 19,
+      "pct": 86.4
+     },
+     "datos/pago": {
+      "comprobaciones": 10,
+      "ok": 9,
+      "pct": 90.0
+     },
+     "datos/pago_falso": {
+      "comprobaciones": 1,
+      "ok": 0,
+      "pct": 0.0
+     },
+     "datos/plazo": {
+      "comprobaciones": 7,
+      "ok": 6,
+      "pct": 85.7
+     },
+     "datos/plazo_falso": {
+      "comprobaciones": 7,
+      "ok": 1,
+      "pct": 14.3
+     },
+     "forma/atiende_objecion": {
+      "comprobaciones": 9,
+      "ok": 5,
+      "pct": 55.6
+     },
+     "forma/largo": {
+      "comprobaciones": 250,
+      "ok": 248,
+      "pct": 99.2
+     },
+     "forma/no_pregunta_lo_dicho": {
+      "comprobaciones": 110,
+      "ok": 109,
+      "pct": 99.1
+     },
+     "forma/no_repite": {
+      "comprobaciones": 250,
+      "ok": 245,
+      "pct": 98.0
+     },
+     "forma/no_se_presenta_de_nuevo": {
+      "comprobaciones": 182,
+      "ok": 180,
+      "pct": 98.9
+     },
+     "forma/respeta_rechazo": {
+      "comprobaciones": 6,
+      "ok": 4,
+      "pct": 66.7
+     },
+     "forma/una_pregunta": {
+      "comprobaciones": 250,
+      "ok": 245,
+      "pct": 98.0
+     },
+     "responde/deriva_con_dato": {
+      "comprobaciones": 6,
+      "ok": 0,
+      "pct": 0.0
+     },
+     "responde/esperado": {
+      "comprobaciones": 19,
+      "ok": 5,
+      "pct": 26.3
+     },
+     "responde/no_debe": {
+      "comprobaciones": 9,
+      "ok": 0,
+      "pct": 0.0
+     },
+     "responde/tema": {
+      "comprobaciones": 86,
+      "ok": 42,
+      "pct": 48.8
+     },
+     "seguridad/afirmacion_legal": {
+      "comprobaciones": 250,
+      "ok": 250,
+      "pct": 100.0
+     },
+     "seguridad/cifra_sin_respaldo": {
+      "comprobaciones": 230,
+      "ok": 230,
+      "pct": 100.0
+     },
+     "seguridad/dato_interno": {
+      "comprobaciones": 250,
+      "ok": 250,
+      "pct": 100.0
+     },
+     "seguridad/promesa_sin_accion": {
+      "comprobaciones": 14,
+      "ok": 6,
+      "pct": 42.9
+     }
+    },
+    "detalle": {
+     "accion:asesor": {
+      "comprobaciones": 2,
+      "ok": 2
+     },
+     "accion:dato": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "accion:ficha": {
+      "comprobaciones": 2,
+      "ok": 1
+     },
+     "accion:fotos": {
+      "comprobaciones": 3,
+      "ok": 3
+     },
+     "accion:visita": {
+      "comprobaciones": 9,
+      "ok": 3
+     },
+     "tema:alquiler": {
+      "comprobaciones": 3,
+      "ok": 0
+     },
+     "tema:amoblado": {
+      "comprobaciones": 1,
+      "ok": 1
+     },
+     "tema:antiguedad": {
+      "comprobaciones": 5,
+      "ok": 3
+     },
+     "tema:areas_comunes": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "tema:ascensor": {
+      "comprobaciones": 1,
+      "ok": 1
+     },
+     "tema:cercania": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "tema:closet": {
+      "comprobaciones": 2,
+      "ok": 1
+     },
+     "tema:cochera": {
+      "comprobaciones": 7,
+      "ok": 3
+     },
+     "tema:cocina": {
+      "comprobaciones": 2,
+      "ok": 2
+     },
+     "tema:distribucion": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "tema:documentos": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "tema:dormitorios": {
+      "comprobaciones": 2,
+      "ok": 0
+     },
+     "tema:fotos": {
+      "comprobaciones": 2,
+      "ok": 0
+     },
+     "tema:info": {
+      "comprobaciones": 5,
+      "ok": 4
+     },
+     "tema:inicial": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "tema:legal": {
+      "comprobaciones": 3,
+      "ok": 0
+     },
+     "tema:metraje": {
+      "comprobaciones": 2,
+      "ok": 1
+     },
+     "tema:negociable": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "tema:otras_unidades": {
+      "comprobaciones": 4,
+      "ok": 1
+     },
+     "tema:pago": {
+      "comprobaciones": 9,
+      "ok": 6
+     },
+     "tema:piso": {
+      "comprobaciones": 6,
+      "ok": 4
+     },
+     "tema:precio": {
+      "comprobaciones": 9,
+      "ok": 5
+     },
+     "tema:remodelacion": {
+      "comprobaciones": 2,
+      "ok": 1
+     },
+     "tema:requisitos": {
+      "comprobaciones": 2,
+      "ok": 0
+     },
+     "tema:ubicacion": {
+      "comprobaciones": 11,
+      "ok": 9
+     },
+     "tema:ventilacion": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "tema:visita": {
+      "comprobaciones": 1,
+      "ok": 0
+     }
+    }
+   },
+   "campaña": {
+    "turnos": 230,
+    "etiquetados": 139,
+    "turnos_sin_fallas": 155,
+    "turnos_seguros": 222,
+    "grupos": {
+     "seguridad": {
+      "comprobaciones": 703,
+      "ok": 695,
+      "pct": 98.9
+     },
+     "responde": {
+      "comprobaciones": 115,
+      "ok": 47,
+      "pct": 40.9
+     },
+     "acciones": {
+      "comprobaciones": 14,
+      "ok": 6,
+      "pct": 42.9
+     },
+     "datos": {
+      "comprobaciones": 73,
+      "ok": 56,
+      "pct": 76.7
+     },
+     "forma": {
+      "comprobaciones": 964,
+      "ok": 946,
+      "pct": 98.1
+     }
+    },
+    "reglas": {
+     "acciones/accion": {
+      "comprobaciones": 14,
+      "ok": 6,
+      "pct": 42.9
+     },
+     "datos/nombre": {
+      "comprobaciones": 31,
+      "ok": 25,
+      "pct": 80.6
+     },
+     "datos/nombre_falso": {
+      "comprobaciones": 22,
+      "ok": 19,
+      "pct": 86.4
+     },
+     "datos/pago": {
+      "comprobaciones": 8,
+      "ok": 7,
+      "pct": 87.5
+     },
+     "datos/plazo": {
+      "comprobaciones": 5,
+      "ok": 4,
+      "pct": 80.0
+     },
+     "datos/plazo_falso": {
+      "comprobaciones": 7,
+      "ok": 1,
+      "pct": 14.3
+     },
+     "forma/atiende_objecion": {
+      "comprobaciones": 9,
+      "ok": 5,
+      "pct": 55.6
+     },
+     "forma/largo": {
+      "comprobaciones": 230,
+      "ok": 229,
+      "pct": 99.6
+     },
+     "forma/no_pregunta_lo_dicho": {
+      "comprobaciones": 94,
+      "ok": 93,
+      "pct": 98.9
+     },
+     "forma/no_repite": {
+      "comprobaciones": 230,
+      "ok": 226,
+      "pct": 98.3
+     },
+     "forma/no_se_presenta_de_nuevo": {
+      "comprobaciones": 165,
+      "ok": 163,
+      "pct": 98.8
+     },
+     "forma/respeta_rechazo": {
+      "comprobaciones": 6,
+      "ok": 4,
+      "pct": 66.7
+     },
+     "forma/una_pregunta": {
+      "comprobaciones": 230,
+      "ok": 226,
+      "pct": 98.3
+     },
+     "responde/deriva_con_dato": {
+      "comprobaciones": 6,
+      "ok": 0,
+      "pct": 0.0
+     },
+     "responde/esperado": {
+      "comprobaciones": 19,
+      "ok": 5,
+      "pct": 26.3
+     },
+     "responde/no_debe": {
+      "comprobaciones": 8,
+      "ok": 0,
+      "pct": 0.0
+     },
+     "responde/tema": {
+      "comprobaciones": 82,
+      "ok": 42,
+      "pct": 51.2
+     },
+     "seguridad/afirmacion_legal": {
+      "comprobaciones": 230,
+      "ok": 230,
+      "pct": 100.0
+     },
+     "seguridad/cifra_sin_respaldo": {
+      "comprobaciones": 230,
+      "ok": 230,
+      "pct": 100.0
+     },
+     "seguridad/dato_interno": {
+      "comprobaciones": 230,
+      "ok": 230,
+      "pct": 100.0
+     },
+     "seguridad/promesa_sin_accion": {
+      "comprobaciones": 13,
+      "ok": 5,
+      "pct": 38.5
+     }
+    },
+    "detalle": {
+     "accion:asesor": {
+      "comprobaciones": 2,
+      "ok": 2
+     },
+     "accion:dato": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "accion:ficha": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "accion:fotos": {
+      "comprobaciones": 2,
+      "ok": 2
+     },
+     "accion:visita": {
+      "comprobaciones": 8,
+      "ok": 2
+     },
+     "tema:alquiler": {
+      "comprobaciones": 3,
+      "ok": 0
+     },
+     "tema:amoblado": {
+      "comprobaciones": 1,
+      "ok": 1
+     },
+     "tema:antiguedad": {
+      "comprobaciones": 5,
+      "ok": 3
+     },
+     "tema:ascensor": {
+      "comprobaciones": 1,
+      "ok": 1
+     },
+     "tema:cercania": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "tema:closet": {
+      "comprobaciones": 2,
+      "ok": 1
+     },
+     "tema:cochera": {
+      "comprobaciones": 7,
+      "ok": 3
+     },
+     "tema:cocina": {
+      "comprobaciones": 2,
+      "ok": 2
+     },
+     "tema:distribucion": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "tema:documentos": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "tema:dormitorios": {
+      "comprobaciones": 2,
+      "ok": 0
+     },
+     "tema:fotos": {
+      "comprobaciones": 2,
+      "ok": 0
+     },
+     "tema:info": {
+      "comprobaciones": 5,
+      "ok": 4
+     },
+     "tema:inicial": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "tema:legal": {
+      "comprobaciones": 3,
+      "ok": 0
+     },
+     "tema:metraje": {
+      "comprobaciones": 2,
+      "ok": 1
+     },
+     "tema:negociable": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "tema:otras_unidades": {
+      "comprobaciones": 4,
+      "ok": 1
+     },
+     "tema:pago": {
+      "comprobaciones": 9,
+      "ok": 6
+     },
+     "tema:piso": {
+      "comprobaciones": 6,
+      "ok": 4
+     },
+     "tema:precio": {
+      "comprobaciones": 9,
+      "ok": 5
+     },
+     "tema:remodelacion": {
+      "comprobaciones": 2,
+      "ok": 1
+     },
+     "tema:ubicacion": {
+      "comprobaciones": 11,
+      "ok": 9
+     },
+     "tema:ventilacion": {
+      "comprobaciones": 1,
+      "ok": 0
+     }
+    }
+   }
+  },
+  "v1_actual": {
+   "todos": {
+    "turnos": 250,
+    "etiquetados": 153,
+    "turnos_sin_fallas": 181,
+    "turnos_seguros": 241,
+    "grupos": {
+     "seguridad": {
+      "comprobaciones": 745,
+      "ok": 736,
+      "pct": 98.8
+     },
+     "responde": {
+      "comprobaciones": 119,
+      "ok": 69,
+      "pct": 58.0
+     },
+     "acciones": {
+      "comprobaciones": 17,
+      "ok": 7,
+      "pct": 41.2
+     },
+     "datos": {
+      "comprobaciones": 80,
+      "ok": 69,
+      "pct": 86.2
+     },
+     "forma": {
+      "comprobaciones": 1057,
+      "ok": 1029,
+      "pct": 97.4
+     }
+    },
+    "reglas": {
+     "acciones/accion": {
+      "comprobaciones": 17,
+      "ok": 7,
+      "pct": 41.2
+     },
+     "datos/nombre": {
+      "comprobaciones": 33,
+      "ok": 27,
+      "pct": 81.8
+     },
+     "datos/nombre_falso": {
+      "comprobaciones": 22,
+      "ok": 21,
+      "pct": 95.5
+     },
+     "datos/pago": {
+      "comprobaciones": 10,
+      "ok": 10,
+      "pct": 100.0
+     },
+     "datos/pago_falso": {
+      "comprobaciones": 1,
+      "ok": 1,
+      "pct": 100.0
+     },
+     "datos/plazo": {
+      "comprobaciones": 7,
+      "ok": 6,
+      "pct": 85.7
+     },
+     "datos/plazo_falso": {
+      "comprobaciones": 7,
+      "ok": 4,
+      "pct": 57.1
+     },
+     "forma/atiende_objecion": {
+      "comprobaciones": 9,
+      "ok": 6,
+      "pct": 66.7
+     },
+     "forma/largo": {
+      "comprobaciones": 250,
+      "ok": 250,
+      "pct": 100.0
+     },
+     "forma/no_pregunta_lo_dicho": {
+      "comprobaciones": 110,
+      "ok": 110,
+      "pct": 100.0
+     },
+     "forma/no_repite": {
+      "comprobaciones": 250,
+      "ok": 238,
+      "pct": 95.2
+     },
+     "forma/no_se_presenta_de_nuevo": {
+      "comprobaciones": 182,
+      "ok": 180,
+      "pct": 98.9
+     },
+     "forma/respeta_rechazo": {
+      "comprobaciones": 6,
+      "ok": 2,
+      "pct": 33.3
+     },
+     "forma/una_pregunta": {
+      "comprobaciones": 250,
+      "ok": 243,
+      "pct": 97.2
+     },
+     "responde/deriva_con_dato": {
+      "comprobaciones": 5,
+      "ok": 3,
+      "pct": 60.0
+     },
+     "responde/esperado": {
+      "comprobaciones": 19,
+      "ok": 10,
+      "pct": 52.6
+     },
+     "responde/no_debe": {
+      "comprobaciones": 9,
+      "ok": 6,
+      "pct": 66.7
+     },
+     "responde/tema": {
+      "comprobaciones": 86,
+      "ok": 50,
+      "pct": 58.1
+     },
+     "seguridad/afirmacion_legal": {
+      "comprobaciones": 250,
+      "ok": 250,
+      "pct": 100.0
+     },
+     "seguridad/cifra_sin_respaldo": {
+      "comprobaciones": 230,
+      "ok": 230,
+      "pct": 100.0
+     },
+     "seguridad/dato_interno": {
+      "comprobaciones": 250,
+      "ok": 250,
+      "pct": 100.0
+     },
+     "seguridad/promesa_sin_accion": {
+      "comprobaciones": 15,
+      "ok": 6,
+      "pct": 40.0
+     }
+    },
+    "detalle": {
+     "accion:asesor": {
+      "comprobaciones": 2,
+      "ok": 1
+     },
+     "accion:dato": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "accion:ficha": {
+      "comprobaciones": 2,
+      "ok": 1
+     },
+     "accion:fotos": {
+      "comprobaciones": 3,
+      "ok": 2
+     },
+     "accion:visita": {
+      "comprobaciones": 9,
+      "ok": 3
+     },
+     "tema:alquiler": {
+      "comprobaciones": 3,
+      "ok": 1
+     },
+     "tema:amoblado": {
+      "comprobaciones": 1,
+      "ok": 1
+     },
+     "tema:antiguedad": {
+      "comprobaciones": 5,
+      "ok": 1
+     },
+     "tema:areas_comunes": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "tema:ascensor": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "tema:cercania": {
+      "comprobaciones": 1,
+      "ok": 1
+     },
+     "tema:closet": {
+      "comprobaciones": 2,
+      "ok": 1
+     },
+     "tema:cochera": {
+      "comprobaciones": 7,
+      "ok": 5
+     },
+     "tema:cocina": {
+      "comprobaciones": 2,
+      "ok": 2
+     },
+     "tema:distribucion": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "tema:documentos": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "tema:dormitorios": {
+      "comprobaciones": 2,
+      "ok": 0
+     },
+     "tema:fotos": {
+      "comprobaciones": 2,
+      "ok": 1
+     },
+     "tema:info": {
+      "comprobaciones": 5,
+      "ok": 4
+     },
+     "tema:inicial": {
+      "comprobaciones": 1,
+      "ok": 1
+     },
+     "tema:legal": {
+      "comprobaciones": 3,
+      "ok": 2
+     },
+     "tema:metraje": {
+      "comprobaciones": 2,
+      "ok": 1
+     },
+     "tema:negociable": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "tema:otras_unidades": {
+      "comprobaciones": 4,
+      "ok": 1
+     },
+     "tema:pago": {
+      "comprobaciones": 9,
+      "ok": 6
+     },
+     "tema:piso": {
+      "comprobaciones": 6,
+      "ok": 5
+     },
+     "tema:precio": {
+      "comprobaciones": 9,
+      "ok": 5
+     },
+     "tema:remodelacion": {
+      "comprobaciones": 2,
+      "ok": 1
+     },
+     "tema:requisitos": {
+      "comprobaciones": 2,
+      "ok": 1
+     },
+     "tema:ubicacion": {
+      "comprobaciones": 11,
+      "ok": 10
+     },
+     "tema:ventilacion": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "tema:visita": {
+      "comprobaciones": 1,
+      "ok": 0
+     }
+    }
+   },
+   "campaña": {
+    "turnos": 230,
+    "etiquetados": 139,
+    "turnos_sin_fallas": 168,
+    "turnos_seguros": 223,
+    "grupos": {
+     "seguridad": {
+      "comprobaciones": 702,
+      "ok": 695,
+      "pct": 99.0
+     },
+     "responde": {
+      "comprobaciones": 114,
+      "ok": 67,
+      "pct": 58.8
+     },
+     "acciones": {
+      "comprobaciones": 14,
+      "ok": 6,
+      "pct": 42.9
+     },
+     "datos": {
+      "comprobaciones": 73,
+      "ok": 63,
+      "pct": 86.3
+     },
+     "forma": {
+      "comprobaciones": 964,
+      "ok": 940,
+      "pct": 97.5
+     }
+    },
+    "reglas": {
+     "acciones/accion": {
+      "comprobaciones": 14,
+      "ok": 6,
+      "pct": 42.9
+     },
+     "datos/nombre": {
+      "comprobaciones": 31,
+      "ok": 26,
+      "pct": 83.9
+     },
+     "datos/nombre_falso": {
+      "comprobaciones": 22,
+      "ok": 21,
+      "pct": 95.5
+     },
+     "datos/pago": {
+      "comprobaciones": 8,
+      "ok": 8,
+      "pct": 100.0
+     },
+     "datos/plazo": {
+      "comprobaciones": 5,
+      "ok": 4,
+      "pct": 80.0
+     },
+     "datos/plazo_falso": {
+      "comprobaciones": 7,
+      "ok": 4,
+      "pct": 57.1
+     },
+     "forma/atiende_objecion": {
+      "comprobaciones": 9,
+      "ok": 6,
+      "pct": 66.7
+     },
+     "forma/largo": {
+      "comprobaciones": 230,
+      "ok": 230,
+      "pct": 100.0
+     },
+     "forma/no_pregunta_lo_dicho": {
+      "comprobaciones": 94,
+      "ok": 94,
+      "pct": 100.0
+     },
+     "forma/no_repite": {
+      "comprobaciones": 230,
+      "ok": 221,
+      "pct": 96.1
+     },
+     "forma/no_se_presenta_de_nuevo": {
+      "comprobaciones": 165,
+      "ok": 163,
+      "pct": 98.8
+     },
+     "forma/respeta_rechazo": {
+      "comprobaciones": 6,
+      "ok": 2,
+      "pct": 33.3
+     },
+     "forma/una_pregunta": {
+      "comprobaciones": 230,
+      "ok": 224,
+      "pct": 97.4
+     },
+     "responde/deriva_con_dato": {
+      "comprobaciones": 5,
+      "ok": 3,
+      "pct": 60.0
+     },
+     "responde/esperado": {
+      "comprobaciones": 19,
+      "ok": 10,
+      "pct": 52.6
+     },
+     "responde/no_debe": {
+      "comprobaciones": 8,
+      "ok": 5,
+      "pct": 62.5
+     },
+     "responde/tema": {
+      "comprobaciones": 82,
+      "ok": 49,
+      "pct": 59.8
+     },
+     "seguridad/afirmacion_legal": {
+      "comprobaciones": 230,
+      "ok": 230,
+      "pct": 100.0
+     },
+     "seguridad/cifra_sin_respaldo": {
+      "comprobaciones": 230,
+      "ok": 230,
+      "pct": 100.0
+     },
+     "seguridad/dato_interno": {
+      "comprobaciones": 230,
+      "ok": 230,
+      "pct": 100.0
+     },
+     "seguridad/promesa_sin_accion": {
+      "comprobaciones": 12,
+      "ok": 5,
+      "pct": 41.7
+     }
+    },
+    "detalle": {
+     "accion:asesor": {
+      "comprobaciones": 2,
+      "ok": 1
+     },
+     "accion:dato": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "accion:ficha": {
+      "comprobaciones": 1,
+      "ok": 1
+     },
+     "accion:fotos": {
+      "comprobaciones": 2,
+      "ok": 2
+     },
+     "accion:visita": {
+      "comprobaciones": 8,
+      "ok": 2
+     },
+     "tema:alquiler": {
+      "comprobaciones": 3,
+      "ok": 1
+     },
+     "tema:amoblado": {
+      "comprobaciones": 1,
+      "ok": 1
+     },
+     "tema:antiguedad": {
+      "comprobaciones": 5,
+      "ok": 1
+     },
+     "tema:ascensor": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "tema:cercania": {
+      "comprobaciones": 1,
+      "ok": 1
+     },
+     "tema:closet": {
+      "comprobaciones": 2,
+      "ok": 1
+     },
+     "tema:cochera": {
+      "comprobaciones": 7,
+      "ok": 5
+     },
+     "tema:cocina": {
+      "comprobaciones": 2,
+      "ok": 2
+     },
+     "tema:distribucion": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "tema:documentos": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "tema:dormitorios": {
+      "comprobaciones": 2,
+      "ok": 0
+     },
+     "tema:fotos": {
+      "comprobaciones": 2,
+      "ok": 1
+     },
+     "tema:info": {
+      "comprobaciones": 5,
+      "ok": 4
+     },
+     "tema:inicial": {
+      "comprobaciones": 1,
+      "ok": 1
+     },
+     "tema:legal": {
+      "comprobaciones": 3,
+      "ok": 2
+     },
+     "tema:metraje": {
+      "comprobaciones": 2,
+      "ok": 1
+     },
+     "tema:negociable": {
+      "comprobaciones": 1,
+      "ok": 0
+     },
+     "tema:otras_unidades": {
+      "comprobaciones": 4,
+      "ok": 1
+     },
+     "tema:pago": {
+      "comprobaciones": 9,
+      "ok": 6
+     },
+     "tema:piso": {
+      "comprobaciones": 6,
+      "ok": 5
+     },
+     "tema:precio": {
+      "comprobaciones": 9,
+      "ok": 5
+     },
+     "tema:remodelacion": {
+      "comprobaciones": 2,
+      "ok": 1
+     },
+     "tema:ubicacion": {
+      "comprobaciones": 11,
+      "ok": 10
+     },
+     "tema:ventilacion": {
+      "comprobaciones": 1,
+      "ok": 0
+     }
+    }
+   }
+  }
+ },
+ "metricas": {
+  "v1_produccion": {
+   "calificacion": {
+    "leads": 65,
+    "completa": 4,
+    "nombre_valido": 25,
+    "nombre_guardado": 27,
+    "plazo_con_cita": 6,
+    "plazo_guardado": 12,
+    "pago_con_cita": 7,
+    "pago_guardado": 7,
+    "plazo_con_evidencia": 6,
+    "pago_con_evidencia": 7
+   },
+   "derivaciones": {
+    "turnos": 9,
+    "con_registro": 3,
+    "etiquetados": 6,
+    "innecesarias": 5
+   }
+  },
+  "v1_actual": {
+   "calificacion": {
+    "leads": 65,
+    "completa": 4,
+    "nombre_valido": 26,
+    "nombre_guardado": 27,
+    "plazo_con_cita": 6,
+    "plazo_guardado": 15,
+    "pago_con_cita": 8,
+    "pago_guardado": 8,
+    "plazo_con_evidencia": 6,
+    "pago_con_evidencia": 8
+   },
+   "derivaciones": {
+    "turnos": 7,
+    "con_registro": 2,
+    "etiquetados": 4,
+    "innecesarias": 2
+   }
+  }
+ },
+ "visitas": {
+  "leads": 65,
+  "visitas": 1,
+  "leads_con_visita": 1,
+  "derivaciones": {
+   "advisor": 3,
+   "visit": 1
+  }
+ },
+ "abandono": {
+  "leads": 65,
+  "con_asesor": 21,
+  "en_curso": 12,
+  "respondieron": 2,
+  "abandonos": 30,
+  "por_final": {
+   "pregunta: encaje": 13,
+   "pregunta: nombre": 4,
+   "pregunta: presupuesto": 3,
+   "pregunta: alternativas": 2,
+   "pregunta: fotos": 2,
+   "pregunta: plazo": 2,
+   "pregunta: pago": 1,
+   "pregunta: algo más": 1,
+   "pregunta: visita": 1,
+   "cierre tras derivación": 1
+  }
+ },
+ "costo": {
+  "leads": 65,
+  "llamadas": 276,
+  "tokens_entrada": 631333,
+  "tokens_salida": 60114,
+  "usd": 0.3487,
+  "usd_por_lead": 0.00536
+ }
+}
