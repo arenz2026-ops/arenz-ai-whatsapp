@@ -1,8 +1,8 @@
 # Despliegue del agente IA: guía paso a paso
 
 Para Rildo. El plan está en `docs/AGENTE_IA_PROPUESTA.md` y el agente en `agente/README.md`. **Estado al 10/12:** las
-PRs de §1 están en `main` y el SQL de la sombra (§4, paso 1) está aplicado en Supabase. Falta poner las variables en
-Render (§4, paso 2). Cada paso en Supabase o en Render se hace con tu confirmación. Los datos de producción que cita
+PRs de §1 están en `main`, y en Supabase están aplicados el SQL de la sombra (§4, paso 1) y el de la campaña con las
+filas de `crm_ad_units` (§5, pasos 1 y 2). Falta poner las variables en Render (§4, paso 2). Cada paso en Supabase o en Render se hace con tu confirmación. Los datos de producción que cita
 esta guía se leyeron el 10/12, solo con consultas de lectura.
 
 ## 0. Resumen
@@ -93,7 +93,7 @@ En las PRs 113, 117 y 118, "Files changed" muestra además la resolución del ch
 | Secreto `followups_cron_token` en la bóveda | Existe. La sombra usa el mismo que los seguimientos, así que `CRON_TOKEN` de Render ya sirve |
 | Tareas de `pg_cron` | `bot-seguimientos`, `crm-busquedas-activas`, `crm-creenzia-sync`, `crm-lo-que-busca`, `inventario-trello` y, desde el 10/12, `agente-sombra` (cada minuto; solo llama al bot si hay turnos en cola) |
 | Tablas `agente_sombra` y `agente_sombra_memoria`, vistas `agente_sombra_*` | Creadas el 10/12 (migración `agente_sombra`). Vacías hasta que Render tenga `AGENTE_IA=sombra` |
-| `crm_ad_units` y vistas `agente_campana_*`, `agente_todos_semanal` | No existen todavía (§5). Las columnas que leen existen en producción (comprobado el 10/12) |
+| `crm_ad_units`, función `agente_costo_openai` y vistas `agente_campana_*`, `agente_todos_semanal` | Creadas el 10/12 (migración `agente_campana`). `crm_ad_units` tiene una fila por cada uno de los 3 anuncios con leads. Desde entonces la v1 también reconoce la unidad por el id del anuncio y no solo por su texto |
 | `crm_ad_campaigns` | 1 campaña activa |
 | `crm_ad_referrals` | 3 anuncios distintos, 76 leads que llegaron por anuncio, el último el 10/12. Los tres muestran la misma unidad: la de la campaña activa |
 
@@ -166,11 +166,12 @@ guarda su propuesta al lado de la respuesta de la v1. Sus escrituras quedan simu
 
 ## 5. Paso 2: campaña
 
-1. **Supabase:** correr `sql/agente_campana.sql`. Crea `crm_ad_units`, la función de costo y las vistas semanales de
+1. **Hecho el 10/12.** Supabase: correr `sql/agente_campana.sql`. Crea `crm_ad_units`, la función de costo y las vistas semanales de
    §3.4. Solo lee las tablas existentes.
-2. **`crm_ad_units`: qué unidad muestra cada anuncio de Meta.** Es la forma segura de reconocer la unidad (pregunta 8
+2. **Hecho el 10/12 para los 3 anuncios con leads.** **`crm_ad_units`: qué unidad muestra cada anuncio de Meta.** Es la forma segura de reconocer la unidad (pregunta 8
    para ARENZ). Hay 3 anuncios con leads y los tres muestran la unidad de la campaña activa (`crm_ad_campaigns`). La consulta para verlos, con su texto, y el `insert` de cada fila están al
-   comienzo del SQL. Sin filas, el bot reconoce la unidad por el texto del anuncio, como hoy.
+   comienzo del SQL. Sin filas, el bot reconoce la unidad por el texto del anuncio. Cada anuncio nuevo
+   necesita su fila; para apagar una, `update public.crm_ad_units set active = false where source_id = '…'`.
 3. **Render:**
    - `AGENTE_IA=campana`.
    - `AGENTE_IA_PORCENTAJE=50` para un A/B estable por teléfono, o `100` (por defecto) para todos los leads de la
@@ -186,13 +187,13 @@ guarda su propuesta al lado de la respuesta de la v1. Sus escrituras quedan simu
    - `select * from public.agente_campana_semanal;` muestra las métricas de §3.4 por semana y por grupo (v1 o agente).
    - Si en algún turno aparece una violación de seguridad, se vuelve a `AGENTE_IA=off` en el momento (§8).
 
-**Línea base de la v1.** La misma cuenta de `agente_campana_semanal`, corrida como consulta el 10/12, antes de crear la
-vista. Solo leads de campaña; la semana empieza el lunes, hora de Lima, y la del 07/12 estaba en curso:
+**Línea base de la v1.** `select * from public.agente_campana_semanal` el 10/12, antes de encender el agente. Solo leads
+de campaña; la semana empieza el lunes, hora de Lima, y la del 07/12 estaba en curso:
 
 | Semana | Leads | Calificación completa | Con plazo | Con forma de pago | Visitas | Derivaciones | Abandono tras pregunta | Abandono tras cierre | Costo por conversación |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 30/11 | 28 | 14.3 % | 21.4 % | 17.9 % | 2 | 3 | 15 | 9 | US$ 0.0056 |
-| 07/12 | 44 | 18.2 % | 22.7 % | 18.2 % | 1 | 1 | 15 | 12 | US$ 0.0062 |
+| 30/11 | 28 | 14.3 % | 21.4 % | 17.9 % | 2 | 3 | 16 | 9 | US$ 0.0056 |
+| 07/12 | 45 | 17.8 % | 22.2 % | 17.8 % | 1 | 1 | 15 | 12 | US$ 0.0062 |
 
 El agente en `campana` se compara contra estas cifras y contra el grupo `v1` de las mismas semanas (A/B con
 `AGENTE_IA_PORCENTAJE=50`).
