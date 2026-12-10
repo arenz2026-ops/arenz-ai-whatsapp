@@ -241,11 +241,11 @@ class RepeticionTest(unittest.TestCase):
                 self.assertEqual(visita.derivaciones_antes, [])
         self.assertEqual(conexiones, [])
 
-    @unittest.expectedFailure
     def test_una_visita_aceptada_con_el_dia_se_registra(self):
         # Hallazgo de la evaluación (05–09/12, …"Mañana a las 10"): con CONVERSACION_IA=on la respuesta se arma con un
         # "Sí" sintético y dice "Registré tu solicitud de visita", pero commit_consistent_turn y el aviso al asesor
-        # recalculan la derivación con el texto real y no la encuentran: no se registra ni se avisa.
+        # recalculaban la derivación con el texto real y no la encontraban. Corregido en la PR 108 (handoff_text): la
+        # visita se registra y se avisa al asesor.
         r = repetir_lead(guion("Mañana a las 10"), INVENTARIO, modo="on")
         ultimo = r[_id(7)]
         self.assertNotIn("promesa_sin_accion", fallas(caso("Mañana a las 10"), ultimo))
