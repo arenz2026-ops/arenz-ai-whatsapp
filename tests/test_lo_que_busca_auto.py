@@ -121,6 +121,22 @@ class RegeneraTest(unittest.TestCase):
         self.assertEqual(q["cuanto"], {"budget_min": 200000, "budget_max": 300000})
 
 
+class LineaDeTiempoTest(unittest.TestCase):
+    def test_la_nota_mas_reciente_va_al_final_y_marcada(self):
+        texto = qa.build_input({"perfil_actual": {"donde": {"districts": ["Surco"]}},
+                                "notas": [{"fecha": "2026-12-10T00:06:00Z", "texto": "2 dorm. en Barranco (no Surco)"}],
+                                "tareas": [], "whatsapp": [{"fecha": "2026-11-18T10:00:00Z", "de": "cliente", "texto": "3 dorm. en Surco"}]})
+        lineas = texto.splitlines()
+        self.assertIn("WhatsApp · cliente: 3 dorm. en Surco", lineas[-2])
+        self.assertIn("Nota del asesor (llamada) · MÁS RECIENTE: 2 dorm. en Barranco", lineas[-1])
+
+    def test_cierre_sin_respuesta_no_es_error(self):
+        class Memoria:
+            def rpc(self, name, payload):
+                raise ValueError("204 sin cuerpo")
+        qa.Store(Memoria()).done("519", "2026-12-10T00:00:00Z")
+
+
 class EndpointTest(unittest.TestCase):
     def setUp(self):
         self.client = app.app.test_client()
@@ -205,15 +221,18 @@ class TarjetaTest(unittest.TestCase):
         class S:
             aplicado = []
             def pending(self):
-                return [{"source_reference": "lista:proretorno:pr68::", "short_link": "A2Xhbh4V"}]
+                return [{"source_reference": "lista:proretorno:pr68::", "short_link": "A2Xhbh4V",
+                         "faltan": ["dirección", "estacionamiento", "n.º de unidad", "antigüedad"]},
+                        {"source_reference": "lista:gdc:casabarranco195::101", "short_link": "A2Xhbh4V", "faltan": ["dirección"]}]
             def apply(self, ref, facts):
                 self.aplicado.append((ref, facts)); return {"ok": True, "completado": ["dirección", "estacionamiento"]}
         class T:
             def card(self, link):
                 return {"desc": TARJETA_PR68}
         s = S()
-        self.assertEqual(inventory_trello.run(s, T()), {"revisadas": 1, "completadas": 1, "sin_datos": 0, "errores": 0})
+        self.assertEqual(inventory_trello.run(s, T()), {"revisadas": 2, "completadas": 2, "sin_datos": 0, "errores": 0})
         self.assertEqual(s.aplicado[0][1]["parking_spaces"], 0)
+        self.assertEqual(list(s.aplicado[1][1]), ["address"])      # proyecto nuevo: solo la dirección
 
     def test_sql_toma_el_enlace_de_cualquier_columna(self):
         self.assertIn("s.r::text ~ 'trello\\.com/c/", SQL_INV)

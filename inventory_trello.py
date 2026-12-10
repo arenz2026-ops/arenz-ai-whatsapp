@@ -96,17 +96,27 @@ class Store:
         return self.memory.rpc("inventory_apply_trello_facts", {"p_source_reference": source_reference, "p_facts": facts})
 
 
+FIELDS = {"dirección": "address", "n.º de unidad": "unit", "estacionamiento": "parking_spaces", "antigüedad": "age_years"}
+
+
 def run(store, trello, log=logger):
-    """Devuelve {'revisadas': n, 'completadas': n, 'sin_datos': n, 'errores': n}."""
+    """Devuelve {'revisadas': n, 'completadas': n, 'sin_datos': n, 'errores': n}.
+
+    Solo se guarda lo que la base pide para esa unidad (`faltan`): en un proyecto nuevo, la tarjeta es del proyecto y
+    solo aporta la dirección; el estacionamiento y el n.º de unidad se toman únicamente en unidades de segundo uso.
+    """
     counts = {"revisadas": 0, "completadas": 0, "sin_datos": 0, "errores": 0}
+    cards = {}
     for row in store.pending():
         short_link = row.get("short_link")
-        if not short_link:
+        wanted = {FIELDS[x] for x in row.get("faltan") or [] if x in FIELDS}
+        if not short_link or not wanted:
             continue
         counts["revisadas"] += 1
         try:
-            card = trello.card(short_link)
-            facts = parse_card(card.get("desc"))
+            if short_link not in cards:
+                cards[short_link] = parse_card(trello.card(short_link).get("desc"))
+            facts = {k: v for k, v in cards[short_link].items() if k in wanted}
             result = store.apply(row["source_reference"], facts) if facts else None
             if result and result.get("completado"):
                 counts["completadas"] += 1

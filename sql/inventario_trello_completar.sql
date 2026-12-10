@@ -41,18 +41,21 @@ drop trigger if exists inventory_properties_link_trello on public.inventory_prop
 create trigger inventory_properties_link_trello after insert on public.inventory_properties
   for each statement execute function public.inventory_link_trello_trg();
 
--- Unidades activas de segundo uso (o con tarjeta) a las que les falta un dato básico.
-create or replace view public.inventory_incomplete with (security_invoker = true) as
-select c.ref, c.inmobiliaria, c.proyecto, c.unidad, c.piso, c.distrito, c.precio, c.trello_url, c.direccion, c.estacionamiento,
-       array_remove(array[
-         case when c.trello_url is null then 'enlace a Trello' end,
-         case when c.direccion = 'Por confirmar' then 'dirección' end,
-         case when c.unidad is null or c.unidad in ('', '—') then 'n.º de unidad' end,
-         case when c.estacionamiento = 'Por confirmar' then 'estacionamiento' end], null) as faltan
-  from public.inventory_catalog c
- where (c.condicion = 'segundo_uso' or c.trello_url is not null)
-   and (c.trello_url is null or c.direccion = 'Por confirmar' or c.unidad is null or c.unidad in ('', '—')
-        or c.estacionamiento = 'Por confirmar');
+-- Unidades a las que les falta un dato básico. Segundo uso: enlace a Trello, dirección, n.º de unidad y
+-- estacionamiento. Proyectos nuevos: solo la dirección del proyecto (la tarjeta es del proyecto, no de cada unidad).
+drop view if exists public.inventory_incomplete;
+create view public.inventory_incomplete with (security_invoker = true) as
+select * from (
+  select c.ref, c.inmobiliaria, c.proyecto, c.unidad, c.piso, c.distrito, c.precio, c.trello_url, c.direccion, c.estacionamiento,
+         c.condicion,
+         case when c.condicion = 'segundo_uso' then array_remove(array[
+           case when c.trello_url is null then 'enlace a Trello' end,
+           case when c.direccion = 'Por confirmar' then 'dirección' end,
+           case when c.unidad is null or c.unidad in ('', '—') then 'n.º de unidad' end,
+           case when c.estacionamiento = 'Por confirmar' then 'estacionamiento' end], null)
+         else array_remove(array[case when c.direccion = 'Por confirmar' then 'dirección' end], null) end as faltan
+    from public.inventory_catalog c) x
+ where cardinality(x.faltan) > 0;
 grant select on public.inventory_incomplete to authenticated;
 
 -- Para el bot: unidades con tarjeta a las que les falta algo (primero vincula los enlaces de las listas).
@@ -62,7 +65,8 @@ begin
   perform public.inventory_link_trello_from_staging();
   return query
     select p.source_reference, (regexp_match(i.trello_url, 'trello\.com/c/([A-Za-z0-9]+)'))[1], i.proyecto,
-           i.faltan || case when u.building_age_years is null and u.age_label is null then array['antigüedad'] else '{}'::text[] end
+           i.faltan || case when i.condicion = 'segundo_uso' and u.building_age_years is null and u.age_label is null
+                            then array['antigüedad'] else '{}'::text[] end
       from public.inventory_incomplete i
       join public.inventory_properties p on p.public_reference = i.ref
       left join public.inventory_unit_info u on u.source_reference = p.source_reference
@@ -75,11 +79,13 @@ grant execute on function public.inventory_trello_pending() to service_role;
 -- p_facts: {"address": text, "unit": text, "parking_spaces": int, "age_years": int}
 create or replace function public.inventory_apply_trello_facts(p_source_reference text, p_facts jsonb) returns json
 language plpgsql security definer set search_path = '' as $$
-declare v_proyecto text; v_ref text; done text[] := '{}'; n int;
+declare v_proyecto text; v_ref text; v_cond text; done text[] := '{}'; n int;
 begin
   select p.public_reference into v_ref from public.inventory_properties p where p.source_reference = p_source_reference limit 1;
   if v_ref is null then return json_build_object('ok', false); end if;
-  select c.proyecto into v_proyecto from public.inventory_catalog c where c.ref = v_ref;
+  select c.proyecto, c.condicion into v_proyecto, v_cond from public.inventory_catalog c where c.ref = v_ref;
+  -- En un proyecto nuevo la tarjeta es del proyecto: solo aporta la dirección.
+  if v_cond is distinct from 'segundo_uso' then p_facts := jsonb_build_object('address', p_facts->'address'); end if;
 
   if nullif(btrim(p_facts->>'address'), '') is not null and v_proyecto is not null then
     insert into public.inventory_project_addresses(proyecto, direccion, fuente, updated_at)
