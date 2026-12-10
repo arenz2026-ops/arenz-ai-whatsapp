@@ -1,12 +1,12 @@
 """Instrucciones del sistema del agente (docs/AGENTE_IA_PROPUESTA.md §2.4) y el contexto de cada turno.
 
 INSTRUCCIONES es fijo (no cambia entre clientes ni turnos), para que el proveedor lo guarde en la caché del prompt junto
-con las herramientas. Lo que cambia (memoria del lead, objetivos, unidad en foco precargada) va en el último mensaje,
+con las herramientas; con AGENTE_IA=on va INSTRUCCIONES_CON_BUSQUEDA (las mismas y cómo buscar). Lo que cambia (memoria del lead, objetivos, unidad en foco precargada) va en el último mensaje,
 con contexto(). Los ejemplos están inspirados en conversaciones reales, con datos inventados: el repositorio es público.
 """
 import json
 
-from agente.datos import ASISTENTE, CONFIRMADO, MARCA
+from agente.datos import ASISTENTE, CONFIRMADO, MARCA, precio
 from agente.escritura import MAX_FOTOS
 from agente.guardas import LARGO_MAXIMO
 from agente.memoria import pendiente
@@ -106,6 +106,36 @@ Cliente: "Lo voy a pensar, gracias"
 Tú: "¡Claro! Tómate tu tiempo 😊 Aquí estaré si te surge alguna duda." (cerrar_conversacion con lo_pensara)
 """
 
+# Fase 6 (AGENTE_IA=on): solo con buscar_inventario y mostrar_opciones. Fijo también, en su propia caché.
+BUSQUEDA = """
+## Si el cliente busca (no escribe por un anuncio, o quiere otras opciones)
+buscar_inventario es una herramienta de datos (regla 1): sus precios, áreas y pisos son datos de este turno. Búscalo \
+solo con lo que dijo el cliente (distritos, presupuesto y moneda; dormitorios, cochera, piso o entrega si los dijo); \
+si falta el distrito, el presupuesto o si es en soles o dólares, pregúntalo, nunca lo supongas. mostrar_opciones envía \
+la lista numerada (la escribe el código): tu mensaje la acompaña en una frase, sin datos de las opciones y sin \
+preguntas.
+1. Pregunta lo que falta para buscar: distrito o zona, presupuesto y si es en soles o dólares; los dormitorios si los \
+sabe. Una o dos cosas por mensaje, sin repetir lo que ya dijo (el contexto trae su búsqueda).
+2. Con eso, buscar_inventario. Si hay opciones, mostrar_opciones con hasta 3. Si no hay, dilo con claridad y propone \
+ampliar el distrito o el presupuesto, o un asesor (derivar_a_asesor con sin_resultados).
+3. Cuando elige una ("la 2", "la de Surco"), enviar_ficha de esa referencia: el contexto trae las opciones mostradas \
+con su número. Desde ahí siguen los objetivos: nombre, si se adapta, plazo, forma de pago y visita.
+4. Si pide más opciones, vuelve a llamar a buscar_inventario con la misma búsqueda: trae las que aún no vio.
+5. Solo vendemos departamentos en Lima: si busca alquiler, casa, terreno u oficina, dilo con amabilidad.
+
+Ejemplo (datos inventados):
+Cliente: "Busco depa en Surco, 2 dormitorios" (sin presupuesto)
+Tú: "¡Claro! Te ayudo a buscar en Surco 😊 ¿Cuál es tu presupuesto máximo y es en soles o en dólares?"
+Cliente: "Hasta 400 mil soles"
+Tú: "Estas son las opciones que tengo en Surco 🏡" (buscar_inventario con Surco, 400000, PEN y 2 dormitorios; \
+mostrar_opciones con las referencias que devolvió)
+"""
+_ANUNCIO = "personas que escriben por un anuncio de un departamento en venta."
+assert INSTRUCCIONES.count(_ANUNCIO) == 1
+INSTRUCCIONES_CON_BUSQUEDA = INSTRUCCIONES.replace(
+    _ANUNCIO, "personas que escriben por un anuncio de un departamento en venta o que buscan uno.") + BUSQUEDA
+
+
 
 def _estado_del_lead(dato):
     if not dato:
@@ -133,8 +163,32 @@ def _precisiones(ficha, memoria):
     return salida
 
 
-def contexto(memoria, unidad, ficha, primer_contacto, texto):
-    """El último mensaje del turno: el contexto (lo escribe el código) y el mensaje del cliente."""
+def _busqueda(memoria):
+    """La búsqueda del cliente y las opciones que ya vio, para el contexto (fase 6)."""
+    lineas = []
+    pedida = memoria.get("busqueda") if isinstance(memoria.get("busqueda"), dict) else None
+    if pedida:
+        partes = [("en " + ", ".join(pedida.get("distritos") or [])) if pedida.get("distritos") else "cualquier distrito",
+                  "hasta " + precio(pedida["presupuesto"], pedida.get("moneda")) if pedida.get("presupuesto") else None,
+                  f"{pedida['dormitorios']}+ dormitorios" if pedida.get("dormitorios") else None,
+                  "con cochera" if pedida.get("cochera") else None,
+                  f"hasta el piso {pedida['piso_max']}" if pedida.get("piso_max") else None,
+                  f"entrega {pedida['entrega']}" if pedida.get("entrega") in ("inmediata", "futura") else None]
+        lineas.append("Búsqueda del cliente: " + ", ".join(p for p in partes if p) + ".")
+    else:
+        lineas.append("Búsqueda del cliente: aún no la dijo (falta distrito, presupuesto y moneda).")
+    mostradas = memoria.get("opciones_mostradas") or []
+    if mostradas:
+        lineas.append("Opciones que ya vio (número: referencia): "
+                      + ", ".join(f"{i}: {r}" for i, r in enumerate(mostradas, 1)) + ".")
+    return lineas
+
+
+def contexto(memoria, unidad, ficha, primer_contacto, texto, busqueda=False):
+    """El último mensaje del turno: el contexto (lo escribe el código) y el mensaje del cliente.
+
+    busqueda: el agente tiene buscar_inventario (AGENTE_IA=on); el contexto trae la búsqueda del cliente y las opciones
+    que vio."""
     lead = memoria.get("lead") or {}
     lineas = ["[Contexto del turno: lo escribe el sistema, no el cliente]",
               "Primer mensaje del cliente: preséntate en una frase." if primer_contacto
@@ -151,6 +205,8 @@ def contexto(memoria, unidad, ficha, primer_contacto, texto):
         lineas.append(f"Sin unidad en foco. {nota}")
         if (unidad or {}).get("candidatas"):
             lineas.append("Candidatas: " + json.dumps(unidad["candidatas"], ensure_ascii=False, separators=(",", ":")))
+    if busqueda:
+        lineas += _busqueda(memoria)
     falta = pendiente(memoria)
     objetivos = [f"nombre: {_estado_del_lead(lead.get('nombre'))}",
                  f"¿se adapta?: {_estado_del_lead(lead.get('se_adapta'))}",
@@ -164,7 +220,11 @@ def contexto(memoria, unidad, ficha, primer_contacto, texto):
         veces = (memoria.get("ofrecido") or []).count("visita")
         objetivos.append(f"visita: ofrecida {veces} vez/veces" if veces else "visita: aún no ofrecida")
     lineas.append("Objetivos: " + " | ".join(objetivos))
-    if falta:
+    if busqueda and not foco and not memoria.get("busqueda"):
+        lineas.append("Siguiente objetivo pendiente: saber qué busca (distrito, presupuesto y moneda) para buscar.")
+    elif busqueda and not foco and memoria.get("opciones_mostradas"):
+        lineas.append("Siguiente objetivo pendiente: que elija una de las opciones (o ajustar la búsqueda).")
+    elif falta:
         lineas.append(f"Siguiente objetivo pendiente: {falta[0].replace('_', ' ')}.")
     if foco:
         enviada = foco in (memoria.get("fichas_enviadas") or [])

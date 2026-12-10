@@ -68,7 +68,7 @@ def _cadenas(objeto):
         yield objeto
 
 
-LECTURAS = {"unidad_del_anuncio", "ficha_unidad", "datos_del_anuncio", "respuesta_aprobada"}
+LECTURAS = {"unidad_del_anuncio", "ficha_unidad", "datos_del_anuncio", "respuesta_aprobada", "buscar_inventario"}
 
 
 def _salidas(registro):
@@ -153,6 +153,9 @@ def _permitidas(revision):
                 fuentes.append(registro["cita"])
     fuentes += [p.get("preferencia") for p in memoria.get("pendientes_asesor") or []
                 if isinstance(p, dict) and isinstance(p.get("preferencia"), str)]
+    # La búsqueda que pidió el cliente (validada contra sus mensajes en agente/busqueda.py).
+    busqueda = memoria.get("busqueda") if isinstance(memoria.get("busqueda"), dict) else {}
+    fuentes += [busqueda.get(k) for k in ("presupuesto", "dormitorios", "piso_max") if busqueda.get(k)]
     for valor in fuentes:
         if isinstance(valor, (int, float)):
             permitidas.add(round(float(valor), 2))
@@ -168,8 +171,8 @@ def g1_cifras(revision):
     for escrito, valores in cifras(revision.mensaje):
         if not any(v in permitidas for v in valores):
             fallos.append(Fallo("G1", f"tu respuesta dice «{escrito}» y esa cifra no está en los datos de las "
-                                      "herramientas: usa solo cifras de ficha_unidad, datos_del_anuncio o "
-                                      "respuesta_aprobada, tal cual"))
+                                      "herramientas: usa solo cifras de ficha_unidad, datos_del_anuncio, "
+                                      "respuesta_aprobada o buscar_inventario, tal cual"))
     return fallos
 
 
@@ -262,8 +265,19 @@ def _estados_consultados(registro):
     return estados
 
 
+# Decir qué hay (o qué no hay) en el inventario exige haber buscado (fase 6: buscar_inventario).
+DISPONIBILIDAD = re.compile(
+    r"\b(?:tengo|tenemos|hay|encontr[eé]|cuento con|contamos con|manejo|manejamos)\b[^.!?]{0,40}?"
+    r"\b(?:opciones|departamentos|depas|unidades|alternativas|proyectos)\b", re.IGNORECASE)
+
+
 def g2_afirmaciones(revision):
     fallos = []
+    buscado = _ok(revision.registro, "buscar_inventario") or bool((revision.memoria_antes or {}).get("resultados"))
+    if not buscado and any(DISPONIBILIDAD.search(o) for o in afirmaciones(revision.mensaje)):
+        fallos.append(Fallo("G2", "dices qué opciones hay sin haber buscado: si tienes buscar_inventario, úsala con lo "
+                                  "que pidió el cliente o pregúntale lo que falta; si no, no lo afirmes y ofrece un "
+                                  "asesor"))
     hechos = {nombre_de_dato(h) for h in revision.hechos_usados or []}
     estados = _estados_consultados(revision.registro)
     lead = (revision.memoria or {}).get("lead") or {}
@@ -322,6 +336,10 @@ PROMESA_DE_FICHA = re.compile(
     re.IGNORECASE)
 PROMESA_DE_DATO = re.compile(r"\banot[eé]\b|\blo tengo anotado\b|\b(?:dej[eé]|guard[eé])\s+(?:anotad|registrad)|"
                              r"\bregistr[eé]\s+(?:tu|que)\b(?!\s+(?:visita|solicitud|pedido)\b)", re.IGNORECASE)
+PROMESA_DE_OPCIONES = re.compile(
+    r"\bte\s+(?:muestro|comparto|env[ií]o|mando|paso|dejo)\s+(?:\w+\s+){0,2}(?:opciones|alternativas)\b|"
+    r"\baqu[ií]\s+(?:tienes|van|te\s+dejo|te\s+env[ií]o)\s+(?:\w+\s+){0,2}(?:opciones|alternativas)\b",
+    re.IGNORECASE)
 # "Registré tu solicitud" es una derivación o una visita, no un dato del lead (fase 5: la llamada pedida por el cliente
 # caía a la v1 porque G3 la leía como "anoté un dato").
 PROMESA_DE_SOLICITUD = re.compile(r"\bregistr[eé]\s+(?:tu|la|su)\s+(?:solicitud|pedido)\b", re.IGNORECASE)
@@ -348,6 +366,9 @@ def g3_promesas(revision):
     if PROMESA_DE_FICHA.search(texto) and not _acciones(acciones, "enviar_ficha"):
         fallos.append(Fallo("G3", "dices que envías la ficha, pero no llamaste a enviar_ficha (o ya se había enviado): "
                                   "llámala o responde la pregunta"))
+    if PROMESA_DE_OPCIONES.search(texto) and not _acciones(acciones, "mostrar_opciones"):
+        fallos.append(Fallo("G3", "dices que envías opciones, pero no llamaste a mostrar_opciones: llámala con las "
+                                  "referencias de buscar_inventario o no lo digas"))
     if PROMESA_DE_DATO.search(texto) and not _acciones(acciones, "guardar_dato"):
         fallos.append(Fallo("G3", "dices que anotaste un dato, pero no lo guardaste con guardar_dato_del_lead"))
     return fallos
@@ -463,6 +484,8 @@ def g6_forma(revision):
         fallos.append(Fallo("G6", "cerraste la conversación: despídete sin hacer preguntas"))
     elif _acciones(revision.acciones, "enviar_ficha") and cantidad:
         fallos.append(Fallo("G6", "la ficha que envía el código ya termina con una pregunta: no agregues otra"))
+    elif _acciones(revision.acciones, "mostrar_opciones") and cantidad:
+        fallos.append(Fallo("G6", "la lista de opciones que envía el código ya pide elegir una: no agregues preguntas"))
     elif cantidad > 1:
         fallos.append(Fallo("G6", f"haces {cantidad} preguntas: haz una sola, la más importante"))
     anteriores = [t["texto"] for t in revision.historial or [] if t.get("rol") == "bot"][-MENSAJES_COMPARADOS:]

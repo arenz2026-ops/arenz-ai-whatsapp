@@ -13,6 +13,11 @@ traduce su resultado a lo que la v1 ya sabe guardar y enviar, sin importar app.p
   - el plan de envío: el mensaje del agente, la ficha escrita por el código y las fotos aprobadas. Si el mensaje
     termina en una pregunta y hay fotos, la pregunta va al final, después de las fotos, como en el guion de la v1.
 
+Con AGENTE_IA=on (fase 6) atiende también a los leads sin anuncio: la búsqueda que el cliente pidió (buscar_inventario,
+agente/busqueda.py) va a los criterios de la v1 (distritos, presupuesto, moneda, dormitorios, cochera, entrega), la
+lista de opciones que escribe el código va en el plan de envío con las marcas "Ref." de la v1, y "sin resultados" se
+registra como la solicitud no_match de la v1.
+
 Ninguna cifra sale de aquí: los criterios guardan etiquetas fijas o lo que escribió el cliente, y la ficha la escribe
 agente/ficha.py.
 """
@@ -47,7 +52,8 @@ LLAMADA = re.compile(r"\bll[aá]m(?:ame|ar|arme|en|enme|e)\b|\bllamad[ao]s?\b|\b
 LLAMADA_NEGADA = re.compile(r"\bno\s+(?:me\s+)?(?:ll[aá]m|quiero\s+(?:que\s+me\s+llamen|(?:una\s+)?llamada))",
                             re.IGNORECASE)
 DERIVACIONES = {"llamada": "Pidió una llamada", "asesor": "Pidió un asesor", "dato_pendiente": "Dato por confirmar",
-                "negociacion": "Negociación", "legal": "Consulta legal"}
+                "negociacion": "Negociación", "legal": "Consulta legal",
+                "sin_resultados": "Sin opciones con sus criterios"}
 CIERRE_SIN_CONTACTO = "no_le_interesa"
 PREGUNTA_FINAL = re.compile(r"(¿[^¿?]*\?)[\s\U0001F300-\U0001FAFF☀-➿]*$")
 # La pregunta de cierre de la ficha (agente/ficha.py): va antes de la línea "Ref." y del aviso general.
@@ -136,6 +142,18 @@ def criterios(memoria, actuales=None):
             preferencias.append(texto[:80])
     if preferencias[:MAX_PREFERENCIAS] != list(actuales.get("preferences") or []):
         cambios["preferences"] = preferencias[:MAX_PREFERENCIAS]
+    busqueda = (memoria or {}).get("busqueda")
+    if isinstance(busqueda, dict) and busqueda.get("fuente") != "v1" and busqueda.get("presupuesto"):
+        from agente.busqueda import a_criterios_v1
+        v1 = a_criterios_v1(busqueda)
+        v1.pop("any_district", None)
+        if not busqueda.get("cochera") and actuales.get("parking_required") is not None:
+            v1["parking_required"] = actuales["parking_required"]
+        cambios.update({k: v for k, v in v1.items() if actuales.get(k) != v})
+        if not busqueda.get("distritos") and actuales.get("districts"):
+            cambios["districts"] = []
+        if not busqueda.get("dormitorios") and actuales.get("bedrooms") is not None:
+            cambios["bedrooms"] = None
     return cambios
 
 
@@ -156,10 +174,13 @@ def derivacion(acciones, texto_del_cliente=""):
     derivar = next((a for a in acciones or [] if a.get("tipo") == "derivar"), None)
     if not derivar:
         return None
-    llamada = derivar.get("subtipo") == "llamada" and pide_llamada(texto_del_cliente)
     etiqueta = DERIVACIONES.get(derivar.get("subtipo"), "Derivación")
+    detalle = f"{etiqueta}: {derivar.get('motivo') or ''}".strip(" :")
+    if derivar.get("subtipo") == "sin_resultados":
+        return {"request_type": "no_match", "property_reference": None, "detalle": detalle}
+    llamada = derivar.get("subtipo") == "llamada" and pide_llamada(texto_del_cliente)
     return {"request_type": "callback" if llamada else "advisor", "property_reference": derivar.get("referencia"),
-            "detalle": f"{etiqueta}: {derivar.get('motivo') or ''}".strip(" :")}
+            "detalle": detalle}
 
 
 # --------------------------------------------------------------------------- etapa y paso del guion
@@ -179,6 +200,8 @@ def etapa(memoria, solicitud, etapa_anterior=None):
         return "handoff"
     if memoria.get("unidad_en_foco") or memoria.get("fichas_enviadas"):
         return "property_detail"
+    if memoria.get("opciones_mostradas"):
+        return "qualified"      # vio un listado: el seguimiento de la v1 le pregunta por las opciones
     return "qualification"
 
 
@@ -199,7 +222,10 @@ def resumen(referencia, acciones, solicitud=None):
             partes.append(f"dato guardado: {accion.get('campo')}")
         elif tipo == "cerrar":
             partes.append(f"conversación cerrada ({accion.get('motivo')})")
-    return f"Agente IA, campaña {referencia}: " + ("; ".join(dict.fromkeys(partes)) or "conversación")
+        elif tipo == "mostrar_opciones":
+            partes.append("opciones mostradas")
+    quien = f"Agente IA, campaña {referencia}" if referencia else "Agente IA, búsqueda"
+    return f"{quien}: " + ("; ".join(dict.fromkeys(partes)) or "conversación")
 
 
 # --------------------------------------------------------------------------- plan de envío
@@ -213,6 +239,8 @@ def plan(resultado, marcador=""):
     historial, en el orden en que se envió, con la marca de la unidad (app.photo_reference_marker) si no la tiene."""
     mensaje = (resultado.mensaje or "").strip()
     ficha = (resultado.ficha or "").strip() or None
+    listado = (getattr(resultado, "listado", None) or "").strip() or None
+    listado_guardado = (getattr(resultado, "listado_guardado", None) or "").strip() or listado
     fotos = [{k: v for k, v in foto.items() if k in ("reference", "url")} for foto in copy.deepcopy(resultado.fotos)]
     cuerpo, pregunta = mensaje, None
     final = PREGUNTA_FINAL.search(mensaje) if (ficha or fotos) else None
@@ -222,12 +250,12 @@ def plan(resultado, marcador=""):
         cierre = PREGUNTA_DE_LA_FICHA.search(ficha)
         if cierre:
             pregunta, ficha = cierre.group(1), ficha[:cierre.start()] + ficha[cierre.end():]
-    texto = "\n\n".join(p for p in (cuerpo, ficha) if p)
+    texto = "\n\n".join(p for p in (cuerpo, listado, ficha) if p)
     if pregunta and fotos:
         fotos[-1]["caption"] = pregunta
     elif pregunta:
         texto = "\n\n".join(p for p in (texto, pregunta) if p)
-    guardado = "\n\n".join(p for p in (cuerpo, ficha, pregunta) if p)
+    guardado = "\n\n".join(p for p in (cuerpo, listado_guardado, ficha, pregunta) if p)
     if marcador and marcador.strip() not in guardado:
         guardado += marcador
     return {"text": texto, "stored": guardado, "photos": fotos}
@@ -248,7 +276,7 @@ def traza(resultado):
         "segundos": resultado.segundos,
         "guardas": list(resultado.guardas),
         "hechos_usados": list(resultado.hechos_usados),
-        "escrituras": [{k: a[k] for k in ("tipo", "subtipo", "campo", "motivo", "referencia") if a.get(k)}
-                       for a in resultado.escrituras],
+        "escrituras": [{k: a[k] for k in ("tipo", "subtipo", "campo", "motivo", "referencia", "referencias")
+                        if a.get(k)} for a in resultado.escrituras],
         "herramientas": [r.get("nombre") for r in resultado.registro if r.get("nombre")],
     }

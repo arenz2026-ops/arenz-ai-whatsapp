@@ -8,14 +8,16 @@
 --      anuncio (no depende del texto). Sin la tabla, o sin la fila del anuncio, el bot la reconoce por el texto, como
 --      hoy.
 --   2. Las métricas semanales de §3.4, las mismas para la v1 y el agente, para comparar los dos grupos del A/B
---      (AGENTE_IA_PORCENTAJE) o la semana anterior.
+--      (AGENTE_IA_PORCENTAJE) o la semana anterior: solo leads de campaña (agente_campana_semanal) y, con
+--      AGENTE_IA=on (fase 6, el agente atiende a todos los leads), todos (agente_todos_semanal).
 --
 -- Cada turno guarda en conversation_messages.extraction (mensaje del cliente) quién respondió:
 --   extraction->>'intent' = 'agente'  respondió el agente; extraction->'agente' = {origen, modelo, costo, segundos,
 --                                      guardas, escrituras, herramientas…} (agente/campana.py:traza)
 --   extraction ? '_agente'            el agente lo intentó y respondió la v1; extraction->'_agente'->>'motivo' dice
 --                                      por qué (sin_modelo, error_modelo, tiempo, guardas, herramienta…)
---   ninguno de los dos                 la v1, sin agente (AGENTE_IA=off, otro grupo del A/B o un lead sin campaña)
+--   ninguno de los dos                 la v1, sin agente (AGENTE_IA=off, otro grupo del A/B o, con campana, un lead
+--                                      sin campaña)
 --
 -- Apagar el agente: AGENTE_IA=off en Render (vuelve la v1 al instante; la memoria del agente queda en la sesión y no
 -- molesta). Las vistas solo leen.
@@ -73,8 +75,10 @@ revoke all on table public.agente_campana_turnos from anon, authenticated;
 -- Un lead = un teléfono, en la semana de su primer mensaje (hora de Lima).
 -- grupo: 'agente' si el agente atendió o intentó atender al menos un turno (aunque cayera a la v1); si no, 'v1'. Es la
 -- comparación por intención de tratar: un lead del agente que cayó a la v1 sigue contando para el agente.
--- de_campana: llegó por un anuncio con etiqueta de Meta, está o estuvo en el guion de campaña, o lo atendió el agente.
--- (Un lead de la v1 que llegó con el texto del anuncio sin etiqueta y ya terminó el guion puede quedar fuera.)
+-- de_campana: llegó por un anuncio con etiqueta de Meta, está o estuvo en el guion de campaña o el agente lo atendió
+-- por una campaña (state.agente.campana). Que lo atendiera el agente no basta: con AGENTE_IA=on también atiende a los
+-- leads sin anuncio. (Un lead de la v1 que llegó con el texto del anuncio sin etiqueta y ya terminó el guion puede
+-- quedar fuera.)
 create or replace view public.agente_campana_leads with (security_invoker = true) as
 with turnos as (
   select phone,
@@ -98,8 +102,7 @@ select
   (exists (select 1 from public.crm_ad_referrals r where r.phone = t.phone)
      or coalesce(s.state ? 'campaign', false)
      or s.state->'agente'->>'campana' is not null
-     or coalesce(s.summary like 'Lead de la campaña%', false)
-     or t.turnos_agente + t.turnos_respaldo > 0) as de_campana,
+     or coalesce(s.summary like 'Lead de la campaña%', false)) as de_campana,
   t.mensajes_cliente,
   t.turnos_agente,
   t.turnos_respaldo,
@@ -146,6 +149,27 @@ where de_campana
 group by semana, grupo;
 revoke all on table public.agente_campana_semanal from anon, authenticated;
 
+-- Por semana y grupo, todos los leads (con y sin anuncio): la comparación de AGENTE_IA=on (fase 6). Las solicitudes
+-- sin opciones para los criterios del cliente (no_match) cuentan en derivaciones.
+create or replace view public.agente_todos_semanal with (security_invoker = true) as
+select
+  semana,
+  grupo,
+  count(*) as leads,
+  count(*) filter (where de_campana) as de_campana,
+  round(100.0 * count(*) filter (where calificacion_completa) / nullif(count(*), 0), 1) as calificacion_completa_pct,
+  round(100.0 * count(*) filter (where con_plazo) / nullif(count(*), 0), 1) as con_plazo_pct,
+  round(100.0 * count(*) filter (where con_pago) / nullif(count(*), 0), 1) as con_pago_pct,
+  sum(visitas) as visitas,
+  round(sum(visitas)::numeric / nullif(count(*), 0), 3) as visitas_por_lead,
+  sum(derivaciones) as derivaciones,
+  count(*) filter (where abandono_tras_pregunta) as abandono_tras_pregunta,
+  count(*) filter (where abandono and not abandono_tras_pregunta) as abandono_tras_cierre,
+  round(avg(costo_usd), 4) as costo_por_conversacion_usd
+from public.agente_campana_leads
+group by semana, grupo;
+revoke all on table public.agente_todos_semanal from anon, authenticated;
+
 -- Por semana: turnos del agente, respaldo a la v1 por motivo, guardas, latencia y costo por turno.
 create or replace view public.agente_campana_turnos_semanal with (security_invoker = true) as
 with base as (
@@ -174,6 +198,7 @@ revoke all on table public.agente_campana_turnos_semanal from anon, authenticate
 
 -- Consultas de ejemplo:
 --   select * from public.agente_campana_semanal order by semana desc, grupo;
+--   select * from public.agente_todos_semanal order by semana desc, grupo;   -- con AGENTE_IA=on
 --   select * from public.agente_campana_turnos_semanal order by semana desc;
 --   -- los turnos que cayeron a la v1 esta semana, con su motivo:
 --   select created_at, phone, motivo, agente->'guardas' from public.agente_campana_turnos

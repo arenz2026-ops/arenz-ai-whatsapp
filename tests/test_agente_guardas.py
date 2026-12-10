@@ -420,6 +420,7 @@ class ModeloFalso:
         self.recibido.append(copy.deepcopy(mensajes))
         self.limites.append(limite)
         self.herramientas = [h["nombre"] for h in herramientas]
+        self.sistema = instrucciones_
         if self.reloj:
             self.reloj.ahora += self.demora
         paso = self.pasos.pop(0)

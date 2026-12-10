@@ -106,7 +106,8 @@ class WebhookTest(unittest.TestCase):
 
     def test_campana_y_on_no_encolan_y_un_lead_sin_campana_lo_atiende_la_v1(self):
         """Desde la fase 5, campana y on ya no son sombra: el agente responde a los leads de campaña
-        (tests/test_agente_campana.py) y el resto, la v1, igual que con off."""
+        (tests/test_agente_campana.py) y, con campana, el resto lo atiende la v1, igual que con off. Con on (fase 6) el
+        agente atiende también a este lead; sin modelo responde la v1 lo mismo y el motivo queda con el mensaje."""
         _, graph_off, _, memoria_off, _ = self.turno("off")
         for modo in ("campana", "on"):
             with self.subTest(modo=modo):
@@ -114,7 +115,11 @@ class WebhookTest(unittest.TestCase):
                 self.assertEqual(respuesta.get_json(), {"status": "received", "processed": 1})
                 self.assertEqual(graph.call_args_list, graph_off.call_args_list)
                 commit, commit_off = memoria.commit_work.call_args[0][0], memoria_off.commit_work.call_args[0][0]
-                for parte in ("p_session", "p_inbound", "p_outbound", "p_search"):
+                entrada = copy.deepcopy(commit["p_inbound"])
+                traza = entrada["extraction"].pop("_agente", None)
+                self.assertEqual(traza, {"origen": "v1", "motivo": "sin_modelo"} if modo == "on" else None)
+                self.assertEqual(entrada, commit_off["p_inbound"])
+                for parte in ("p_session", "p_outbound", "p_search"):
                     self.assertEqual(commit[parte], commit_off[parte], parte)
                 self.assertEqual(encolados, [])
 
