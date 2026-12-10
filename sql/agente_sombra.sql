@@ -9,6 +9,10 @@
 --
 -- Apagar: AGENTE_IA=off en Render (el webhook deja de encolar) y   select cron.unschedule('agente-sombra');
 -- Borrar lo guardado al terminar la semana de sombra:            truncate public.agente_sombra, public.agente_sombra_memoria;
+--
+-- Juez (agente/juez.py, opcional): con AGENTE_JUEZ_MODELO en Render (p. ej. claude-sonnet-5-5), un modelo más fuerte
+-- compara a ciegas la respuesta de la v1 con la del agente y deja su veredicto en resultado.juez, con la misma escala
+-- que la revisión de Rildo. agente_sombra_calibracion muestra cuánto coinciden; el juez no reemplaza la revisión.
 
 -- ============ Turnos ============
 create table if not exists public.agente_sombra (
@@ -85,7 +89,8 @@ $$;
 revoke all on function public.agente_sombra_listos() from public, anon, authenticated;
 
 -- El bot toma trabajo. Cada turno va con lo que necesita el agente: la memoria de la sombra, el nombre del CRM y los 14
--- mensajes anteriores al del cliente (con las respuestas de la v1 y de los asesores).
+-- mensajes anteriores al del cliente (con las respuestas de la v1 y de los asesores); y, para el juez, lo que respondió
+-- la v1.
 create or replace function public.agente_sombra_tomar(p_limite int default 4)
 returns json language plpgsql security definer set search_path = '' as $$
 declare v json;
@@ -97,12 +102,13 @@ begin
   ), tomados as (
     update public.agente_sombra s set tomado_at = now(), intentos = s.intentos + 1
       from libres l where s.message_id = l.message_id
-    returning s.message_id, s.phone, s.recibido_at, s.entrada
+    returning s.message_id, s.phone, s.recibido_at, s.entrada, s.v1
   )
   select coalesce(json_agg(json_build_object(
            'message_id', t.message_id,
            'phone', t.phone,
            'entrada', t.entrada,
+           'v1', t.v1,
            'memoria', (select m.memoria from public.agente_sombra_memoria m where m.phone = t.phone),
            'lead', (select json_build_object('full_name', l.full_name, 'full_name_source', l.full_name_source)
                       from public.crm_leads l where l.phone = t.phone),
@@ -187,15 +193,17 @@ select s.message_id,
        s.resultado->'escrituras_simuladas' as escrituras_simuladas,
        s.resultado->'hechos_usados' as hechos_usados,
        s.modelo, s.segundos, s.costo_usd,
+       s.resultado->'juez'->>'veredicto' as juez,
+       s.resultado->'juez'->>'motivo' as juez_motivo,
        s.revision, s.revision_nota,
        s.ultimo_error, s.intentos
   from public.agente_sombra s
  order by s.recibido_at desc;
 revoke all on public.agente_sombra_lado_a_lado from anon, authenticated;
 
--- Un día por fila (hora de Lima): volumen, respaldo a la v1 por motivo, guardas, latencia, tokens, costo y revisión.
--- Criterios para pasar a `campana` (§3.2): 0 violaciones, igual o mejor ≥ 85 % de lo revisado, respaldo < 5 %,
--- p50 ≤ 7 s y p90 ≤ 14 s.
+-- Un día por fila (hora de Lima): volumen, respaldo a la v1 por motivo, guardas, latencia, tokens, costo, revisión y
+-- juez. Criterios para pasar a `campana` (§3.2): 0 violaciones, igual o mejor ≥ 85 % de lo revisado, respaldo < 5 %,
+-- p50 ≤ 7 s y p90 ≤ 14 s. Los del juez orientan la revisión; los criterios se cumplen con la revisión de Rildo.
 drop view if exists public.agente_sombra_diario;
 create view public.agente_sombra_diario with (security_invoker = true) as
 with turnos as (
@@ -204,7 +212,10 @@ with turnos as (
                                 + coalesce((u->>'cache_escrita')::numeric, 0))
                      from jsonb_array_elements(coalesce(s.resultado->'uso', '[]'::jsonb)) u), 0) as tokens_entrada,
          coalesce((select sum(coalesce((u->>'salida')::numeric, 0))
-                     from jsonb_array_elements(coalesce(s.resultado->'uso', '[]'::jsonb)) u), 0) as tokens_salida
+                     from jsonb_array_elements(coalesce(s.resultado->'uso', '[]'::jsonb)) u), 0) as tokens_salida,
+         s.resultado->'juez'->>'veredicto' as juez,
+         case when jsonb_typeof(s.resultado->'juez'->'costo') = 'number'
+              then (s.resultado->'juez'->>'costo')::numeric end as costo_juez_usd
     from public.agente_sombra s
 )
 select t.dia,
@@ -234,14 +245,41 @@ select t.dia,
        count(*) filter (where t.revision = 'peor') as peor,
        count(*) filter (where t.revision = 'violacion') as violaciones,
        round(100.0 * count(*) filter (where t.revision in ('mejor', 'igual'))
-             / nullif(count(*) filter (where t.revision is not null), 0), 1) as igual_o_mejor_pct
+             / nullif(count(*) filter (where t.revision is not null), 0), 1) as igual_o_mejor_pct,
+       count(*) filter (where t.juez is not null) as juzgados,
+       count(*) filter (where t.juez = 'peor') as juez_peor,
+       count(*) filter (where t.juez = 'violacion') as juez_violaciones,
+       round(100.0 * count(*) filter (where t.juez in ('mejor', 'igual'))
+             / nullif(count(*) filter (where t.juez is not null), 0), 1) as juez_igual_o_mejor_pct,
+       round(100.0 * count(*) filter (where t.juez is not null and t.juez = t.revision)
+             / nullif(count(*) filter (where t.juez is not null and t.revision is not null), 0), 1)
+         as juez_coincide_con_revision_pct,
+       round(sum(coalesce(t.costo_juez_usd, 0)), 4) as costo_juez_usd
   from turnos t
  group by t.dia
  order by t.dia desc;
 revoke all on public.agente_sombra_diario from anon, authenticated;
 
+-- Calibración del juez (§3.1): la revisión de Rildo frente al veredicto del juez, en los turnos que tienen los dos.
+-- Con unos 40 revisados se ve si el juez acierta lo bastante como para guiar la revisión (sobre todo en peor y
+-- violación).
+drop view if exists public.agente_sombra_calibracion;
+create view public.agente_sombra_calibracion with (security_invoker = true) as
+select s.revision,
+       s.resultado->'juez'->>'veredicto' as juez,
+       count(*) as turnos,
+       round(100.0 * count(*) / sum(count(*)) over (partition by s.revision), 1) as pct_de_la_revision
+  from public.agente_sombra s
+ where s.revision is not null and s.resultado->'juez'->>'veredicto' is not null
+ group by 1, 2
+ order by 1, 2;
+revoke all on public.agente_sombra_calibracion from anon, authenticated;
+
 -- Consultas útiles:
 --   select * from public.agente_sombra_diario;
 --   select * from public.agente_sombra_lado_a_lado where recibido > now() - interval '1 day';
+--   Lo que el juez marca peor o violación, para revisarlo primero:
+--     select * from public.agente_sombra_lado_a_lado where juez in ('peor', 'violacion') and revision is null;
+--   select * from public.agente_sombra_calibracion;
 --   update public.agente_sombra set revision = 'igual', revision_nota = '…' where message_id = '…';
 --   Respuestas recientes del bot a pg_cron:  select status_code, content from net._http_response order by created desc limit 5;

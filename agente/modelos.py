@@ -70,9 +70,18 @@ class Respuesta:
     extra: dict = field(default_factory=dict)
 
 
+def precios_de(modelo):
+    """Los precios de PRECIOS para un modelo, también con el nombre fechado que devuelve el proveedor
+    (gpt-4.1-mini-2025-04-14); None si no está en la tabla."""
+    modelo = modelo or ""
+    if modelo in PRECIOS:
+        return PRECIOS[modelo]
+    return next((precios for nombre, precios in PRECIOS.items() if modelo.startswith(nombre + "-")), None)
+
+
 def costo(uso):
     """US$ de una llamada según PRECIOS; None si el modelo no está en la tabla."""
-    precios = PRECIOS.get(uso.get("modelo") or "")
+    precios = precios_de(uso.get("modelo"))
     if not precios:
         return None
     return sum((uso.get(clave) or 0) * precios[clave] for clave in precios) / 1_000_000

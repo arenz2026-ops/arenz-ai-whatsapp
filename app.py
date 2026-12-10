@@ -22,8 +22,10 @@ import requests
 from flask import Flask, jsonify, redirect, request
 
 import advisor_notify
+import audios
 import embedded_signup
 import inventory_staging
+import rafagas
 
 app = Flask(__name__)
 app.register_blueprint(embedded_signup.bp)
@@ -531,7 +533,8 @@ def run_agent_shadow_task():
     """Modo sombra del agente IA (agente/sombra.py): el agente atiende los turnos que ya respondió la v1 y guarda su
     propuesta al lado, sin enviar nada. Lo llama Supabase cada minuto solo si hay turnos en cola
     (sql/agente_sombra.sql). Protegido con X-Cron-Token. Corre en un hilo: un turno puede tardar 20 s y gunicorn corta
-    las peticiones a los 30 s, y el webhook no debe esperar a la sombra.
+    las peticiones a los 30 s, y el webhook no debe esperar a la sombra. Con AGENTE_JUEZ_MODELO, un juez califica cada
+    propuesta frente a la respuesta de la v1 (agente/juez.py).
     """
     memory = get_conversation_memory_store()
     if not cron_request_valid(memory):
@@ -544,7 +547,9 @@ def run_agent_shadow_task():
     principal, respaldo = agent_models.desde_entorno()
     if principal is None and respaldo is None:
         return jsonify({"status": "no_model"}), 503
-    started = sombra.iniciar(sombra.Store(memory), get_inventory_store(), (principal, respaldo), nombre_valido=bare_name)
+    from agente import juez
+    started = sombra.iniciar(sombra.Store(memory), get_inventory_store(), (principal, respaldo), nombre_valido=bare_name,
+                             juez=juez.desde_entorno())
     return jsonify({"status": "started" if started else "already_running"}), 202
 
 
@@ -2098,7 +2103,7 @@ def unit_question_reply(previous, item, user_text, observation):
             "constructora, desarrolladora, contactos ni teléfonos. Si el dato no está, dilo y ofrece que un asesor lo confirme. "
             "Termina con una pregunta breve para continuar.",
             f"Pregunta: {user_text}\nDatos de la unidad: {unit_facts(item)}\nTarjeta del proyecto:\n{card}", 400)
-        if brief and brief.strip() != last_assistant_message(previous).strip():
+        if brief and brief.strip() != last_assistant_message(previous).strip() and not LEGAL_CLAIM.search(brief):
             return brief
     if LOCATION_WORDS.search(user_text or ""):
         extra = public.get("public_location_reference") or public.get("zone")
@@ -2164,6 +2169,23 @@ def with_notice(text, item):
 BUILDING_DATA_HEADER = re.compile(r"🔍\W*DATOS DEL? EDIFICIO", re.IGNORECASE)
 
 
+# 31/10: la ficha que redacta la IA afirmó "📃 Documentos en regla y listo para mudarse" (línea de la tarjeta de un
+# inmueble) a dos clientes. La situación legal nunca se afirma: la confirma un asesor con la partida registral, y el
+# aviso de carga lo escribe el sistema (CHARGE_NOTICE). Ninguna línea legal de la tarjeta llega a la IA, y ninguna
+# respuesta de la IA que afirme algo legal llega al cliente.
+LEGAL_CARD_LINE = re.compile(
+    r"embargo|hipoteca(?!ri)|grav[aá]men|\bcargas?\b|partida|registral|sunarp|independiz|saneamiento|sanead[oa]|"
+    r"en regla|t[ií]tulo de propiedad|\bpapeles\b|documentos?\s+(?:en|al)\s|libre de|situaci[oó]n legal|legalmente",
+    re.IGNORECASE)
+LEGAL_CLAIM = re.compile(
+    r"libre de (?:hipotecas?|cargas?|grav[aá]men(?:es)?|deudas?|embargos?)|"
+    r"\bsin (?:ninguna )?(?:hipotecas?|cargas?|grav[aá]men(?:es)?|deudas?|embargos?|problemas legales)\b|"
+    r"\bsanead[oa]s?\b|\ben regla\b|\bpapeles (?:en orden|al d[ií]a|completos)\b|"
+    r"\bdocumentos? (?:en orden|al d[ií]a|completos)\b|\bindependizad[oa]\b|"
+    r"\bno (?:tiene|registra|presenta|hay) (?:ninguna? )?(?:hipotecas?|cargas?|grav[aá]men(?:es)?|deudas?|embargos?)\b|"
+    r"\blegalmente (?:limpio|sano|en orden)\b|\btodo (?:est[aá] )?en orden\b", re.IGNORECASE)
+
+
 def clean_card_text(card):
     """Drop the internal header of a Trello card (owner, contacts, internal comments) before the model sees it."""
     text = card or ""
@@ -2181,6 +2203,7 @@ def clean_card_text(card):
     # Ningún precio de la tarjeta: puede diferir del inventario (Universo 407: tarjeta S/ 285,000 "negociable",
     # inventario S/ 295,000) y el cliente recibía dos precios distintos.
     text = re.sub(r"(?im)^.*(precio|ratio de venta|negociable).*$", "", text)
+    text = "\n".join(line for line in text.split("\n") if not LEGAL_CARD_LINE.search(line))
     return text[:6000]
 
 
@@ -2283,7 +2306,7 @@ def ficha_ai_sections(text):
     """The AI's summary and descriptive sections, without any line that states a unit fact."""
     kept = [line.rstrip() for line in (text or "").splitlines()
             if not AI_TEXT_FORBIDDEN.search(line) and not FICHA_LINE_FORBIDDEN.search(line)
-            and not line.lstrip().startswith(("🏠", "💰", "🚗", "¿"))]
+            and not LEGAL_CARD_LINE.search(line) and not line.lstrip().startswith(("🏠", "💰", "🚗", "¿"))]
     summary = next((line for line in kept if line.lstrip().startswith("✨")), None)
     body = [line for line in kept if line is not summary]
     # A section whose every line was dropped leaves no orphan header behind.
@@ -2434,9 +2457,27 @@ def _handoff_payload(phone, handoff, search_id, criteria):
             "contact_preference": "phone_call" if consent else None, "callback_consent": consent}
 
 
+# 10/12: solo se reconocían "no me escribas", "no me contacten" y "no me contactes"; "no me escriban", "no me vuelvan a
+# escribir" o "dejen de escribirme" seguían la calificación. Solo formas que piden no recibir mensajes: "el asesor no me
+# escribió" o "no escribí bien" no lo son. Si a la vez pide otro medio ("no me escriban, llámenme"), no se cierra: puede
+# ser un pedido de llamada.
+DO_NOT_CONTACT_PATTERN = re.compile(
+    r"\bno\s+(?:me|nos)\s+(?:(?:vuelvas?|vuelvan|sigas?|sigan)\s+(?:a\s+)?)?"
+    r"(?:escrib(?:a|as|an|ir|iendo)|contact(?:e|es|en|ar|ando)|mand(?:e|es|en)\s+m[aá]s)\b"
+    r"|\bdej(?:a|e|en)\s+de\s+(?:escribir|contactar|mandar|enviar)(?:me|nos)\b"
+    r"|\bno\s+(?:quiero|deseo)\s+(?:que\s+me\s+(?:sigan\s+)?(?:escrib|contact)\w*|recibir\s+m[aá]s\s+mensajes)",
+    re.IGNORECASE)
+OTHER_CHANNEL_PATTERN = re.compile(r"\bll[aá]m\w*|\bcorreo\b|\be-?mail\b|\bvisit\w*", re.IGNORECASE)
+
+
+def asks_not_to_be_contacted(text):
+    """El cliente pide no recibir más mensajes (sin pedir otro medio)."""
+    return bool(DO_NOT_CONTACT_PATTERN.search(text or "")) and not OTHER_CHANNEL_PATTERN.search(text or "")
+
+
 def customer_pause_reply(text):
     normalized = " ".join((text or "").casefold().split())
-    if any(phrase in normalized for phrase in ("no me escribas", "no me contacten", "no me contactes", "no me interesa")):
+    if asks_not_to_be_contacted(text) or "no me interesa" in normalized:
         return f"Entendido. Respetaré tu decisión y cierro esta consulta. Gracias por escribir a {COMMERCIAL_BRAND}.", "do_not_contact"
     family_review = re.search(r"(?:voy a|quiero|necesito|debo|tengo que|lo)\s+consult\w*.{0,35}(?:familia|hijas|hijos|esposa|esposo|pareja)", normalized)
     if family_review or any(phrase in normalized for phrase in ("consultar con mi familia", "consultarlo con mi familia", "consultarlo con mis hijas", "consultar con mis hijas", "consultarlo con mi esposa", "consultarlo con mi esposo", "lo voy a consultar", "te escribo después", "te escribo luego", "yo te aviso", "yo les aviso")):
@@ -3479,7 +3520,8 @@ def ai_reply_text(observation, previous):
     if not isinstance(reply, str):
         return None
     reply = reply.strip()
-    if not reply or len(reply) > 300 or reply.count("?") > 1 or AI_TEXT_FORBIDDEN.search(reply):
+    if not reply or len(reply) > 300 or reply.count("?") > 1 or AI_TEXT_FORBIDDEN.search(reply) \
+            or LEGAL_CLAIM.search(reply):
         return None
     last = customer_visible_reply(last_bot_message(previous)).casefold()
     if last and difflib.SequenceMatcher(None, last, reply.casefold()).ratio() > 0.8:
@@ -4550,6 +4592,9 @@ def plan_turn(sender, previous, text, observation, fallback, inventory_store, re
     Name answer: thank by name and ask the pending question. Agents writing for a client
     get the collaboration terms once. A client arriving from an ad gets that unit's ficha.
     """
+    if asks_not_to_be_contacted(text):
+        # 10/12: el guion de campaña y la ficha del anuncio no se adelantan a "no me contacten" (do_not_contact).
+        return _plan_turn(sender, previous, text, observation, fallback, inventory_store)
     campaign = campaign_state(previous)
     if campaign and inventory_store and campaign_is_active(inventory_store, campaign["ref"]):
         result = campaign_turn(sender, previous, text, observation, inventory_store, campaign)
@@ -4654,7 +4699,8 @@ def bridge_phrase(observation, previous):
     if not isinstance(phrase, str):
         return None
     phrase = " ".join(phrase.split()).strip()
-    if not 3 <= len(phrase) <= 110 or BRIDGE_FORBIDDEN.search(phrase) or AI_TEXT_FORBIDDEN.search(phrase):
+    if not 3 <= len(phrase) <= 110 or BRIDGE_FORBIDDEN.search(phrase) or AI_TEXT_FORBIDDEN.search(phrase) \
+            or LEGAL_CLAIM.search(phrase):
         return None
     last = customer_visible_reply(last_bot_message(previous)).casefold()
     if last and phrase.casefold() in last:
@@ -5223,9 +5269,33 @@ def captioned_messages(data):
 
 
 def unreadable_messages(data):
-    """Mensajes sin texto que atender. "unsupported" solo si viene de un anuncio: también llega cuando el cliente borra algo."""
-    return [message for message in webhook_messages(data) if not media_caption(message)
+    """Mensajes sin texto que atender. "unsupported" solo si viene de un anuncio: también llega cuando el cliente borra algo.
+    Con TRANSCRIBIR_AUDIOS=on los audios van con los mensajes de texto (audio_messages)."""
+    return [message for message in webhook_messages(data) if not media_caption(message) and not is_transcribable(message)
             and (message.get("type") in UNREADABLE_KINDS or message.get("type") == "unsupported" and ad_referral_row(message["from"], message))]
+
+
+def is_transcribable(message):
+    return message.get("type") == "audio" and audios.activos() and bool(audios.media_id(message))
+
+
+def audio_messages(data):
+    """Con TRANSCRIBIR_AUDIOS=on (audios.py), los audios se atienden como texto: se transcriben después de reclamarlos,
+    para no pagar dos veces el reintento de Meta."""
+    return [{**message, "text": {"body": ""}} for message in webhook_messages(data) if is_transcribable(message)]
+
+
+def transcribe_audio(message):
+    """El texto del audio, o None (se atiende como hoy: se pide que lo escriba). Queda en el uso de OpenAI del turno."""
+    started = time.monotonic()
+    token, _ = embedded_signup.active_credentials(WHATSAPP_TOKEN, PHONE_NUMBER_ID)
+    text, reason = audios.texto_del_audio(message, token, GRAPH_API_VERSION, OPENAI_API_KEY)
+    seconds = round(time.monotonic() - started, 2)
+    calls = _openai_calls.get()
+    if calls is not None:
+        calls.append({"tipo": "audio", "modelo": audios.modelo(), "ok": bool(text), "segundos": seconds})
+    logger.info("Audio transcription: ok=%s reason=%s seconds=%s", bool(text), reason, seconds)
+    return text
 
 
 def save_message_once(memory, phone, key, direction, content):
@@ -5246,23 +5316,26 @@ def unreadable_reply(memory, phone):
     return f"¡Hola! 😊 Soy {ASSISTANT_NAME}, de {COMMERCIAL_BRAND}. {UNREADABLE_REPLY}" if previous is None else UNREADABLE_REPLY
 
 
-def handle_unreadable_message(memory, message, now=None):
+def handle_unreadable_message(memory, message, now=None, claim_token=None):
     """Guarda el mensaje, el contacto y el anuncio, y pide que lo escriba. Devuelve 'received', 'duplicate' o 'failed'.
 
     El CRM crea el contacto al ver el mensaje en el historial. La búsqueda no se toca: la última pregunta del bot sigue
     siendo la misma. El aviso se envía una vez por hora a cada cliente (un álbum llega como varios mensajes).
+    claim_token: el mensaje ya lo reclamó el webhook (un audio que no se pudo transcribir, audios.py).
     """
     sender, message_id = message["from"], message["id"]
     if not memory:
         return "duplicate"
-    claim_token = None
+    claimed = claim_token is not None
     try:
-        outcome, claim_token = memory.claim_work(message_id)
-        if outcome not in ("claimed", "reclaimed"):
-            return "duplicate"
+        if not claimed:
+            outcome, claim_token = memory.claim_work(message_id)
+            if outcome not in ("claimed", "reclaimed"):
+                return "duplicate"
         kind = UNREADABLE_KINDS.get(message["type"], "un mensaje que no se puede leer")
         save_message_once(memory, sender, f"in:{message_id}", "inbound", f"[El cliente envió {kind}]")
-        record_ad_referral(memory, sender, message)
+        if not claimed:
+            record_ad_referral(memory, sender, message)
         hour = (now or datetime.now(timezone.utc)).strftime("%Y%m%d%H")
         reply = None
         # Un sticker en plena conversación no pide respuesta.
@@ -5561,6 +5634,140 @@ def enqueue_agent_shadow(memory, message_id, sender, raw_text, previous, referra
         return False
 
 
+def webhook_turn(memory, claim_token, message_id, sender, text, referral, timings, webhook_started_at, shown=None):
+    """Un turno del bot para el mensaje del cliente (o la ráfaga, rafagas.py): decide la respuesta (agente IA o v1),
+    la confirma en el commit atómico y la envía. Los errores de red o de commit suben al webhook, que marca el mensaje
+    como fallido y responde 500 para que Meta lo reintente.
+
+    shown: lo que queda en el historial y ve el asesor, si no es el texto (un audio transcrito va con 🎤, audios.py)."""
+    raw_text = text
+    fallback = generate_reply(sender, text)
+    started_at = time.monotonic()
+    try:
+        previous = memory.load_session(sender) if memory else None
+    except requests.RequestException:
+        previous = None
+        logger.warning("Conversation memory unavailable; using in-process fallback")
+    timings["session_read_ms"] = round((time.monotonic() - started_at) * 1000)
+    # Clients type fast, with typos and slang; every rule below reads the cleaned message.
+    text = resume_answer_as_command(previous, normalize_client_text(text))
+    inventory_store = get_inventory_store()
+    turn, agent_trace, observation = None, None, None
+    # AGENTE_IA=campana: el agente IA atiende a los leads de las campañas activas; on: a todos. Si cae a la v1,
+    # responde la v1.
+    agent_route = agent_lead_route(sender, previous, text, referral, inventory_store) if memory else None
+    if agent_route:
+        started_at = time.monotonic()
+        turn, agent_trace, observation = agent_campaign_turn(
+            memory, sender, previous, text, raw_text, referral, inventory_store, agent_route["campaign"],
+            hedge=lambda: observe_conversation(sender, text, fallback, timings, previous, True, raw_text=raw_text),
+            focus=agent_route["focus"])
+        timings["agent_ms"] = round((time.monotonic() - started_at) * 1000)
+    if turn is None:
+        if observation is None:
+            observation = observe_conversation(sender, text, fallback, timings, previous, True, raw_text=raw_text)
+        turn = plan_turn(sender, previous, text, observation, fallback, inventory_store, referral=referral)
+        if agent_trace and isinstance(turn["observation"], dict):
+            # Por qué respondió la v1 en un turno del agente (métricas de respaldo, sql/agente_campana.sql).
+            turn = {**turn, "observation": {**turn["observation"], "_agente": agent_trace}}
+    # Un turno del agente trae la solicitud de asesor que registró; en la v1 la recalculan las reglas.
+    handoff_choice = {"handoff": turn["handoff"]} if "handoff" in turn else {}
+    effective_observation, turn_state, criteria, stage, summary, plan = (
+        turn["observation"], turn["search_state"], turn["criteria"], turn["stage"], turn["summary"], turn["plan"])
+    if isinstance(effective_observation, dict) and openai_usage():
+        effective_observation = {**effective_observation, "_uso_openai": openai_usage()}
+    inventory_matches, inventory_cutoff = turn["inventory_matches"], turn["inventory_cutoff"]
+    reply = plan["stored"]
+    started_at = time.monotonic()
+    if memory:
+        # All mandatory internal state commits before attempting Meta.
+        commit_consistent_turn(memory, claim_token, sender, message_id, text, reply, effective_observation, criteria, stage, summary, previous, turn_state, inventory_matches, inventory_cutoff, raw_inbound=shown or raw_text, handoff_text=turn.get("handoff_text"), **handoff_choice)
+    else:
+        persist_conversation_turn(sender, message_id, text, reply, effective_observation, criteria, stage, summary, previous, timings, turn_state)
+        profile_session = {**user_sessions.get(sender, {})}
+        if criteria:
+            profile_session.update({"intent": criteria.get("operation"), "district": ", ".join(criteria.get("districts", [])) or None, "budget": f"{criteria.get('currency')} {criteria.get('budget_max')}" if criteria.get("currency") and criteria.get("budget_max") else None, "bedrooms": str(criteria["bedrooms"]) if criteria.get("bedrooms") is not None else None})
+        get_lead_store().upsert_lead(sender, profile_session, shown or raw_text, reply)
+    timings["internal_commit_ms"] = round((time.monotonic() - started_at) * 1000)
+    started_at = time.monotonic()
+    try:
+        if plan["text"]:
+            send_whatsapp_message(sender, plan["text"])
+        if plan["photos"]:
+            send_photos_with_follow_up(memory, sender, plan, inventory_store)
+        if memory: memory.record_delivery(message_id, "sent")
+        if memory and PRIVACY_NOTICE_ENABLED and is_first_contact(previous):
+            send_privacy_notice(memory, sender)
+    except requests.RequestException as error:
+        # Internal commit remains processed. Never retry Meta automatically.
+        if memory:
+            memory.record_delivery(message_id, "failed", meta_failure_code(error))
+        logger.warning("WhatsApp delivery failed after internal commit: category=%s", type(error).__name__)
+    # The handoff is already committed; the notice to the advisor comes last so it
+    # can never delay or break the client's reply.
+    notify_advisor_of_handoff(sender, stage, previous, effective_observation, text, criteria, inventory_matches, turn_state, summary, raw_text=shown or raw_text, handoff_text=turn.get("handoff_text"), **handoff_choice)
+    timings["graph_ms"] = round((time.monotonic() - started_at) * 1000)
+    timings["total_ms"] = round((time.monotonic() - webhook_started_at) * 1000)
+    logger.info("Webhook timing: dedupe_ms=%s session_read_ms=%s context_ms=%s openai_ms=%s session_write_ms=%s messages_write_ms=%s lead_write_ms=%s graph_ms=%s total_ms=%s", timings.get("dedupe_ms"), timings.get("session_read_ms"), timings.get("context_ms"), timings.get("openai_ms"), timings.get("session_write_ms"), timings.get("messages_write_ms"), timings.get("lead_write_ms"), timings.get("graph_ms"), timings.get("total_ms"))
+    # Con AGENTE_IA=sombra, el agente atiende este mismo turno aparte, sin enviar nada.
+    enqueue_agent_shadow(memory, message_id, sender, raw_text, previous, referral, plan)
+
+
+class BurstFailed(RuntimeError):
+    """El turno de la ráfaga falló: sus mensajes absorbidos también responden 500 para que Meta los reintente."""
+
+
+def grouped_webhook_turn(memory, claim_token, message, sender, text, timings, webhook_started_at, audio=False):
+    """Con AGRUPAR_RAFAGAS=on (rafagas.py): True si este mensaje respondió por la ráfaga; False si llegó otro después
+    y lo absorbió (ese responde por los dos, en un solo turno).
+
+    El último mensaje responde con todos los textos, como un solo mensaje del cliente, y cierra los anteriores en
+    processed_messages cuando el turno ya está confirmado. Si el turno falla, los anteriores quedan fallidos y
+    responden 500 junto con él: Meta reintenta todos. Si en la espera un asesor tomó la conversación, se guardan
+    los mensajes y nadie responde."""
+    # "uso": lo que ya gastó este mensaje (la transcripción de un audio); va al turno que responde por la ráfaga.
+    part = {"id": message["id"], "claim_token": claim_token, "texto": text, "referral": message.get("referral"),
+            "audio": audio, "uso": openai_usage()}
+    burst, position = rafagas.RAFAGAS.entrar(sender, part)
+    if not rafagas.RAFAGAS.esperar(burst, position):
+        burst.terminada.wait(rafagas.ESPERA_DEL_RESTO)
+        if burst.resultado == "error":
+            raise BurstFailed("burst_failed")
+        logger.info("Message grouped into a burst: parts=%s", len(burst.partes))
+        return False
+    absorbed = burst.partes[:-1]
+    try:
+        with rafagas.RAFAGAS.turno(sender):
+            if crm_bot_paused(memory, sender):
+                for item in burst.partes:
+                    save_paused_inbound(memory, sender, item["id"], rafagas.texto([item], audios.MARCA))
+                    memory.finish_work(item["id"], item["claim_token"])
+                logger.info("Bot paused by CRM during a burst: inbound stored, no reply")
+            else:
+                shown = rafagas.texto(burst.partes, audios.MARCA)
+                calls = _openai_calls.get()
+                if calls is not None:
+                    for item in absorbed:
+                        calls.extend(item.get("uso") or [])
+                webhook_turn(memory, claim_token, message["id"], sender, rafagas.texto(burst.partes),
+                             rafagas.referral(burst.partes), timings, webhook_started_at,
+                             shown=shown if any(item.get("audio") for item in burst.partes) else None)
+                for item in absorbed:
+                    try:
+                        memory.finish_work(item["id"], item["claim_token"])
+                    except requests.RequestException as error:
+                        logger.warning("Grouped message not closed: category=%s", type(error).__name__)
+                if absorbed:
+                    logger.info("Burst answered once: parts=%s", len(burst.partes))
+    except BaseException:
+        for item in absorbed:
+            memory.fail_work(item["id"], item["claim_token"], "rafaga")
+        burst.terminar("error")
+        raise
+    burst.terminar("ok")
+    return True
+
+
 @app.route("/webhook", methods=["POST"])
 def receive_webhook():
     webhook_started_at = time.monotonic()
@@ -5574,7 +5781,7 @@ def receive_webhook():
         memory = get_conversation_memory_store()
         handled = sum(1 for message in consent_replies if handle_consent_reply(memory, message))
         return jsonify({"status": "received", "processed": handled}), 200
-    messages = iter_incoming_messages(data) + captioned_messages(data)
+    messages = iter_incoming_messages(data) + captioned_messages(data) + audio_messages(data)
     unreadable = [handle_unreadable_message(get_conversation_memory_store(), message) for message in unreadable_messages(data)]
     statuses = iter_delivery_statuses(data)
     if statuses:
@@ -5587,7 +5794,7 @@ def receive_webhook():
         return jsonify({"status": "received" if "received" in unreadable else "duplicate", "processed": unreadable.count("received")}), 200
     if not messages: return jsonify({"status":"ignored"}), 200
     try:
-        processed = 0
+        processed = grouped = 0
         for message in messages:
             timings = {}
             started_at = time.monotonic()
@@ -5604,6 +5811,17 @@ def receive_webhook():
             sender, text = message["from"], message["text"]["body"]
             start_openai_usage()
             record_ad_referral(memory, sender, message)
+            shown = None
+            if message.get("type") == "audio":
+                # TRANSCRIBIR_AUDIOS=on (audios.py): el audio se atiende como si lo hubiera escrito; en el historial
+                # queda con 🎤. Si no se pudo transcribir, como hoy: se guarda el aviso y se pide que lo escriba.
+                text = transcribe_audio(message)
+                if not text:
+                    if memory and handle_unreadable_message(memory, message, claim_token=claim_token) == "failed":
+                        raise requests.ConnectionError("unreadable audio not saved")
+                    processed += 1
+                    continue
+                shown = audios.MARCA + text
             if is_advisor_checkin(sender, text):
                 # The "✅ Listo" outcome is saved like any reply (processed_messages.delivery_state): on 11/11 two
                 # check-ins got no reply and only Render's logs knew why.
@@ -5624,84 +5842,25 @@ def receive_webhook():
                 continue
             if memory and crm_bot_paused(memory, sender):
                 # Una persona atiende a este cliente desde el CRM: se guarda su mensaje y el bot no responde.
-                save_paused_inbound(memory, sender, message_id, text)
+                save_paused_inbound(memory, sender, message_id, shown or text)
                 memory.finish_work(message_id, claim_token)
                 logger.info("Bot paused by CRM: inbound stored, no reply")
                 processed += 1
                 continue
-            raw_text = text
-            fallback = generate_reply(sender, text)
-            started_at = time.monotonic()
-            try:
-                previous = memory.load_session(sender) if memory else None
-            except requests.RequestException:
-                previous = None
-                logger.warning("Conversation memory unavailable; using in-process fallback")
-            timings["session_read_ms"] = round((time.monotonic() - started_at) * 1000)
-            # Clients type fast, with typos and slang; every rule below reads the cleaned message.
-            text = resume_answer_as_command(previous, normalize_client_text(text))
-            inventory_store = get_inventory_store()
-            referral = message.get("referral")
-            turn, agent_trace, observation = None, None, None
-            # AGENTE_IA=campana: el agente IA atiende a los leads de las campañas activas; on: a todos. Si cae a la v1,
-            # responde la v1.
-            agent_route = agent_lead_route(sender, previous, text, referral, inventory_store) if memory else None
-            if agent_route:
-                started_at = time.monotonic()
-                turn, agent_trace, observation = agent_campaign_turn(
-                    memory, sender, previous, text, raw_text, referral, inventory_store, agent_route["campaign"],
-                    hedge=lambda: observe_conversation(sender, text, fallback, timings, previous, True, raw_text=raw_text),
-                    focus=agent_route["focus"])
-                timings["agent_ms"] = round((time.monotonic() - started_at) * 1000)
-            if turn is None:
-                if observation is None:
-                    observation = observe_conversation(sender, text, fallback, timings, previous, True, raw_text=raw_text)
-                turn = plan_turn(sender, previous, text, observation, fallback, inventory_store, referral=referral)
-                if agent_trace and isinstance(turn["observation"], dict):
-                    # Por qué respondió la v1 en un turno del agente (métricas de respaldo, sql/agente_campana.sql).
-                    turn = {**turn, "observation": {**turn["observation"], "_agente": agent_trace}}
-            # Un turno del agente trae la solicitud de asesor que registró; en la v1 la recalculan las reglas.
-            handoff_choice = {"handoff": turn["handoff"]} if "handoff" in turn else {}
-            effective_observation, turn_state, criteria, stage, summary, plan = (
-                turn["observation"], turn["search_state"], turn["criteria"], turn["stage"], turn["summary"], turn["plan"])
-            if isinstance(effective_observation, dict) and openai_usage():
-                effective_observation = {**effective_observation, "_uso_openai": openai_usage()}
-            inventory_matches, inventory_cutoff = turn["inventory_matches"], turn["inventory_cutoff"]
-            reply = plan["stored"]
-            started_at = time.monotonic()
-            if memory:
-                # All mandatory internal state commits before attempting Meta.
-                commit_consistent_turn(memory, claim_token, sender, message_id, text, reply, effective_observation, criteria, stage, summary, previous, turn_state, inventory_matches, inventory_cutoff, raw_inbound=raw_text, handoff_text=turn.get("handoff_text"), **handoff_choice)
+            if memory and rafagas.activas():
+                # AGRUPAR_RAFAGAS=on: el último mensaje de una ráfaga responde por todos (rafagas.py).
+                if not grouped_webhook_turn(memory, claim_token, message, sender, text, timings, webhook_started_at,
+                                            audio=bool(shown)):
+                    grouped += 1
+                    continue
             else:
-                persist_conversation_turn(sender, message_id, text, reply, effective_observation, criteria, stage, summary, previous, timings, turn_state)
-                profile_session = {**user_sessions.get(sender, {})}
-                if criteria:
-                    profile_session.update({"intent": criteria.get("operation"), "district": ", ".join(criteria.get("districts", [])) or None, "budget": f"{criteria.get('currency')} {criteria.get('budget_max')}" if criteria.get("currency") and criteria.get("budget_max") else None, "bedrooms": str(criteria["bedrooms"]) if criteria.get("bedrooms") is not None else None})
-                get_lead_store().upsert_lead(sender, profile_session, raw_text, reply)
-            timings["internal_commit_ms"] = round((time.monotonic() - started_at) * 1000)
-            started_at = time.monotonic()
-            try:
-                if plan["text"]:
-                    send_whatsapp_message(sender, plan["text"])
-                if plan["photos"]:
-                    send_photos_with_follow_up(memory, sender, plan, inventory_store)
-                if memory: memory.record_delivery(message_id, "sent")
-                if memory and PRIVACY_NOTICE_ENABLED and is_first_contact(previous):
-                    send_privacy_notice(memory, sender)
-            except requests.RequestException as error:
-                # Internal commit remains processed. Never retry Meta automatically.
-                if memory:
-                    memory.record_delivery(message_id, "failed", meta_failure_code(error))
-                logger.warning("WhatsApp delivery failed after internal commit: category=%s", type(error).__name__)
-            # The handoff is already committed; the notice to the advisor comes last so it
-            # can never delay or break the client's reply.
-            notify_advisor_of_handoff(sender, stage, previous, effective_observation, text, criteria, inventory_matches, turn_state, summary, raw_text=raw_text, handoff_text=turn.get("handoff_text"), **handoff_choice)
-            timings["graph_ms"] = round((time.monotonic() - started_at) * 1000)
-            timings["total_ms"] = round((time.monotonic() - webhook_started_at) * 1000)
-            logger.info("Webhook timing: dedupe_ms=%s session_read_ms=%s context_ms=%s openai_ms=%s session_write_ms=%s messages_write_ms=%s lead_write_ms=%s graph_ms=%s total_ms=%s", timings.get("dedupe_ms"), timings.get("session_read_ms"), timings.get("context_ms"), timings.get("openai_ms"), timings.get("session_write_ms"), timings.get("messages_write_ms"), timings.get("lead_write_ms"), timings.get("graph_ms"), timings.get("total_ms"))
-            # Con AGENTE_IA=sombra, el agente atiende este mismo turno aparte, sin enviar nada.
-            enqueue_agent_shadow(memory, message_id, sender, raw_text, previous, referral, plan)
+                with rafagas.RAFAGAS.turno(sender):
+                    webhook_turn(memory, claim_token, message_id, sender, text, message.get("referral"), timings,
+                                 webhook_started_at, shown=shown)
             processed += 1
+        if grouped and not processed:
+            # Lo respondió el último mensaje de la ráfaga, junto con este.
+            return jsonify({"status": "grouped", "processed": 0, "grouped": grouped}), 200
         return jsonify({"status":"received" if processed else "duplicate", "processed":processed}), 200
     except (requests.RequestException, RuntimeError, sqlite3.Error):
         if 'memory' in locals() and memory and claim_token:

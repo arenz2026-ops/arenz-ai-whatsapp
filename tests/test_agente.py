@@ -853,6 +853,14 @@ class ConfiguracionTest(unittest.TestCase):
         self.assertAlmostEqual(modelos.costo({**uso, "modelo": "claude-opus-5-5"}), 24.20)
         self.assertIsNone(modelos.costo({"modelo": "otro"}))
 
+    def test_costo_con_el_nombre_fechado_que_devuelve_el_proveedor(self):
+        # OpenAI responde "model": "gpt-4.1-mini-2025-04-14": sin esto el costo de la sombra y de la evaluación daba 0.
+        uso = {"modelo": "gpt-4.1-mini-2025-04-14", "entrada": 1_000_000, "cache_leida": 0, "cache_escrita": 0,
+               "salida": 1_000_000}
+        self.assertAlmostEqual(modelos.costo(uso), 2.00)
+        self.assertAlmostEqual(modelos.costo({**uso, "modelo": "claude-haiku-5-5-20261015"}), 0.60)
+        self.assertIsNone(modelos.costo({**uso, "modelo": "gpt-4.1-mini2"}))
+
 
 class SinAppTest(unittest.TestCase):
     def test_agente_no_importa_app(self):

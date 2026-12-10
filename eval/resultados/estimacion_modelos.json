@@ -1,0 +1,128 @@
+{
+ "fecha": "2026-12-10",
+ "modo": "campana",
+ "datos": {
+  "leads": 68,
+  "leads_campana": 65,
+  "turnos": 250,
+  "turnos_medidos": 220,
+  "turnos_del_agente": 227
+ },
+ "calibracion": {
+  "pedidos": 246,
+  "caracteres_por_token": 4.347
+ },
+ "pedido_promedio_tokens_gpt": {
+  "fijo": 2861,
+  "conversacion": 1451
+ },
+ "escenarios": {
+  "bajo": {
+   "llamadas": 1.2,
+   "salida": {
+    "anthropic": 250,
+    "openai": 200
+   },
+   "factor": 1.2,
+   "cache": true
+  },
+  "alto": {
+   "llamadas": 2.0,
+   "salida": {
+    "anthropic": 700,
+    "openai": 400
+   },
+   "factor": 1.6,
+   "cache": false
+  }
+ },
+ "modelos": {
+  "claude-haiku-5-5": {
+   "bajo": {
+    "tokens": {
+     "cache_escrita": 427027,
+     "cache_leida": 996544,
+     "salida": 68100
+    },
+    "usd": 0.0974,
+    "usd_por_turno": 0.00043,
+    "minutos": 14
+   },
+   "alto": {
+    "tokens": {
+     "cache_escrita": 763076,
+     "cache_leida": 2571925,
+     "salida": 317800
+    },
+    "usd": 0.28,
+    "usd_por_turno": 0.00123,
+    "minutos": 23
+   }
+  },
+  "claude-sonnet-5-5": {
+   "bajo": {
+    "tokens": {
+     "cache_escrita": 427027,
+     "cache_leida": 996544,
+     "salida": 68100
+    },
+    "usd": 1.8482,
+    "usd_por_turno": 0.00814,
+    "minutos": 27
+   },
+   "alto": {
+    "tokens": {
+     "cache_escrita": 763076,
+     "cache_leida": 2571925,
+     "salida": 317800
+    },
+    "usd": 5.3429,
+    "usd_por_turno": 0.02354,
+    "minutos": 45
+   }
+  },
+  "claude-opus-5-5": {
+   "bajo": {
+    "tokens": {
+     "cache_escrita": 427027,
+     "cache_leida": 996544,
+     "salida": 68100
+    },
+    "usd": 3.6965,
+    "usd_por_turno": 0.01628,
+    "minutos": 36
+   },
+   "alto": {
+    "tokens": {
+     "cache_escrita": 763076,
+     "cache_leida": 2571925,
+     "salida": 317800
+    },
+    "usd": 10.6857,
+    "usd_por_turno": 0.04707,
+    "minutos": 61
+   }
+  },
+  "gpt-4.1-mini": {
+   "bajo": {
+    "tokens": {
+     "cache_leida": 845207,
+     "entrada": 352051,
+     "salida": 54480
+    },
+    "usd": 0.3125,
+    "usd_por_turno": 0.00138,
+    "minutos": 14
+   },
+   "alto": {
+    "tokens": {
+     "entrada": 2116496,
+     "salida": 181600
+    },
+    "usd": 1.1372,
+    "usd_por_turno": 0.00501,
+    "minutos": 23
+   }
+  }
+ }
+}
