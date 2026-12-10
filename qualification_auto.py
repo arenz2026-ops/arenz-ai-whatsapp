@@ -78,9 +78,15 @@ INSTRUCTIONS = (
     "el cliente (mensajes del cliente, del bot y del asesor). Reconstruye el filtro de los 5 COMPLETO y vigente: QUÉ, "
     "DÓNDE, CUÁNTO, CÓMO y CUÁNDO. Las notas y tareas las escribió el asesor con lo que el cliente le dijo por teléfono: "
     "valen igual que lo que el cliente escribe.\n"
+    "Las fuentes llegan en una sola línea de tiempo, de la más antigua a la más reciente; la última entrada viene "
+    "marcada como MÁS RECIENTE.\n"
     "Reglas:\n"
-    "- Lee todo en orden de fecha. Si el cliente cambió un dato, gana lo más reciente. Si amplió (por ejemplo, agregó "
-    "distritos), conserva todo lo que sigue aceptando.\n"
+    "- Lo más reciente manda. Si una fuente posterior da un dato distinto (dormitorios, presupuesto, plazo, entrega, "
+    "forma de pago), ese dato reemplaza al anterior aunque lo anterior se haya repetido muchas veces. Si una fuente "
+    "posterior da la lista de distritos que busca, esa lista es la vigente: un distrito que ya no menciona o que "
+    "descarta («no Surco», «ya no Lince») sale. Solo si la fuente posterior dice que amplía («también acepta») se "
+    "suman a los anteriores.\n"
+    "- Los mensajes de prueba o de conversaciones viejas no pesan más que una nota reciente del asesor.\n"
     "- DÓNDE: TODOS los distritos que el cliente acepta, no solo el primero. Usa nombres de distrito de Lima o Callao "
     "(Surco para Santiago de Surco, Magdalena para Magdalena del Mar, Cercado de Lima, San Juan de Miraflores, San "
     "Martín de Porres). No incluyas distritos que descartó, donde vive o trabaja, ni los de inmuebles que solo se le "
@@ -106,12 +112,43 @@ INSTRUCTIONS = (
 )
 
 
+FUENTE = {"nota": "Nota del asesor (llamada)", "tarea": "Tarea del asesor", "cliente": "WhatsApp · cliente",
+          "asesor": "WhatsApp · asesor", "bot": "WhatsApp · bot"}
+
+
+def timeline(sources):
+    """Notas, tareas y WhatsApp en una sola línea de tiempo; la última entrada se marca como la más reciente."""
+    items = []
+    for note in sources.get("notas") or []:
+        items.append({"fecha": note.get("fecha"), "fuente": FUENTE["nota"], "texto": note.get("texto")})
+    for task in sources.get("tareas") or []:
+        text = " — ".join(x for x in [task.get("titulo"), task.get("detalle")] if x)
+        if task.get("hecha"):
+            text += " (tarea cerrada)"
+        items.append({"fecha": task.get("fecha"), "fuente": FUENTE["tarea"], "texto": text})
+    for message in sources.get("whatsapp") or []:
+        items.append({"fecha": message.get("fecha"), "fuente": FUENTE.get(message.get("de"), "WhatsApp"), "texto": message.get("texto")})
+    items = [x for x in items if x.get("texto")]
+    items.sort(key=lambda x: str(x.get("fecha") or ""))
+    if items:
+        items[-1] = dict(items[-1], fuente=items[-1]["fuente"] + " · MÁS RECIENTE")
+    return items
+
+
+def build_input(sources):
+    return ("Lead: " + json.dumps(sources.get("lead") or {}, ensure_ascii=False, default=str) + "\n\n"
+            "Perfil actual (puede estar incompleto o desactualizado):\n"
+            + json.dumps(sources.get("perfil_actual") or {}, ensure_ascii=False, default=str) + "\n\n"
+            "Línea de tiempo (de la más antigua a la más reciente):\n"
+            + "\n".join(f"[{x['fecha']}] {x['fuente']}: {x['texto']}" for x in timeline(sources)))
+
+
 def build_payload(sources, model):
     return {
         "model": model, "store": False, "max_output_tokens": 1500,
         "instructions": INSTRUCTIONS,
         "text": {"format": {"type": "json_schema", "name": "filtro_de_los_5", "strict": True, "schema": SCHEMA}},
-        "input": "Fuentes del lead (JSON):\n" + json.dumps(sources, ensure_ascii=False, default=str),
+        "input": build_input(sources),
     }
 
 
@@ -175,7 +212,10 @@ class Store:
         return self.memory.rpc("crm_qual_apply_auto", {"p_phone": phone, "p_q": qualification, "p_reasons": reasons})
 
     def done(self, phone, last_at, error=None):
-        self.memory.rpc("crm_qual_queue_done", {"p_phone": phone, "p_last_at": last_at, "p_error": error})
+        try:
+            self.memory.rpc("crm_qual_queue_done", {"p_phone": phone, "p_last_at": last_at, "p_error": error})
+        except ValueError:
+            pass   # la función no devuelve nada (204): el cierre ya quedó hecho
 
 
 def regenerate(store, phone, reasons, api_key, model, canonical_district=None, http=None):
