@@ -196,3 +196,41 @@ def datos_de_tarjeta(tarjeta):
         "areas_comunes": _corta(areas_comunes),
         "caracteristicas": _corta(caracteristicas),
     }
+
+
+# --------------------------------------------------------------------------- datos internos (para la guarda G4)
+PERSONA = re.compile(r"(?:t[ií]tular(?:es)?|propietari[oa]s?|due[ñn][oa]s?|contactos?|encargad[oa]|portero|"
+                     r"administrador[a]?|vendedor[a]?)\b\s*:?\s*(.*)", re.IGNORECASE)
+NOMBRE_COMPUESTO = re.compile(r"[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+(?:\s+(?:(?:de|del|la|las|los)\s+)*[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+)+")
+NOMBRE_SUELTO = re.compile(r"\b[A-ZÁÉÍÓÚÑ][a-záéíóúñ]{2,}\b")
+TRATAMIENTOS = {"Sr", "Sra", "Srta", "Don", "Doña", "Ing", "Dr", "Dra", "Lic", "Portero", "Portera", "Vigilante",
+                "Titular", "Titulares", "Propietario", "Propietaria", "Dueño", "Dueña", "Contacto", "Encargado",
+                "Encargada", "Administrador", "Administradora", "Vendedor", "Vendedora"}
+
+
+def datos_internos(tarjeta):
+    """Los nombres de personas de la parte interna de la tarjeta (titulares, contactos, comentarios), que la respuesta
+    al cliente nunca puede contener. Se buscan en las secciones internas o desconocidas, en lo previo al primer
+    encabezado público y en toda línea que nombre a un titular, dueño o contacto. Los teléfonos, correos y montos no
+    hacen falta aquí: la guarda los bloquea por su forma."""
+    nombres, actual = [], "interna"
+    for linea in (tarjeta or "").splitlines():
+        abre = encabezado(linea)
+        if abre and abre[0] == "seccion":
+            actual = abre[1]
+        texto = limpiar(linea)
+        if not texto:
+            continue
+        persona = PERSONA.search(texto)
+        if actual not in PUBLICAS or persona:
+            compuestos = NOMBRE_COMPUESTO.findall(texto)
+            nombres += [n for n in compuestos if not set(n.split()) <= TRATAMIENTOS]
+            if persona:
+                nombres += [n for n in NOMBRE_SUELTO.findall(persona.group(1)) if n not in TRATAMIENTOS]
+    vistos, salida = set(), []
+    for nombre in nombres:
+        nombre = " ".join(p for p in nombre.split() if p not in TRATAMIENTOS)
+        if nombre and nombre.casefold() not in vistos:
+            vistos.add(nombre.casefold())
+            salida.append(nombre)
+    return salida
