@@ -6,7 +6,12 @@ El inventario es eval/inventario_universo.json; la memoria de sesión vive en me
 
 Límites: los seguimientos automáticos y los mensajes de los asesores no se repiten, y si la v1 actual responde distinto
 que la de ese día, el cliente igual contesta lo que contestó entonces.
+
+Con `agente` (eval/agente.py, elección del modelo §2.10) el mismo recorrido corre con el agente IA: AGENTE_IA y el modelo
+vienen de quien llama, y el agente lee el historial que se va guardando en la repetición. Si el agente cae a la v1,
+responde la v1 con la observación de ese día, como en producción.
 """
+import contextlib
 import copy
 import hashlib
 import json
@@ -35,6 +40,7 @@ class Memoria:
 
     def __init__(self):
         self.session, self.searches, self.commits = None, {}, []
+        self.mensajes = []   # conversation_messages: lo que lee el agente como historial
 
     def claim_work(self, message_id):
         return "claimed", "token"
@@ -56,7 +62,17 @@ class Memoria:
         self.session = copy.deepcopy(payload["p_session"])
         if payload["p_search"]["search_id"]:
             self.searches[payload["p_search"]["search_id"]] = copy.deepcopy(payload["p_search"]["state"])
+        for clave, direccion in (("p_inbound", "inbound"), ("p_outbound", "outbound")):
+            self.guardar_mensaje(direccion, (payload.get(clave) or {}).get("content"))
         return {"status": "committed"}
+
+    def guardar_mensaje(self, direccion, contenido):
+        if isinstance(contenido, str) and contenido.strip():
+            self.mensajes.append({"direction": direccion, "content": contenido})
+
+    def historial(self, limite):
+        """Las últimas filas de conversation_messages, más antiguas primero (app.agent_history)."""
+        return copy.deepcopy(self.mensajes[-limite:])
 
     def photo_batch_create(self, *args, **kwargs):
         return True
@@ -208,8 +224,12 @@ def _referidos_por_mensaje(lead, clientes, inventario):
     return asignados
 
 
-def repetir_lead(lead, inventario, ficha_por_omision=None, modo="on"):
-    """{id del mensaje del cliente: Respuesta} con lo que hace la v1 actual en cada turno."""
+def repetir_lead(lead, inventario, ficha_por_omision=None, modo="on", agente=None, al_turno=None):
+    """{id del mensaje del cliente: Respuesta} con lo que hace la v1 actual en cada turno.
+
+    agente: {"modelos": (principal, respaldo), "entorno": {"AGENTE_IA": …}} para repetir con el agente IA; el nombre del
+    CRM que ve es el del perfil de WhatsApp (los demás se cargaron después). al_turno(mensaje): antes de cada mensaje
+    del cliente."""
     memoria, tienda = Memoria(), InventarioGrabado(inventario)
     clientes = [m for m in lead["mensajes"] if m["rol"] == "cliente"]
     fichas = [secciones_de_ficha(m["texto"]) for m in lead["mensajes"] if m["rol"] == "bot"]
@@ -217,6 +237,7 @@ def repetir_lead(lead, inventario, ficha_por_omision=None, modo="on"):
     referidos = _referidos_por_mensaje(lead, clientes, inventario)
     numero = telefono(lead["lead"])
     perfil = lead.get("nombre_crm") if lead.get("fuente_nombre") == "whatsapp_profile" else None
+    nombre_crm = {"full_name": perfil, "full_name_source": "whatsapp_profile"} if perfil else None
     enviados, salida, derivaciones = [], {}, []
 
     def graph(payload):
@@ -234,22 +255,36 @@ def repetir_lead(lead, inventario, ficha_por_omision=None, modo="on"):
             raise sin_red
         nuevas = [fila for fila in json or [] if fila.get("message_key") not in guardados]
         guardados.update(fila.get("message_key") for fila in nuevas)
+        for fila in nuevas:
+            memoria.guardar_mensaje(fila.get("direction"), fila.get("content"))
         respuesta = mock.Mock(status_code=201)
         respuesta.raise_for_status.return_value = None
         respuesta.json.return_value = nuevas
         return respuesta
 
-    with mock.patch.dict(os.environ, {"CONVERSACION_IA": modo}), mock.patch.object(app, "OPENAI_API_KEY", "eval"), \
-            mock.patch.object(app, "get_conversation_memory_store", return_value=memoria), \
-            mock.patch.object(app, "get_inventory_store", return_value=tienda), \
-            mock.patch.object(app, "crm_bot_paused", return_value=False), \
-            mock.patch.object(app, "valid_meta_signature", return_value=True), \
-            mock.patch.object(app, "post_graph_message", graph), \
-            mock.patch.object(app, "post_openai_response", ia), \
-            mock.patch.object(app.requests, "post", side_effect=post), \
-            mock.patch.object(app.requests, "get", side_effect=sin_red):
+    entorno = {"CONVERSACION_IA": modo, "AGENTE_IA": "off"}
+    parches = []
+    if agente:
+        from agente import modelos as modelos_del_agente
+        entorno.update(agente.get("entorno") or {})
+        parches = [mock.patch.object(modelos_del_agente, "desde_entorno", return_value=tuple(agente["modelos"])),
+                   mock.patch.object(app, "agent_history", lambda memory, phone, limit=14: memory.historial(limit)),
+                   mock.patch.object(app, "crm_lead_name", lambda memory, phone: copy.deepcopy(nombre_crm))]
+    with contextlib.ExitStack() as pila:
+        for parche in [mock.patch.dict(os.environ, entorno), mock.patch.object(app, "OPENAI_API_KEY", "eval"),
+                       mock.patch.object(app, "get_conversation_memory_store", return_value=memoria),
+                       mock.patch.object(app, "get_inventory_store", return_value=tienda),
+                       mock.patch.object(app, "crm_bot_paused", return_value=False),
+                       mock.patch.object(app, "valid_meta_signature", return_value=True),
+                       mock.patch.object(app, "post_graph_message", graph),
+                       mock.patch.object(app, "post_openai_response", ia),
+                       mock.patch.object(app.requests, "post", side_effect=post),
+                       mock.patch.object(app.requests, "get", side_effect=sin_red)] + parches:
+            pila.enter_context(parche)
         cliente_http = app.app.test_client()
         for mensaje in clientes:
+            if al_turno:
+                al_turno(mensaje)
             # Algunas extracciones se guardaron resumidas (solo intención y datos): lo que falta va vacío.
             grabada = {k: v for k, v in (mensaje.get("extraccion") or {}).items() if k != "_uso_openai"}
             ia.observacion = {**SIN_OBSERVACION, **grabada}
@@ -289,13 +324,18 @@ def _mensaje_webhook(mensaje, numero, referral):
     return cuerpo
 
 
-def repetir(conversaciones, inventario, campana=None, modo="on"):
-    """{id del mensaje del cliente: Respuesta} para todos los leads (o los de una campaña)."""
+def repetir(conversaciones, inventario, campana=None, modo="on", agente=None, al_turno=None, al_terminar_lead=None):
+    """{id del mensaje del cliente: Respuesta} para todos los leads (o los de una campaña).
+
+    agente y al_turno: ver repetir_lead. al_terminar_lead(lead): después de cada lead; si devuelve True, se detiene
+    (el tope de gasto de eval/agente.py)."""
     fichas = [secciones_de_ficha(m["texto"]) for l in conversaciones["leads"] for m in l["mensajes"] if m["rol"] == "bot"]
     por_omision = next((f for f in reversed(fichas) if f), None)
     salida = {}
     for lead in conversaciones["leads"]:
         if campana and lead.get("campana") != campana:
             continue
-        salida.update(repetir_lead(lead, inventario, por_omision, modo))
+        salida.update(repetir_lead(lead, inventario, por_omision, modo, agente, al_turno))
+        if al_terminar_lead and al_terminar_lead(lead):
+            break
     return salida

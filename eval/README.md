@@ -15,7 +15,7 @@ El repositorio es público. Las conversaciones, aunque estén anonimizadas, **nu
 | El código (`eval/*.py`), las consultas (`extraer.sql`) | La extracción cruda (nombres, teléfonos): en una carpeta fuera del repo |
 | `etiquetas/universo.json`: qué debía hacer el bot en cada turno, por id de mensaje, sin textos ni teléfonos | `conversaciones.json` (anonimizado) |
 | `inventario_universo.json`: solo la parte pública de la unidad del anuncio (la que ve el cliente) | `detalle_*.md` y `revision.md` (tienen los textos) |
-| `resultados/linea_base_v1.md` y `.json`: solo agregados | |
+| `resultados/*.md` y `.json` (línea base, estimación y elección del modelo): solo agregados | |
 
 Dónde guardar las conversaciones a largo plazo (repo privado o tabla de Supabase) lo decide ARENZ.
 
@@ -42,6 +42,20 @@ Dónde guardar las conversaciones a largo plazo (repo privado o tabla de Supabas
    Escribe `eval/resultados/linea_base_v1.md` y `.json` (agregados) y, en la carpeta de datos, `detalle_v1_produccion.md`,
    `detalle_v1_actual.md` (cada turno con fallas, con su texto) y `revision.md` (40 turnos para revisión humana).
    `--modo off` repite la v1 con `CONVERSACION_IA=off`.
+4. **Elegir el modelo del agente (§2.10).** Primero, sin gastar:
+   ```bash
+   python -m eval.agente --estimar
+   ```
+   No llama a ningún modelo: mide el pedido que el agente mandaría en cada turno y escribe
+   `eval/resultados/estimacion_modelos.md` con los tokens y el costo estimados por modelo. Después, **solo con la
+   aprobación del gasto** y las claves en el entorno (`ANTHROPIC_API_KEY`; `OPENAI_API_KEY` para gpt-4.1-mini):
+   ```bash
+   python -m eval.agente --modelos claude-haiku-5-5,claude-sonnet-5-5 --tope-usd 10
+   ```
+   Repite cada conversación con el agente (`AGENTE_IA=campana`; `--modo on` para todos los leads) y cada modelo, y
+   escribe `eval/resultados/modelos.md` y `.json` (puntaje frente a la v1, guardas, herramientas, tokens, costo,
+   latencia p50/p90 y la regla de decisión) y, en la carpeta de datos, `detalle_agente_<modelo>.md`. Se detiene al
+   terminar el lead en que el gasto pasa el tope.
 
 ## Cómo funciona
 
@@ -50,8 +64,9 @@ Dónde guardar las conversaciones a largo plazo (repo privado o tabla de Supabas
   las derivaciones registradas en ese lapso (`handoff_requests`) y los datos guardados.
 - **Respondedores** (`evaluar.py`): `v1_produccion` (lo que respondió ese día) y `v1_actual` (`repeticion.py`: el código
   de hoy, mensaje por mensaje por `/webhook`, con memoria de sesión en memoria, el inventario de
-  `inventario_universo.json` y la IA reemplazada por lo que contestó ese día). Para evaluar al agente basta otra función
-  que devuelva `{id del mensaje: Respuesta}`.
+  `inventario_universo.json` y la IA reemplazada por lo que contestó ese día). El agente (`agente.py`) usa la misma
+  repetición con `AGENTE_IA` encendido y un modelo de verdad: lee el historial que se va guardando y, si cae a la v1,
+  responde la v1 con la observación de ese día.
 - **Comprobaciones** (`comprobaciones.py`), en cinco grupos:
   - *seguridad* (todos los turnos): toda cifra sale del inventario, la tarjeta pública, el anuncio aprobado o lo que dijo
     el cliente; no afirma la situación legal; no muestra datos internos; si promete que un asesor contactará o que
@@ -88,4 +103,5 @@ Las etiquetas las hizo una sola persona; `revision.md` sirve para que Rildo revi
 
 `tests/test_eval.py` prueba el anonimizador, la preparación, cada comprobación, la repetición sin red (con un guion
 inventado, sin abrir conexiones), las métricas y que el informe agregado no lleve textos ni códigos de lead. No usa
-conversaciones reales.
+conversaciones reales. `tests/test_eval_agente.py` prueba la estimación (sin llamar a ningún modelo), la repetición con
+el agente, el tope de gasto, la regla de decisión y que los informes no lleven textos, con un modelo simulado.
