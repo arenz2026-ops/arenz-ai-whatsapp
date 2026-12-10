@@ -517,7 +517,7 @@ def run_qualification_task():
         return jsonify({"status": "no_openai"}), 503
     import qualification_auto
     try:
-        model = os.getenv("QUALIFICATION_MODEL") or OPENAI_MODEL
+        model = [os.getenv("QUALIFICATION_MODEL") or "gpt-4.1", OPENAI_MODEL]
         results = qualification_auto.run(qualification_auto.Store(memory), OPENAI_API_KEY, model, canonical_district)
     except requests.RequestException as error:
         logger.warning("Qualification task failed: category=%s", type(error).__name__)
