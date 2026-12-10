@@ -64,9 +64,9 @@ def commit_consistent_turn(..., raw_inbound=None, handoff=HANDOFF_FROM_RULES, ha
 (`test_una_visita_aceptada_con_el_dia_se_registra`). Con la 108, la prueba pasa. Unittest cuenta eso como error
 ("unexpected success"), así que, al integrar, la prueba pasa a ser una prueba normal.
 
-**Estado: preparado y probado, sin publicar.** La integración son solo commits de merge: no reescribe nada. Agrega la
-108 a la rama de la 107 y a las 10 ramas de la cadena, y propaga la resolución rama por rama. Resultados de la batería
-(9 combinaciones, todas pasan):
+**Estado: integrado el 10/12.** La integración son solo commits de merge: no reescribe nada. Agrega la 108 a la rama
+de la 107 y a las 10 ramas de la cadena (PRs 107, 109, 110, 112, 113, 114, 116, 117, 118, 119 y 120), y propaga la
+resolución rama por rama. Resultados de la batería (9 combinaciones, todas pasan):
 
 | Rama integrada | Pruebas por combinación |
 |---|---:|
@@ -78,13 +78,9 @@ def commit_consistent_turn(..., raw_inbound=None, handoff=HANDOFF_FROM_RULES, ha
 | 120 (cabeza de la cadena) | 1096 |
 | `main` + todas las PRs de §1 en ese orden | 1126 |
 
-Hay dos caminos:
-
-- **(a) Recomendado: integrar ya.** Empujo esos merges a las ramas de las PRs 107, 109, 110, 112, 113, 114, 116, 117,
-  118, 119 y 120. Hasta que entre la 108, las PRs 107 y 109 muestran también sus cambios en "Files changed". Al mergear
-  la 108 primero, como en §1, esos cambios desaparecen de esas PRs y todo lo demás entra sin choques.
-- **(b) La cadena primero y la 108 al final.** Sirve si prefieres revisar la cadena sin la 108. Cuando la cadena esté en
-  `main`, hago merge de `main` en la 108 con la misma resolución.
+**Por eso la 108 va primero.** Hasta que entre, las PRs 107 y 109 muestran también sus cambios en "Files changed",
+porque su base es `main`. Al mergear la 108, esos cambios desaparecen de esas PRs y todo lo demás entra sin choques.
+En las PRs 113, 117 y 118, "Files changed" muestra además la resolución del choque en `app.py`.
 
 ## 3. Lo que ya está en producción (lectura del 10/12)
 
