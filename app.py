@@ -1939,7 +1939,13 @@ AD_FACT_TOPICS = (
     (r"balc[oó]n|terraza|\bsala\b", r"balc[oó]n"),
     (r"lavander|\bgas\b", r"lavander|\bgas\b"),
     (r"[aá]reas?\s+(?:verdes|comunes)|juegos|ni[nñ]os|parrilla|\bbbq\b|condominio|segur|vigilan",
-     r"[aá]reas verdes|juegos|parrilla|vigilancia|condominio"),
+     r"[aá]reas verdes|juegos|parrilla|vigilancia|condominio|patio para ni[nñ]os"),
+    # 10/12: datos verificados en visita (Jr. Universo 305): luz, ventilación, tragaluz, vista y baños.
+    (r"\bluz\b|ilumin|ventil|tragaluz|claro|oscur|\bsol\b|\bventanas?\b",
+     r"ilumin|ventil|tragaluz"),
+    (r"\bvista\b|\bda a\b|\bdan a\b|qu[eé] se ve|edificios? (?:al )?(?:lado|frente|contiguos?)|\bvecinos?\b",
+     r"^vista\b|\bvista (?:interna|interior|externa|exterior|a la calle|al parque)|edificios contiguos"),
+    (r"\bba[nñ]os?\b", r"\bba[nñ]os?\b"),
     (r"cerca|alrededor|\bzona\b|avenida|centro comercial|colegio|real plaza", r"\bcerca de\b"),
     (r"remodel|estado|reparaci|arreglo|entrar a vivir|mudar", r"remodelad|listo para"),
 )
@@ -1954,6 +1960,8 @@ VERIFIED_ATTRIBUTE_LINES = {
     "estado": r"remodelad|listo para",
     "dormitorios": r"dormitorio",
     "banos": r"\bba[nñ]os?\b",
+    "iluminacion": r"ilumin|ventil|tragaluz",
+    "patio_ninos": r"patio para ni[nñ]os",
 }
 
 
