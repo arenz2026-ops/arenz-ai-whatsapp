@@ -1038,6 +1038,8 @@ def with_explicit_operation(observation, text):
     usd = bool(re.search(r"\b(?:d[oó]lares?|usd)\b|\$", normalized))
     pen = bool(re.search(r"\b(?:soles|sol|pen)\b|s/", normalized))
     currency = "USD" if usd and not pen else "PEN" if pen and not usd else None
+    if not states_own_currency(text or ""):
+        currency = None
     if not operation and not currency:
         return observation
     result = dict(observation) if isinstance(observation, dict) else {"intent": "change_criteria", "handoff": False}
@@ -3670,6 +3672,25 @@ def arrives_from_ad(text):
     return bool(AD_ARRIVAL_PATTERN.search(text or ""))
 
 
+CURRENCY_IN_TEXT = re.compile(r"\b(?:soles?|d[oó]lares?|usd|pen)\b|s/|\$", re.IGNORECASE)
+# "¿Tu precio es en soles o me equivoco?" pregunta por la moneda de nuestros precios: no dice la del cliente.
+ABOUT_LISTED_PRICE = re.compile(r"\b(?:precios?|signo|moneda|cuesta\w*|valen?|cotiz\w*|publicad\w*)\b", re.IGNORECASE)
+OWN_MONEY = re.compile(r"\b(?:mis?|tengo|tenemos|cuento|contamos|dispongo|manejo|manejamos|ahorr\w*|presupuesto)\b",
+                       re.IGNORECASE)
+
+
+def states_own_currency(text):
+    """El cliente dice en qué moneda está su dinero ("mi presupuesto es en dólares", "en dólares"), no pregunta por la
+    de nuestros precios. 10/12: a un presupuesto de 300 mil dólares, "Por lo que veo tu precio es en soles o me
+    equivoco" lo pasó a S/ 300,000; el bot buscó en soles, no respondió la pregunta y repitió el mensaje."""
+    if not CURRENCY_IN_TEXT.search(text):
+        return False
+    # Con un monto ("¿hay algo hasta 300 mil dólares?") la moneda es la de ese monto, como hasta ahora.
+    if AMOUNT_IN_TEXT.search(NOT_MONEY.sub(" ", text)) or OWN_MONEY.search(text):
+        return True
+    return not (ABOUT_LISTED_PRICE.search(text) or "?" in text)
+
+
 def fields_said(text, previous, opens_search):
     """Qué datos de calificación dijo de verdad el cliente en este mensaje (o respondió a la pregunta del bot)."""
     text = text or ""
@@ -3679,7 +3700,7 @@ def fields_said(text, previous, opens_search):
     said = set()
     if AMOUNT_IN_TEXT.search(text if asked_budget else NOT_MONEY.sub(" ", text)):
         said.add("budget_max")
-    if "budget_max" in said or asked_budget or re.search(r"\b(?:soles?|d[oó]lares?|usd|pen)\b|s/|\$", text, re.IGNORECASE):
+    if "budget_max" in said or asked_budget or states_own_currency(text):
         said.add("currency")
     if PAYMENT_IN_TEXT.search(text) or PAYMENT_QUESTION in asked:
         said.update(("payment_method", "credit_status"))
