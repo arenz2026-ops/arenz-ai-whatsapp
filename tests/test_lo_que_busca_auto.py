@@ -268,3 +268,9 @@ class TarjetaTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_instrucciones_desde_n_dormitorios_y_anuncio():
+    import qualification_auto as qa
+    assert "Desde N dormitorios" in qa.INSTRUCTIONS
+    assert "no son lo que pide" in qa.INSTRUCTIONS
