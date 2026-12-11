@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="crm-version" content="2026-12-10b">
+<meta name="crm-version" content="2026-12-11a">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#0B1F3A">
@@ -1921,6 +1921,11 @@ function qualScore(q){
                 ["Cuándo", has("cuando","purchase_timeline") || has("cuando","notes")]];
   return { n: done.filter(x => x[1]).length, missing: done.filter(x => !x[1]).map(x => x[0]) };
 }
+/* Datos corregidos por el asesor: tienen prioridad; ni el bot ni la regeneración automática los cambian. */
+function advTag(m){
+  const ks = (m && typeof m === "object") ? Object.keys(m).filter(x => m[x] && m[x].by === "asesor") : [];
+  return ks.length ? `<span class="adv" title="Corregido por el asesor (${esc(ks.join(", "))}): el bot no lo cambia">Asesor</span>` : "";
+}
 function qualHTML(d){
   const Q = qualData(d), ask = t => `<span class="ask">Por preguntar${t ? ": " + t : ""}</span>`;
   const cap = t => t ? String(t).charAt(0).toUpperCase() + String(t).slice(1) : "";
@@ -1947,7 +1952,7 @@ function qualHTML(d){
     cuando: () => (Q.cuando.purchase_timeline ? `<span class="val">${esc(Q.cuando.purchase_timeline)}</span>` : (Q.cuando.notes ? "" : ask("plazo"))) + (Q.cuando.notes ? `<span class="nt">${esc(Q.cuando.notes)}</span>` : ""),
   };
   return `<div class="q5">${Q_GROUPS.map(([k, label]) => `<div class="qrow" data-q="${k}">
-      <div class="qk">${label}</div>
+      <div class="qk">${label}${advTag(Q.adv[k])}</div>
       <div class="qv">${rows[k]()}</div></div>`).join("")}
       ${Q.conflicts.length ? `<div class="qconf"><b>Para revisar:</b> ${Q.conflicts.map(c => `${esc({intent:"Operación",district:"Distrito",bedrooms:"Dormitorios",budget:"Presupuesto"}[c.field] || c.field)}: registro anterior «${esc(c.column)}» y filtro «${esc(c.json || "—")}»`).join(" · ")}</div>` : ""}</div>
     <datalist id="bankList">${["BCP","BBVA","Interbank","Scotiabank","BanBif","Banco de la Nación","Fovipol","Caja Huancayo","Mivivienda"].map(b => `<option value="${b}">`).join("")}</datalist>
