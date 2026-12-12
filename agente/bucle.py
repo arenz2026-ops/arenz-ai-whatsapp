@@ -330,7 +330,8 @@ def _intento(turno, adaptador, inventario, estado, texto, base, historial, mensa
 
 
 def atender(modelo, inventario, estado, texto, filas=None, lead_crm=None, referido=None, modelo_de_respaldo=None,
-            nombre_valido=None, fichas=None, reloj=time.monotonic, limite=LIMITE_SEGUNDOS, buscador=None, foco=None):
+            nombre_valido=None, fichas=None, reloj=time.monotonic, limite=LIMITE_SEGUNDOS, buscador=None, foco=None,
+            ahora=None):
     """Un turno del agente.
 
     modelo, modelo_de_respaldo: adaptadores de agente/modelos.py (o cualquier objeto con responder()); None si falta
@@ -339,7 +340,8 @@ def atender(modelo, inventario, estado, texto, filas=None, lead_crm=None, referi
     (full_name y full_name_source). referido: el referral de Meta (headline, body). nombre_valido: validación adicional
     del nombre (app.bare_name). fichas: agente.ficha.Fichas con su almacén, para reutilizar la ficha guardada.
     buscador: agente.busqueda.Buscador (AGENTE_IA=on): ofrece buscar_inventario y mostrar_opciones. foco: la unidad
-    del anuncio por el que escribe un lead sin campaña, si el agente aún no tiene una unidad en foco.
+    del anuncio por el que escribe un lead sin campaña, si el agente aún no tiene una unidad en foco. ahora: cuándo llegó
+    el mensaje (la sombra lo atiende después); con eso se sabe si un adjunto del historial es de recién o de hace días.
     """
     turno = _Turno(reloj, limite)
     texto = (texto or "").strip()
@@ -353,10 +355,12 @@ def atender(modelo, inventario, estado, texto, filas=None, lead_crm=None, referi
         return _no_contactar(turno, inventario, estado, texto, base, fichas or Fichas(inventario))
     if foco and not base.get("unidad_en_foco"):
         base["unidad_en_foco"] = foco
-    historial = memorias.historial(filas)
+    historial = memorias.historial(filas, ahora=ahora)
     if historial and historial[-1]["rol"] == "cliente" and historial[-1]["texto"] == texto:
         historial = historial[:-1]   # el webhook ya guardó el mensaje entrante
-    mensajes_cliente = [texto] + [t["texto"] for t in reversed(historial) if t["rol"] == "cliente"]
+    # Un aviso de adjunto no es algo que el cliente escribió: no sirve de cita.
+    mensajes_cliente = [texto] + [t["texto"] for t in reversed(historial)
+                                  if t["rol"] == "cliente" and not t.get("aviso")]
     fichas = fichas or Fichas(inventario)
     respaldo = None
     for adaptador in modelos:

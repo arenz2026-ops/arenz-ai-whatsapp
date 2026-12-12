@@ -5715,15 +5715,19 @@ def agent_campaign_turn(memory, sender, previous, text, raw_text, referral, stor
         return None, {**trace, "origen": "v1", "motivo": "adaptacion"}, observation
 
 
-def enqueue_agent_shadow(memory, message_id, sender, raw_text, previous, referral, plan):
+def enqueue_agent_shadow(memory, message_id, sender, raw_text, previous, referral, plan, advisor_checkin=False):
     """Deja una copia del turno para el agente en sombra (agente/sombra.py): el mensaje del cliente, la sesión antes
-    del turno y lo que respondió la v1. Va después del envío y nunca frena ni rompe la respuesta de la v1."""
+    del turno y lo que respondió la v1. Va después del envío y nunca frena ni rompe la respuesta de la v1.
+
+    advisor_checkin: el saludo de un número de asesor. La v1 le responde el "✅ Listo" y no lo atiende como cliente,
+    pero quien prueba el agente desde ese número espera ver su "hola" en la comparación: se encola igual, marcado."""
     if not memory or not agente_en_sombra():
         return False
     try:
         from agente import sombra
-        return sombra.Store(memory).encolar(message_id, sender, sombra.foto_del_turno(previous, raw_text, referral),
-                                            sombra.respuesta_v1(plan))
+        return sombra.Store(memory).encolar(
+            message_id, sender, sombra.foto_del_turno(previous, raw_text, referral, saludo_de_asesor=advisor_checkin),
+            sombra.respuesta_v1(plan))
     except Exception as error:  # noqa: BLE001 — la sombra nunca afecta al cliente
         logger.warning("Agent shadow enqueue failed: category=%s", type(error).__name__)
         return False
@@ -5933,6 +5937,10 @@ def receive_webhook():
                     except requests.RequestException:
                         logger.warning("Advisor check-in delivery state not saved")
                 logger.info("Advisor check-in: 24h window open")
+                # Con AGENTE_IA=sombra el saludo también entra a la comparación (el 12/12 un "hola" de prueba desde
+                # un número de asesor no apareció en agente_sombra).
+                enqueue_agent_shadow(memory, message_id, sender, text, None, message.get("referral"),
+                                     {"stored": ADVISOR_CHECKIN_REPLY}, advisor_checkin=True)
                 processed += 1
                 continue
             if memory and crm_bot_paused(memory, sender):
