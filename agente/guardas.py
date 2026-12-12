@@ -474,8 +474,12 @@ def g4_datos_internos(revision):
         fallos.append(Fallo("G4", "tu respuesta tiene un número de teléfono: nunca des teléfonos"))
     if CORREO.search(mensaje):
         fallos.append(Fallo("G4", "tu respuesta tiene un correo: nunca des correos"))
-    if DNI.search(mensaje):
-        fallos.append(Fallo("G4", "no menciones ni pidas el DNI ni documentos de identidad"))
+    # El DNI solo se pide para gestionar una visita ya registrada con hora preliminar (decisión de ARENZ, 12/12).
+    foco = (revision.memoria or {}).get("unidad_en_foco")
+    con_visita = bool(foco) and foco in ((revision.memoria or {}).get("visitas_con_hora") or {})
+    if DNI.search(mensaje) and not con_visita:
+        fallos.append(Fallo("G4", "no menciones ni pidas el DNI ni documentos de identidad: solo se pide el DNI para "
+                                  "gestionar una visita ya registrada con su hora preliminar"))
     if CUENTA.search(mensaje):
         fallos.append(Fallo("G4", "no hables de cuentas, depósitos ni pagos por transferencia: eso lo ve un asesor"))
     comercial = COMERCIAL.search(mensaje)
