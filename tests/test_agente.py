@@ -539,6 +539,46 @@ class MemoriaTest(unittest.TestCase):
         self.assertEqual(turnos[-1], {"rol": "bot", "texto": "b19"})
         self.assertEqual(turnos[0], {"rol": "cliente", "texto": "c8"})
 
+    def test_historial_un_adjunto_es_un_aviso_con_su_antiguedad(self):
+        ahora = "2026-12-12T22:15:52+00:00"
+        filas = [{"direction": "outbound", "content": "¿Quieres más fotos?", "created_at": "2026-11-28T21:39:42+00:00"},
+                 {"direction": "inbound", "content": "[El cliente envió un audio]", "created_at": "2026-12-01T00:22:55Z"},
+                 {"direction": "outbound", "content": "[El cliente envió una imagen]", "created_at": "2026-12-01T00:22:57Z"},
+                 {"direction": "inbound", "content": "ya te lo escribo", "created_at": "2026-12-12T20:00:00+00:00"}]
+        turnos = memoria.historial(filas, ahora=ahora)
+        self.assertEqual(turnos[1], {"rol": "cliente", "aviso": True, "texto":
+                                     "[Aviso del sistema: el cliente envió un audio hace 11 días. No es parte de su "
+                                     "mensaje de ahora, que es de texto.]"})
+        # Solo lo que envió el cliente es un aviso: el bot puede citar esa frase.
+        self.assertEqual(turnos[2], {"rol": "bot", "texto": "[El cliente envió una imagen]"})
+        self.assertEqual(turnos[3], {"rol": "cliente", "texto": "ya te lo escribo"})
+        # Sin fecha (un historial antiguo): sigue siendo un aviso, sin antigüedad.
+        sin_fecha = memoria.historial([{"direction": "inbound", "content": "[El cliente envió un sticker]"}], ahora=ahora)
+        self.assertEqual(sin_fecha, [{"rol": "cliente", "aviso": True, "texto":
+                                      "[Aviso del sistema: el cliente envió un sticker en un mensaje anterior. No es "
+                                      "parte de su mensaje de ahora, que es de texto.]"}])
+
+    def test_historial_un_adjunto_viejo_al_final_no_se_pega_al_mensaje_de_ahora(self):
+        """El 12/12 la sombra respondió "no puedo abrir imágenes" a un texto: lo último del historial era una imagen
+        del 30/11, sin respuesta."""
+        ahora = "2026-12-12T22:15:52+00:00"
+        bot = {"direction": "outbound", "content": "¿Me lo escribes, por favor?", "created_at": "2026-12-01T00:22:57Z"}
+        imagen = {"direction": "inbound", "content": "[El cliente envió una imagen]"}
+        vieja = {**imagen, "created_at": "2026-12-01T00:23:15.192079+00:00"}
+        self.assertEqual(memoria.historial([bot, vieja], ahora=ahora),
+                         [{"rol": "bot", "texto": "¿Me lo escribes, por favor?"}])
+        self.assertEqual(memoria.historial([bot, vieja, vieja], ahora=ahora),
+                         [{"rol": "bot", "texto": "¿Me lo escribes, por favor?"}])
+        # La que acaba de enviar sí acompaña a su mensaje.
+        reciente = memoria.historial([bot, {**imagen, "created_at": "2026-12-12T22:15:20+00:00"}], ahora=ahora)
+        self.assertEqual(reciente[-1], {"rol": "cliente", "aviso": True, "texto":
+                                        "[Aviso del sistema: el cliente acaba de enviar una imagen, que no se puede "
+                                        "abrir ni leer por aquí.]"})
+        # Sin fecha no se sabe: se queda, dicha como algo anterior.
+        self.assertIn("en un mensaje anterior", memoria.historial([bot, imagen], ahora=ahora)[-1]["texto"])
+        # Sin `ahora`, cuenta este instante (AGENTE_IA=campana u on).
+        self.assertEqual(len(memoria.historial([bot, vieja])), 1)
+
     def test_a_estado_v1(self):
         estado = {"recent_turns": [{"direction": "user", "content": str(i)} for i in range(4)], "otro": 1}
         m = memoria.cargar({"campaign": {"ref": REF, "step": "name"}})

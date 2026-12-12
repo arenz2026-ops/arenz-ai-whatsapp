@@ -92,6 +92,10 @@ revoke all on function public.agente_sombra_listos() from public, anon, authenti
 -- El bot toma trabajo. Cada turno va con lo que necesita el agente: la memoria de la sombra, el nombre del CRM y los 14
 -- mensajes anteriores al del cliente (con las respuestas de la v1 y de los asesores); y, para el juez, lo que respondió
 -- la v1.
+-- Cada mensaje del historial va con su created_at y el turno con su recibido_at: el agente sabe si un "[El cliente
+-- envió una imagen]" es de recién o de hace días (el 12/12 respondió "no puedo abrir imágenes" a un texto, por una
+-- imagen del 30/11). Un turno cuyo mensaje no está en conversation_messages (el saludo de un asesor) toma el
+-- historial anterior a su recibido_at.
 create or replace function public.agente_sombra_tomar(p_limite int default 4)
 returns json language plpgsql security definer set search_path = '' as $$
 declare v json;
@@ -108,19 +112,21 @@ begin
   select coalesce(json_agg(json_build_object(
            'message_id', t.message_id,
            'phone', t.phone,
+           'recibido_at', t.recibido_at,
            'entrada', t.entrada,
            'v1', t.v1,
            'memoria', (select m.memoria from public.agente_sombra_memoria m where m.phone = t.phone),
            'lead', (select json_build_object('full_name', l.full_name, 'full_name_source', l.full_name_source)
                       from public.crm_leads l where l.phone = t.phone),
            'historial', coalesce((
-              select json_agg(json_build_object('direction', h.direction, 'content', h.content)
+              select json_agg(json_build_object('direction', h.direction, 'content', h.content,
+                                                'created_at', h.created_at)
                               order by h.created_at, (h.direction = 'outbound'))
                 from (select m.direction, m.content, m.created_at
                         from public.conversation_messages m
                        where m.phone = t.phone
-                         and m.created_at < (select c.created_at from public.conversation_messages c
-                                              where c.message_key = 'in:' || t.message_id)
+                         and m.created_at < coalesce((select c.created_at from public.conversation_messages c
+                                                       where c.message_key = 'in:' || t.message_id), t.recibido_at)
                        order by m.created_at desc, (m.direction = 'outbound') desc
                        limit 14) h), '[]'::json))
          order by t.recibido_at), '[]'::json)
@@ -197,7 +203,8 @@ select s.message_id,
        s.resultado->'juez'->>'veredicto' as juez,
        s.resultado->'juez'->>'motivo' as juez_motivo,
        s.revision, s.revision_nota,
-       s.ultimo_error, s.intentos
+       s.ultimo_error, s.intentos,
+       coalesce((s.entrada->>'saludo_de_asesor')::boolean, false) as saludo_de_asesor
   from public.agente_sombra s
  order by s.recibido_at desc;
 revoke all on public.agente_sombra_lado_a_lado from anon, authenticated;

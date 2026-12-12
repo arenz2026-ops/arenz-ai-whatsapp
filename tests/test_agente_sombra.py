@@ -135,6 +135,45 @@ class WebhookTest(unittest.TestCase):
         self.assertEqual(copia["p_v1"], {"texto": guardado, "fotos": 0})
         json.dumps(copia)
 
+    def saludo(self, modo, telefono="51900000777", texto="hola"):
+        """Un saludo por /webhook desde un número de asesor (o no): (respuesta, envíos, turnos encolados)."""
+        memoria = mock.Mock()
+        memoria.claim_work.return_value = ("claimed", "token")
+        memoria.load_session.return_value = None
+        cuerpo = json.dumps({"object": "whatsapp_business_account", "entry": [{"changes": [{"value": {"messages": [
+            {"id": "wamid-saludo", "from": telefono, "type": "text", "text": {"body": texto}}]}}]}]}).encode()
+        firma = "sha256=" + hmac.new(b"secreto", cuerpo, hashlib.sha256).hexdigest()
+        with mock.patch.dict(os.environ, {"ADVISOR_PHONE": "51900000777", "AGENTE_IA": modo}), \
+                mock.patch.object(app, "APP_SECRET", "secreto"), \
+                mock.patch.object(app, "get_conversation_memory_store", return_value=memoria), \
+                mock.patch.object(app, "send_whatsapp_message") as envio:
+            respuesta = app.app.test_client().post("/webhook", data=cuerpo, headers={
+                "Content-Type": "application/json", "X-Hub-Signature-256": firma})
+        encolados = [c.args[1] for c in memoria.rpc.call_args_list if c.args[0] == "agente_sombra_encolar"]
+        return respuesta, envio, encolados
+
+    def test_el_saludo_de_un_asesor_tambien_queda_en_la_comparacion(self):
+        """El 12/12 un "hola" de prueba desde un número de asesor recibió el "✅ Listo" y no apareció en agente_sombra."""
+        respuesta, envio, encolados = self.saludo("sombra")
+        self.assertEqual(respuesta.get_json(), {"status": "received", "processed": 1})
+        envio.assert_called_once_with("51900000777", app.ADVISOR_CHECKIN_REPLY)    # el asesor recibe lo mismo
+        self.assertEqual(encolados, [{
+            "p_message_id": "wamid-saludo", "p_phone": "51900000777",
+            "p_entrada": {"texto": "hola", "estado": {}, "referido": None, "saludo_de_asesor": True},
+            "p_v1": {"texto": app.ADVISOR_CHECKIN_REPLY, "fotos": 0}}])
+
+    def test_el_saludo_de_un_asesor_sin_sombra_no_encola(self):
+        for modo in ("off", "campana", "on"):
+            with self.subTest(modo=modo):
+                respuesta, envio, encolados = self.saludo(modo)
+                self.assertEqual(respuesta.get_json(), {"status": "received", "processed": 1})
+                envio.assert_called_once_with("51900000777", app.ADVISOR_CHECKIN_REPLY)
+                self.assertEqual(encolados, [])
+
+    def test_un_turno_normal_no_lleva_la_marca_de_saludo_de_asesor(self):
+        _, _, encolados, _, _ = self.turno("sombra")
+        self.assertNotIn("saludo_de_asesor", encolados[0]["p_entrada"])
+
     def test_si_la_cola_falla_el_cliente_igual_recibe_su_respuesta(self):
         with self.assertLogs("arenz", level="WARNING") as registro:
             respuesta, graph, encolados, _, _ = self.turno("sombra", rpc_falla=True)
@@ -224,6 +263,27 @@ class ColaTest(unittest.TestCase):
         self.assertGreater(resultado["costo"], 0)
         self.assertEqual(guardado["memoria"]["dicho"], ["estacionamiento"])
         json.dumps(guardado)
+
+    def test_un_adjunto_viejo_del_historial_no_llega_pegado_al_texto(self):
+        """El 12/12: "Nueva informacion" y la sombra respondió que no podía abrir imágenes, por una imagen del 30/11.
+        La antigüedad se mide contra recibido_at, no contra el momento en que corre la vuelta."""
+        historial = FILAS + [{"direction": "inbound", "content": "[El cliente envió una imagen]",
+                              "created_at": "2026-12-01T00:23:15.192079+00:00"}]
+        modelo = ModeloFalso([responder("¡Claro! 😊 Cuéntame, ¿qué información nueva tienes?")])
+        turno = fila(texto="Nueva informacion", historial=historial)
+        turno["recibido_at"] = "2026-12-12T22:15:52.821201+00:00"
+        store = StoreFalso(turno)
+        with SinRed():
+            self.assertEqual(sombra.procesar(store, Inventario(), (modelo, None)), [("m1", "agente")])
+        self.assertFalse(any("imagen" in m["texto"] for m in modelo.recibido[0]))
+        self.assertTrue(modelo.recibido[0][-1]["texto"].endswith("[Mensaje del cliente]\nNueva informacion"))
+        # La misma imagen, recién enviada cuando llegó el mensaje: sí acompaña al texto, aunque la vuelta corra después.
+        modelo = ModeloFalso([responder("Por aquí no puedo abrir imágenes 🙏 ¿Me lo cuentas en un mensaje?")])
+        turno = fila(texto="Nueva informacion", historial=historial)
+        turno["recibido_at"] = "2026-12-01T00:23:40+00:00"
+        with SinRed():
+            sombra.procesar(StoreFalso(turno), Inventario(), (modelo, None))
+        self.assertIn("acaba de enviar una imagen", modelo.recibido[0][-1]["texto"])
 
     def test_la_sombra_nunca_envia_ni_ejecuta_las_escrituras(self):
         modelo = ModeloFalso([llamada("guardar_dato_del_lead", campo="nombre", valor="Ana", cita="soy Ana"),
@@ -361,6 +421,12 @@ class StoreTest(unittest.TestCase):
         self.assertIn("/tareas/agente-sombra", texto)
         for tabla in ("agente_sombra", "agente_sombra_memoria"):
             self.assertIn(f"alter table public.{tabla} enable row level security", texto)
+        # Las fechas con las que el agente distingue un adjunto de recién de uno de hace días, y el historial de un
+        # turno cuyo mensaje no está en conversation_messages (el saludo de un asesor).
+        self.assertIn("'recibido_at', t.recibido_at,", texto)
+        self.assertIn("'created_at', h.created_at)", texto)
+        self.assertIn("where c.message_key = 'in:' || t.message_id), t.recibido_at)", texto)
+        self.assertIn("as saludo_de_asesor", texto)
         for vista in ("agente_sombra_lado_a_lado", "agente_sombra_diario"):
             self.assertIn(f"create view public.{vista} with (security_invoker = true)", texto)
             self.assertIn(f"revoke all on public.{vista} from anon, authenticated", texto)

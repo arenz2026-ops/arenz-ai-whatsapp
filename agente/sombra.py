@@ -39,16 +39,22 @@ CAMPOS_DEL_REFERIDO = ("headline", "body", "source_id", "source_type", "source_u
 _FICHAS = {}
 
 
-def foto_del_turno(previous, texto, referido=None):
+def foto_del_turno(previous, texto, referido=None, saludo_de_asesor=False):
     """Lo que la sombra necesita para repetir el turno más tarde: el estado de la sesión antes del turno (sin las
-    búsquedas de la v1), lo que escribió el cliente y el anuncio del que vino."""
+    búsquedas de la v1), lo que escribió el cliente y el anuncio del que vino.
+
+    saludo_de_asesor: el mensaje es el saludo de un número de asesor (app.is_advisor_checkin), que la v1 no atiende
+    como cliente; queda marcado para poder filtrarlo en la revisión."""
     estado = previous.get("state") if isinstance(previous, dict) else None
     estado = {k: copy.deepcopy(v) for k, v in estado.items() if k not in CLAVES_PESADAS} if isinstance(estado, dict) else {}
     estado.pop("agente", None)
     anuncio = None
     if isinstance(referido, dict):
         anuncio = {k: referido[k] for k in CAMPOS_DEL_REFERIDO if isinstance(referido.get(k), str) and referido[k]}
-    return {"texto": texto or "", "estado": estado, "referido": anuncio or None}
+    foto = {"texto": texto or "", "estado": estado, "referido": anuncio or None}
+    if saludo_de_asesor:
+        foto["saludo_de_asesor"] = True
+    return foto
 
 
 def respuesta_v1(plan):
@@ -120,9 +126,11 @@ def turno(fila, inventario, principal, respaldo=None, nombre_valido=None, fichas
         estado["agente"] = copy.deepcopy(fila["memoria"])
     lead = fila.get("lead") if isinstance(fila.get("lead"), dict) else None
     historial = fila.get("historial") if isinstance(fila.get("historial"), list) else []
+    # recibido_at: el turno se atiende después (hasta 2 días, con los reintentos); la antigüedad de un adjunto del
+    # historial se mide contra el momento en que llegó el mensaje.
     return bucle.atender(principal, inventario, estado, entrada.get("texto") or "", filas=historial, lead_crm=lead,
                          referido=entrada.get("referido"), modelo_de_respaldo=respaldo, nombre_valido=nombre_valido,
-                         fichas=fichas or Fichas(inventario, _FICHAS), **opciones)
+                         fichas=fichas or Fichas(inventario, _FICHAS), ahora=fila.get("recibido_at"), **opciones)
 
 
 def calificacion(juez, fila, propuesta):

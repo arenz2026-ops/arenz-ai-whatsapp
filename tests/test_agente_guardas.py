@@ -365,6 +365,11 @@ class InstruccionesTest(unittest.TestCase):
                         "270,000", "381,200", "Banco Ficticio", "clave 1234"):
             self.assertNotIn(interno, instrucciones.INSTRUCCIONES)
 
+    def test_los_adjuntos_del_historial_no_son_el_mensaje_del_turno(self):
+        for texto in (instrucciones.INSTRUCCIONES, instrucciones.INSTRUCCIONES_CON_BUSQUEDA):
+            self.assertIn("el mensaje del cliente de este turno siempre es texto", texto)
+            self.assertIn("[Aviso del sistema: el cliente envió una imagen…]", texto)
+
     def test_los_ejemplos_pasan_las_reglas_de_forma(self):
         for linea in instrucciones.INSTRUCCIONES.split("Ejemplos (datos inventados)")[1].splitlines():
             if linea.startswith("Tú: "):
@@ -467,6 +472,40 @@ class BucleTest(unittest.TestCase):
         self.assertEqual(r.estado["campaign"], {"ref": REF, "step": "fit"})
         self.assertEqual(r.estado["recent_turns"][-1], {"direction": "assistant", "content": r.mensaje})
         self.assertAlmostEqual(r.costo, (300 * 0.10 + 3000 * 0.01 + 150 * 0.50) / 1_000_000)
+
+    def test_un_texto_no_se_atiende_como_la_imagen_de_hace_dias(self):
+        """El 12/12: "Nueva informacion" tras una imagen del 30/11 sin respuesta. El modelo recibía las dos cosas en un
+        mismo mensaje del cliente."""
+        filas = FILAS + [{"direction": "inbound", "content": "[El cliente envió una imagen]",
+                          "created_at": "2026-12-01T00:23:15+00:00"}]
+        modelo = ModeloFalso([responder("¡Claro! 😊 Cuéntame, ¿qué información nueva tienes?")])
+        r = self.atender(modelo, "Nueva informacion", filas=filas, ahora="2026-12-12T22:15:52+00:00")
+        self.assertEqual(r.origen, "agente")
+        conversacion = modelo.recibido[0]
+        self.assertEqual([m["rol"] for m in conversacion], ["asistente", "usuario", "asistente", "usuario"])
+        self.assertTrue(conversacion[-1]["texto"].startswith("[Contexto del turno"))
+        self.assertTrue(conversacion[-1]["texto"].endswith("[Mensaje del cliente]\nNueva informacion"))
+        self.assertFalse(any("imagen" in m["texto"] for m in conversacion))
+
+    def test_la_imagen_que_acaba_de_enviar_si_acompana_a_su_texto(self):
+        filas = FILAS + [{"direction": "inbound", "content": "[El cliente envió una imagen]",
+                          "created_at": "2026-12-12T22:15:30+00:00"}]
+        modelo = ModeloFalso([responder("Por aquí no puedo abrir imágenes 🙏 ¿Me lo cuentas en un mensaje?")])
+        r = self.atender(modelo, "ahí está", filas=filas, ahora="2026-12-12T22:15:52+00:00")
+        self.assertEqual(r.origen, "agente")
+        ultimo = modelo.recibido[0][-1]["texto"]
+        self.assertTrue(ultimo.startswith("[Aviso del sistema: el cliente acaba de enviar una imagen"))
+        self.assertTrue(ultimo.endswith("[Mensaje del cliente]\nahí está"))
+
+    def test_un_aviso_de_adjunto_no_sirve_de_cita(self):
+        filas = FILAS + [{"direction": "inbound", "content": "[El cliente envió un audio]"},
+                         {"direction": "outbound", "content": "Por ahora solo puedo leer texto 🙏"}]
+        modelo = ModeloFalso(
+            [llamada("guardar_dato_del_lead", campo="plazo", valor="sin apuro", cita="el cliente envió un audio")],
+            [responder("¡Gracias! 😊 ¿Para cuándo lo necesitas?")])
+        r = self.atender(modelo, "ok", filas=filas)
+        self.assertEqual(r.escrituras, [])
+        self.assertFalse(r.registro[-1]["resultado"]["ok"])
 
     def test_herramientas_de_lectura_y_escritura(self):
         modelo = ModeloFalso(

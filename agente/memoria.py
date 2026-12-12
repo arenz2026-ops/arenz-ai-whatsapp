@@ -8,6 +8,7 @@ turno vuelve a la v1 (respaldo por error o por tiempo), la v1 no repita pregunta
 """
 import copy
 import re
+from datetime import datetime, timezone
 
 from agente.escritura import normalizar
 
@@ -18,6 +19,9 @@ PASOS_V1 = ("name", "fit", "timeline", "payment", "after", "done")
 # El listado de la v1 (app.brief_listing) y su marca de unidad (app.photo_reference_marker).
 OPCION_V1 = re.compile(r"(?m)^(\d{1,2})\.\s[^\n]*\n[^\n]*?\bRef\.\s*([A-Za-z0-9-]+)")
 REFERENCIA_V1 = re.compile(r"\bRef\.\s*([A-Za-z0-9-]+)")
+# Lo que guarda el webhook cuando el cliente manda algo que no es texto (app.handle_unreadable_message).
+AVISO_SIN_TEXTO = re.compile(r"^\[El cliente envió (.+)\]$")
+AVISO_RECIENTE = 600      # segundos: un adjunto de hace más que esto ya no es parte de lo que el cliente escribe ahora
 
 
 def nueva():
@@ -140,14 +144,64 @@ def _sembrar_busqueda(memoria, estado):
         break
 
 
-def historial(filas, limite=LIMITE_HISTORIAL):
-    """[{rol: cliente|bot, texto}] de las filas de conversation_messages (más antiguas primero), los últimos `limite`."""
+def _momento(valor):
+    """Un created_at de Supabase (texto ISO) o un datetime, con zona; None si no se puede leer."""
+    if isinstance(valor, str):
+        try:
+            valor = datetime.fromisoformat(valor.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if not isinstance(valor, datetime):
+        return None
+    return valor if valor.tzinfo else valor.replace(tzinfo=timezone.utc)
+
+
+def _hace(segundos):
+    if segundos < 3600:
+        return "hace unos minutos"
+    if segundos < 86400:
+        horas = int(segundos // 3600)
+        return f"hace {horas} hora{'s' if horas != 1 else ''}"
+    dias = int(segundos // 86400)
+    return f"hace {dias} día{'s' if dias != 1 else ''}"
+
+
+def _aviso(cosa, edad):
+    """Un adjunto del cliente, dicho de forma que no se confunda con lo que escribe en este turno."""
+    if edad is not None and edad <= AVISO_RECIENTE:
+        return f"[Aviso del sistema: el cliente acaba de enviar {cosa}, que no se puede abrir ni leer por aquí.]"
+    cuando = f" {_hace(edad)}" if edad is not None else " en un mensaje anterior"
+    return (f"[Aviso del sistema: el cliente envió {cosa}{cuando}. No es parte de su mensaje de ahora, que es de "
+            "texto.]")
+
+
+def historial(filas, limite=LIMITE_HISTORIAL, ahora=None):
+    """[{rol: cliente|bot, texto}] de las filas de conversation_messages (más antiguas primero), los últimos `limite`.
+
+    Un audio, una imagen o un sticker se guardan como "[El cliente envió una imagen]". Aquí quedan como un aviso del
+    sistema (con "aviso": True), con su antigüedad si la fila trae created_at. ahora: el momento del mensaje de este
+    turno (por defecto, este instante). Los avisos viejos que quedaron al final del historial, sin respuesta, se
+    quitan: irían pegados al mensaje de este turno y el modelo lo tomaría por un adjunto (un texto respondido con "no
+    puedo abrir imágenes", por una imagen de 12 días antes)."""
+    ahora = _momento(ahora) or datetime.now(timezone.utc)
     turnos = []
     for fila in filas or []:
         texto = fila.get("content") if isinstance(fila, dict) else None
         rol = {"inbound": "cliente", "outbound": "bot"}.get(fila.get("direction")) if isinstance(fila, dict) else None
-        if rol and isinstance(texto, str) and texto.strip():
-            turnos.append({"rol": rol, "texto": texto.strip()})
+        if not (rol and isinstance(texto, str) and texto.strip()):
+            continue
+        texto = texto.strip()
+        adjunto = AVISO_SIN_TEXTO.match(texto) if rol == "cliente" else None
+        if not adjunto:
+            turnos.append({"rol": rol, "texto": texto})
+            continue
+        momento = _momento(fila.get("created_at"))
+        edad = max(0.0, (ahora - momento).total_seconds()) if momento else None
+        turnos.append({"rol": rol, "texto": _aviso(adjunto.group(1), edad), "aviso": True, "edad": edad})
+    while turnos and turnos[-1].get("aviso") and (turnos[-1]["edad"] or 0) > AVISO_RECIENTE:
+        turnos.pop()
+    for turno in turnos:
+        turno.pop("edad", None)
     return turnos[-limite:]
 
 
