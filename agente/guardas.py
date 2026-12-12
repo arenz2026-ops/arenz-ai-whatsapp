@@ -373,6 +373,11 @@ PROMESA_DE_OPCIONES = re.compile(
 PROMESA_DE_SOLICITUD = re.compile(r"\bregistr[eé]\s+(?:tu|la|su)\s+(?:solicitud|pedido)\b", re.IGNORECASE)
 
 
+# La hora que acuerda el agente es preliminar: la visita la confirma un asesor, nunca la IA.
+VISITA_CONFIRMADA = re.compile(
+    r"\b(?:visita|cita|hora)\b[^.!?]{0,50}\bconfirmad[ao]\b|\bconfirmad[ao]\s+(?:tu|la|su)\s+(?:visita|cita)\b|"
+    r"\b(?:qued[aoó]|est[aá])\s+confirmad[ao]\b|\b(?:te\s+)?confirmo\s+(?:tu|la|su)\s+(?:visita|cita)\b", re.IGNORECASE)
+AUN_NO = re.compile(r"\bno\b|\bsin\b|\bfalta\b|\bpor confirmar\b|\bpreliminar\b", re.IGNORECASE)
 HORA_DICHA = re.compile(r"\b(\d{1,2}):(\d{2})\b|\ba\s+las?\s+(\d{1,2})\b(?!:)", re.IGNORECASE)
 
 
@@ -428,6 +433,9 @@ def g3_promesas(revision):
         if sobran and (libres or _ok(registro, "consultar_agenda")):
             fallos.append(Fallo("G3", "das una hora de visita que la agenda no devolvió como libre: usa solo las horas "
                                       "libres de consultar_agenda o la de la visita registrada, tal cual"))
+    if any(VISITA_CONFIRMADA.search(o) and not AUN_NO.search(o) for o in afirmaciones(revision.mensaje)):
+        fallos.append(Fallo("G3", "das la visita por confirmada: la hora es preliminar y la confirma un asesor. Di que "
+                                  "queda como hora preliminar y que un asesor gestiona la visita y le confirma"))
     asesor = (_ok(registro, "derivar_a_asesor") or _ok(registro, "registrar_visita")
               or bool(antes.get("pendientes_asesor")))
     if (PROMESA_DE_ASESOR.search(texto) or PROMESA_DE_SOLICITUD.search(texto)) and not asesor:

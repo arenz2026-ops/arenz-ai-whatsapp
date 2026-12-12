@@ -157,8 +157,16 @@ class RegistrarVisitaTest(unittest.TestCase):
         accion = t.herramientas.acciones[-1]
         self.assertEqual((accion["inicio"], accion["cuando"]),
                          ("2026-03-08T15:00:00-05:00", "domingo 8/3 a las 3:00 p. m."))
-        self.assertEqual(t.revisar("¡Listo! Registré tu visita para el domingo 8/3 a las 3:00 p. m.; un asesor te "
-                                   "escribirá para confirmarla 🏡"), [])
+        self.assertIn("hora preliminar", r["hecho"])
+        self.assertEqual(t.revisar("¡Listo! Dejé tu visita para el domingo 8/3 a las 3:00 p. m. como hora preliminar; un "
+                                   "asesor gestiona la visita y te confirma 🏡"), [])
+        # La hora es preliminar: la visita la confirma un asesor, nunca el agente.
+        for mensaje in ("¡Listo! Tu visita quedó confirmada para el domingo 8/3 a las 3:00 p. m. 🏡",
+                        "Te confirmo tu visita para el domingo 8/3 a las 3:00 p. m. 🏡"):
+            with self.subTest(mensaje=mensaje):
+                self.assertIn("G3", t.revisar(mensaje))
+        self.assertEqual(t.revisar("Tu visita del domingo 8/3 a las 3:00 p. m. aún no está confirmada; un asesor te "
+                                   "confirma 🏡"), [])
         self.assertIn("G3", t.revisar("¡Listo! Registré tu visita para el domingo 8/3 a las 4:00 p. m. 🏡"))
 
     def test_una_hora_ocupada_no_se_registra(self):
@@ -232,12 +240,15 @@ class GuardasDeAgendaTest(unittest.TestCase):
         estado = {"agente": {**memoria.nueva(), "unidad_en_foco": REF, "visitas": [REF],
                              "visitas_con_hora": {REF: "domingo 8/3 a las 3:00 p. m."}}}
         t = Turno("¿A qué hora era mi visita?", estado=estado)
-        self.assertEqual(t.revisar("Tu visita está registrada para el domingo 8/3 a las 3:00 p. m. 🏡"), [])
+        self.assertEqual(t.revisar("Tu visita está registrada para el domingo 8/3 a las 3:00 p. m., como hora "
+                                   "preliminar 🏡"), [])
         contexto = instrucciones.contexto(t.memoria, None, None, False, "hola", ahora=AHORA)
         self.assertTrue(any("domingo 8/3 a las 3:00 p. m." in linea for linea in contexto.splitlines()))
 
     def test_las_instrucciones_piden_revisar_la_agenda(self):
         self.assertIn("consultar_agenda", instrucciones.INSTRUCCIONES)
+        self.assertIn("sábado o domingo", instrucciones.INSTRUCCIONES)
+        self.assertIn("nunca digas que la visita está confirmada", instrucciones.INSTRUCCIONES)
         self.assertNotIn("Registré tu visita para el sábado en la mañana; un asesor te confirmará la hora",
                          instrucciones.INSTRUCCIONES)
 

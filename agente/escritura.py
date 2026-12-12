@@ -262,9 +262,10 @@ class Escritura:
             self.memoria.setdefault("pendientes_asesor", []).append(pendiente)
             self.acciones.append(accion)
             return {"ok": True, "agenda": "libre", "cita": cita,
-                    "hecho": (f"Visita registrada para el {con_hora[referencia]}: esa hora está libre en la agenda. "
-                              f"Díselo al cliente con ese día y esa hora; un asesor de {MARCA} le escribirá para "
-                              "confirmarla.")}
+                    "hecho": (f"Visita registrada con hora preliminar: {con_hora[referencia]} (libre en la agenda). "
+                              "Dile al cliente ese día y esa hora como hora preliminar, y que un asesor de "
+                              f"{MARCA} gestiona la visita y se la confirma. Nunca digas que la visita está "
+                              "confirmada: la confirma un asesor.")}
         self.memoria.setdefault("pendientes_asesor", []).append(pendiente)
         self.acciones.append(accion)
         motivo = ("no se pudo revisar la agenda" if estado == agendas.NO_DISPONIBLE else "sin una hora revisada en la agenda")
