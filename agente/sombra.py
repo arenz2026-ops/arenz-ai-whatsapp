@@ -7,6 +7,7 @@ el bot corre aquí el agente, en un hilo, y guarda su propuesta al lado de la re
 
 La sombra:
   - nunca envía: este módulo no recibe ni importa nada que hable con WhatsApp;
+  - lee la agenda del asesor (agente/agenda.py) para proponer una hora de visita, pero no escribe en ella;
   - nunca ejecuta las escrituras del agente: quedan en el resultado como simuladas (datos del lead, visitas,
     derivaciones) y no tocan conversation_sessions, crm_leads ni handoff_requests;
   - lleva su propia memoria del agente por teléfono (agente_sombra_memoria). El historial que ve es el real, con las
@@ -191,7 +192,7 @@ def estado():
     return dict(_estado)
 
 
-def iniciar(store, inventario, modelos, nombre_valido=None, en_hilo=True, juez=None):
+def iniciar(store, inventario, modelos, nombre_valido=None, en_hilo=True, juez=None, agenda=None):
     """Corre procesar() en un hilo: un turno puede tardar hasta 20 s y gunicorn corta las peticiones a los 30 s. Una
     sola vuelta a la vez por proceso; False si ya hay una en curso."""
     if not _candado.acquire(blocking=False):
@@ -201,7 +202,7 @@ def iniciar(store, inventario, modelos, nombre_valido=None, en_hilo=True, juez=N
         _estado.update(status="running", inicio=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), fin=None,
                        resultado=None)
         try:
-            hechos = procesar(store, inventario, modelos, nombre_valido, juez=juez)
+            hechos = procesar(store, inventario, modelos, nombre_valido, juez=juez, agenda=agenda)
             _estado.update(status="done", resultado=[h for _, h in hechos])
         except Exception as error:  # noqa: BLE001 — p. ej. Supabase no responde al tomar la cola
             logger.warning("Agente sombra: vuelta fallida (%s)", type(error).__name__)

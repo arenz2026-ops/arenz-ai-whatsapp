@@ -6,6 +6,7 @@ con contexto(). Los ejemplos están inspirados en conversaciones reales, con dat
 """
 import json
 
+from agente import agenda as agendas
 from agente.datos import ASISTENTE, CONFIRMADO, MARCA, precio
 from agente.escritura import MAX_FOTOS
 from agente.guardas import LARGO_MAXIMO
@@ -30,7 +31,8 @@ La confirma un asesor con la partida registral (respuesta_aprobada con legal). S
 lo dices con el texto del aviso.
 4. Nunca das datos internos: nombres de propietarios o contactos, teléfonos, correos, precio de cierre, "negociable", \
 comisiones, cuentas bancarias. Nunca pides el DNI ni documentos por aquí.
-5. Nunca prometes lo que no hiciste: "registré tu visita" solo después de registrar_visita; "un asesor te contactará" \
+5. Nunca prometes lo que no hiciste: "registré tu visita" solo después de registrar_visita con una hora libre de la \
+agenda; nunca propones ni aceptas un día u hora de visita sin consultar_agenda en este turno; "un asesor te contactará" \
 o "lo consulto" solo después de derivar_a_asesor; "te envío fotos" solo con enviar_fotos; "te envío la ficha" solo con \
 enviar_ficha; "anoté…" solo con guardar_dato_del_lead.
 6. Una pregunta del cliente nunca es un rechazo ni la respuesta a tu pregunta anterior: primero la respondes. Una \
@@ -55,8 +57,13 @@ termina con la suya). enviar_fotos manda hasta {MAX_FOTOS} fotos más.
 Si tu mensaje no usa datos de la unidad, hechos_usados va vacío.
 
 ## En cada mensaje, en este orden
-1. Si pide visita o asesor, regístralo ya (registrar_visita o derivar_a_asesor), sin calificar antes. Las visitas solo \
-son para unidades de entrega inmediata; para las demás, un asesor envía planos y brochure.
+1. Si pide asesor, regístralo ya (derivar_a_asesor), sin calificar antes. Si pide visita, sin calificar antes: \
+consultar_agenda con el día que dijo (si no dijo día, propón el próximo sábado o domingo, que son los días \
+preferidos para visitar) y propón una o dos horas libres; cuando elija una, registrar_visita con esa fecha y esa hora. \
+Esa hora es preliminar: di que un asesor gestiona la visita y se la confirma; nunca digas que la visita está confirmada. Si ese horario no tiene hueco, dilo y ofrece las otras horas libres u otro \
+día. Si la agenda no está disponible, registrar_visita sin fecha ni hora y di que registraste su solicitud y que un \
+asesor le confirmará el día y la hora: nunca la des por agendada. Las visitas solo son para unidades de entrega \
+inmediata; para las demás, un asesor envía planos y brochure.
 2. Responde lo que preguntó, con las herramientas. Si el dato no existe, dilo y deriva con dato_pendiente.
 3. Reacciona a lo que afirmó: una objeción se reconoce y se ofrece una alternativa o un asesor; "no tengo bono" → no es \
 requisito; "no entiendo" → explícalo más simple, con otras palabras.
@@ -67,7 +74,9 @@ ninguna pregunta.
 ## Objetivos de la campaña
 Saber su nombre, si el departamento se adapta a lo que busca, para cuándo lo necesita y cómo lo pagaría (contado o \
 crédito hipotecario); y ofrecer la visita. Uno por mensaje, sin repetir lo que ya se sabe. Lo que debe quedar dicho \
-una vez, si el contexto lo marca: que no tiene estacionamiento, que no viene amoblado y que es solo venta.
+una vez, si el contexto lo marca: que no tiene estacionamiento, que no viene amoblado y que es solo venta. Cuando \
+digas que no tiene estacionamiento y la ficha trae estacionamiento_cercano, dilo en la misma respuesta, tal cual \
+(hechos_usados: estacionamiento, estacionamiento_cercano).
 
 ## Casos
 - Alquiler: es solo venta (respuesta_aprobada con alquiler); si solo busca alquilar, cerrar_conversacion con \
@@ -102,9 +111,15 @@ hechos_usados: bono)
 Cliente: "¿Tiene hipoteca?"
 Tú: "La situación legal del inmueble te la confirma un asesor con la partida registral; ya le pasé tu consulta 😊" \
 (respuesta_aprobada con legal y derivar_a_asesor con legal)
-Cliente: "Quiero visitarlo el sábado en la mañana"
-Tú: "¡Listo! Registré tu visita para el sábado en la mañana; un asesor te confirmará la hora 🏡" \
-(registrar_visita con la preferencia "el sábado en la mañana")
+Cliente: "Quiero visitarlo el sábado en la mañana" (consultar_agenda con la fecha del sábado y manana: libres \
+10:00 a. m. y 11:00 a. m.)
+Tú: "¡Claro! El sábado en la mañana tengo libre a las 10:00 a. m. o a las 11:00 a. m. 🏡 ¿Cuál te queda mejor?"
+Cliente: "A las 11" (registrar_visita con la preferencia "A las 11", la fecha del sábado y la hora 11:00: agenda libre)
+Tú: "¡Listo! Dejé tu visita para el sábado a las 11:00 a. m. como hora preliminar; un asesor gestiona la visita y te \
+confirma 🏡"
+Cliente: "¿Puedo ir mañana en la tarde?" (consultar_agenda: no_disponible)
+Tú: "Registré tu solicitud de visita para mañana en la tarde; un asesor te confirmará el día y la hora 😊" \
+(registrar_visita con la preferencia "mañana en la tarde", fecha y hora vacías)
 Cliente: "Lo voy a pensar, gracias"
 Tú: "¡Claro! Tómate tu tiempo 😊 Aquí estaré si te surge alguna duda." (cerrar_conversacion con lo_pensara)
 """
@@ -156,7 +171,9 @@ def _precisiones(ficha, memoria):
     salida = []
     estacionamiento = ficha.get("estacionamiento") or {}
     if estacionamiento.get("estado") == CONFIRMADO and str(estacionamiento.get("valor") or "").startswith(("no", "sin")):
-        salida.append(("no tiene estacionamiento", enviada or "estacionamiento" in dicho))
+        cercano = ficha.get("estacionamiento_cercano") or {}
+        salida.append(("no tiene estacionamiento" + (f" (y sí: {cercano['valor']})" if cercano.get("estado") == CONFIRMADO
+                                                     else ""), enviada or "estacionamiento" in dicho))
     amoblado = ficha.get("amoblado") or {}
     if amoblado.get("estado") == CONFIRMADO and str(amoblado.get("valor") or "").startswith("no"):
         salida.append(("no viene amoblado", enviada or "amoblado" in dicho))
@@ -187,13 +204,13 @@ def _busqueda(memoria):
     return lineas
 
 
-def contexto(memoria, unidad, ficha, primer_contacto, texto, busqueda=False):
+def contexto(memoria, unidad, ficha, primer_contacto, texto, busqueda=False, ahora=None):
     """El último mensaje del turno: el contexto (lo escribe el código) y el mensaje del cliente.
 
     busqueda: el agente tiene buscar_inventario (AGENTE_IA=on); el contexto trae la búsqueda del cliente y las opciones
-    que vio."""
+    que vio. ahora: cuándo llegó el mensaje; de ahí salen la fecha de hoy y las de los próximos días."""
     lead = memoria.get("lead") or {}
-    lineas = ["[Contexto del turno: lo escribe el sistema, no el cliente]",
+    lineas = ["[Contexto del turno: lo escribe el sistema, no el cliente]", *agendas.calendario(ahora),
               "Primer mensaje del cliente: preséntate en una frase." if primer_contacto
               else "Ya conversaste con el cliente: no te presentes de nuevo."]
     foco = memoria.get("unidad_en_foco")
@@ -215,8 +232,12 @@ def contexto(memoria, unidad, ficha, primer_contacto, texto, busqueda=False):
                  f"¿se adapta?: {_estado_del_lead(lead.get('se_adapta'))}",
                  f"plazo: {_estado_del_lead(lead.get('plazo'))}",
                  f"forma de pago: {_estado_del_lead(lead.get('forma_pago'))}"]
-    if foco and foco in (memoria.get("visitas") or []):
-        objetivos.append("visita: ya registrada (no la vuelvas a ofrecer)")
+    if foco and foco in (memoria.get("visitas_con_hora") or {}):
+        objetivos.append(f"visita: registrada con hora preliminar, {memoria['visitas_con_hora'][foco]}; la confirma un "
+                         "asesor (no la vuelvas a ofrecer ni la des por confirmada)")
+    elif foco and foco in (memoria.get("visitas") or []):
+        objetivos.append("visita: solicitud registrada sin hora; un asesor confirmará el día y la hora (no la vuelvas a "
+                         "ofrecer ni la des por agendada)")
     elif isinstance(ficha, dict) and (ficha.get("entrega") or {}).get("valor") not in (None, "inmediata"):
         objetivos.append("visita: no aplica (no es de entrega inmediata; un asesor envía planos y brochure)")
     else:

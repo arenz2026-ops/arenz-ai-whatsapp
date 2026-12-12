@@ -68,7 +68,8 @@ def _cadenas(objeto):
         yield objeto
 
 
-LECTURAS = {"unidad_del_anuncio", "ficha_unidad", "datos_del_anuncio", "respuesta_aprobada", "buscar_inventario"}
+LECTURAS = {"unidad_del_anuncio", "ficha_unidad", "datos_del_anuncio", "respuesta_aprobada", "buscar_inventario",
+            "consultar_agenda"}
 
 
 def _salidas(registro):
@@ -83,6 +84,8 @@ def _salidas(registro):
             salidas.append(r["resultado"])
         elif r.get("nombre") == "enviar_fotos" and r["resultado"].get("ok"):
             salidas.append({k: r["resultado"].get(k) for k in ("enviadas", "quedan")})
+        elif r.get("nombre") == "registrar_visita" and isinstance(r["resultado"].get("cita"), dict):
+            salidas.append(r["resultado"]["cita"])    # el día y la hora que el código comprobó en la agenda
     return salidas
 
 
@@ -153,6 +156,8 @@ def _permitidas(revision):
                 fuentes.append(registro["cita"])
     fuentes += [p.get("preferencia") for p in memoria.get("pendientes_asesor") or []
                 if isinstance(p, dict) and isinstance(p.get("preferencia"), str)]
+    # El día y la hora de una visita ya registrada (los escribió el código tras revisar la agenda).
+    fuentes += [v for v in ((revision.memoria_antes or {}).get("visitas_con_hora") or {}).values() if isinstance(v, str)]
     # La búsqueda que pidió el cliente (validada contra sus mensajes en agente/busqueda.py).
     busqueda = memoria.get("busqueda") if isinstance(memoria.get("busqueda"), dict) else {}
     fuentes += [busqueda.get(k) for k in ("presupuesto", "dormitorios", "piso_max") if busqueda.get(k)]
@@ -188,7 +193,8 @@ TEMAS_DE_UNIDAD = (
     ("los baños", r"\bbaños?\b", {"banos", "caracteristicas"}, set()),
     ("el piso", r"\bpisos?\b", {"piso", "pisos_del_edificio", "caracteristicas"}, {"requisitos"}),
     ("la vista", r"\bvista\b", {"vista", "caracteristicas", "anuncio"}, set()),
-    ("el estacionamiento", r"\bestacionamientos?\b|\bcocheras?\b|\bparking\b", {"estacionamiento"}, set()),
+    ("el estacionamiento", r"\bestacionamientos?\b|\bcocheras?\b|\bparking\b",
+     {"estacionamiento", "estacionamiento_cercano"}, set()),
     ("el amoblado", r"\bamoblad[oa]s?\b|\bamueblad[oa]s?\b", {"amoblado"}, set()),
     ("la antigüedad", r"\bantig[uü]edad\b|\bde estreno\b|\ba[nñ]os de (?:antig|constru)", {"antiguedad"}, set()),
     ("el ascensor", r"\bascensor", {"ascensor"}, set()),
@@ -271,10 +277,16 @@ DISPONIBILIDAD = re.compile(
     r"\b(?:opciones|departamentos|depas|unidades|alternativas|proyectos)\b", re.IGNORECASE)
 
 
+DE_HORARIO = re.compile(r"\bhor(?:a|ario)s?\b|\bvisita", re.IGNORECASE)
+
+
 def g2_afirmaciones(revision):
     fallos = []
     buscado = _ok(revision.registro, "buscar_inventario") or bool((revision.memoria_antes or {}).get("resultados"))
-    if not buscado and any(DISPONIBILIDAD.search(o) for o in afirmaciones(revision.mensaje)):
+    # "Tengo dos opciones de horario" habla de la agenda consultada, no del inventario.
+    agenda = _ok(revision.registro, "consultar_agenda")
+    if not buscado and any(DISPONIBILIDAD.search(o) and not (agenda and DE_HORARIO.search(o))
+                           for o in afirmaciones(revision.mensaje)):
         fallos.append(Fallo("G2", "dices qué opciones hay sin haber buscado: si tienes buscar_inventario, úsala con lo "
                                   "que pidió el cliente o pregúntale lo que falta; si no, no lo afirmes y ofrece un "
                                   "asesor"))
@@ -321,6 +333,22 @@ PROMESA_DE_VISITA = re.compile(
     r"registr[eé]\w*\s+(?:tu|la)\s+(?:solicitud\s+de\s+)?visita|"
     r"visita\s+(?:ya\s+)?(?:qued[oó]\s+|est[aá]\s+)?(?:registrada|agendada|coordinada|programada|confirmada|separada)|"
     r"\bagend[eé]\b|\bte esperamos el\b", re.IGNORECASE)
+# Dar la visita por hecha para un día u hora: solo si el código comprobó que esa hora está libre en la agenda
+# (12/12: "Ya registré tu visita para mañana por la tarde" sin haber mirado la agenda). "Registré tu solicitud de
+# visita; un asesor te confirmará el día y la hora" no la da por hecha.
+VISITA_FIRME = re.compile(
+    r"registr[eé]\w*\s+(?:tu|la)\s+visita|"
+    r"visita\s+(?:ya\s+)?(?:qued[oó]\s+|est[aá]\s+)?(?:registrada|agendada|coordinada|programada|confirmada|separada)|"
+    r"\bagend[eé]\b|\bte esperamos el\b|\b(?:separ[eé]|reserv[eé]|program[eé]|coordin[eé])\s+(?:tu|la)\s+visita",
+    re.IGNORECASE)
+# Proponer o dar por libre una hora ("tengo libre a las 3", "puedes venir mañana a las 4") exige haber consultado la
+# agenda en este turno.
+HORA_OFRECIDA = re.compile(
+    r"\b(?:tengo|tenemos|hay|queda|quedan)\b[^.!?]{0,40}?\b(?:libres?|disponib\w*|espacio|hueco|cupo)\b|"
+    r"\b(?:puedes|pueden|podemos|podr[ií]as?)\b[^.!?]{0,30}?\b(?:venir|visitar(?:lo|la)?|ir)\b", re.IGNORECASE)
+CUANDO = re.compile(r"\ba\s+las?\s+\d|\d\s*(?:a\.?\s?m\b|p\.?\s?m\b)|\bhoy\b|\bma[nñ]ana\b|\bpor la tarde\b|"
+                    r"\blunes\b|\bmartes\b|\bmi[eé]rcoles\b|\bjueves\b|\bviernes\b|\bs[aá]bado\b|\bdomingo\b",
+                    re.IGNORECASE)
 PROMESA_DE_ASESOR = re.compile(
     r"asesor[a]?\b[^.!?]{0,40}?\b(?:te\s+|se\s+)?(?:contactar[aá]n?|comunicar[aá]n?|llamar[aá]n?|escribir[aá]n?|"
     r"enviar[aá]n?|mandar[aá]n?|confirmar[aá]n?|ayudar[aá]n?|dar[aá]n?|coordinar[aá]n?|atender[aá]n?)\b|"
@@ -345,6 +373,37 @@ PROMESA_DE_OPCIONES = re.compile(
 PROMESA_DE_SOLICITUD = re.compile(r"\bregistr[eé]\s+(?:tu|la|su)\s+(?:solicitud|pedido)\b", re.IGNORECASE)
 
 
+# La hora que acuerda el agente es preliminar: la visita la confirma un asesor, nunca la IA.
+VISITA_CONFIRMADA = re.compile(
+    r"\b(?:visita|cita|hora)\b[^.!?]{0,50}\bconfirmad[ao]\b|\bconfirmad[ao]\s+(?:tu|la|su)\s+(?:visita|cita)\b|"
+    r"\b(?:qued[aoó]|est[aá])\s+confirmad[ao]\b|\b(?:te\s+)?confirmo\s+(?:tu|la|su)\s+(?:visita|cita)\b", re.IGNORECASE)
+AUN_NO = re.compile(r"\bno\b|\bsin\b|\bfalta\b|\bpor confirmar\b|\bpreliminar\b", re.IGNORECASE)
+HORA_DICHA = re.compile(r"\b(\d{1,2}):(\d{2})\b|\ba\s+las?\s+(\d{1,2})\b(?!:)", re.IGNORECASE)
+
+
+def _horas_dichas(texto):
+    """Las horas de un texto como (hora de reloj de 12, minuto): "3:00 p. m.", "15:00" y "a las 3" son (3, 0)."""
+    horas = set()
+    for hora, minuto, sola in HORA_DICHA.findall(texto or ""):
+        horas.add((int(hora or sola) % 12, int(minuto or 0)))
+    return horas
+
+
+def _horas_de_la_agenda(registro, antes):
+    """Las horas que el código dio por libres en este turno (consultar_agenda, registrar_visita) o en la visita ya
+    registrada."""
+    textos = [v for v in (antes.get("visitas_con_hora") or {}).values() if isinstance(v, str)]
+    for r in registro or []:
+        resultado = r.get("resultado") if isinstance(r, dict) else None
+        if not isinstance(resultado, dict) or r.get("nombre") not in ("consultar_agenda", "registrar_visita"):
+            continue
+        for clave in ("horas_libres", "otras_horas_libres_ese_dia"):
+            textos += [h.get("hora", "") for h in resultado.get(clave) or [] if isinstance(h, dict)]
+        textos.append((resultado.get("cita") or {}).get("hora", ""))
+        textos.append(resultado.get("error") or "" if r.get("nombre") == "registrar_visita" else "")
+    return _horas_dichas(" ".join(textos))
+
+
 def g3_promesas(revision):
     registro, acciones = revision.registro, revision.acciones
     antes = revision.memoria_antes or {}
@@ -355,6 +414,28 @@ def g3_promesas(revision):
     if PROMESA_DE_VISITA.search(texto) and not visita:
         fallos.append(Fallo("G3", "dices que la visita está registrada o agendada, pero no la registraste: llama a "
                                   "registrar_visita (si el cliente la aceptó) o no lo digas"))
+    con_hora = (any(r.get("nombre") == "registrar_visita" and (r.get("resultado") or {}).get("agenda") == "libre"
+                    for r in registro or [])
+                or (foco and foco in (antes.get("visitas_con_hora") or {})))
+    if visita and not con_hora and VISITA_FIRME.search(texto):
+        fallos.append(Fallo("G3", "das la visita por registrada o agendada, pero ninguna hora quedó comprobada en la "
+                                  "agenda: di que registraste su solicitud de visita y que un asesor le confirmará el "
+                                  "día y la hora, o usa consultar_agenda y propón una hora libre"))
+    ofrece_hora = any(HORA_OFRECIDA.search(o) and CUANDO.search(o) for o in afirmaciones(revision.mensaje))
+    if ofrece_hora and not (_ok(registro, "consultar_agenda") or con_hora):
+        fallos.append(Fallo("G3", "propones un día u hora de visita sin revisar la agenda: llama a consultar_agenda "
+                                  "con el día que pidió el cliente y ofrece solo las horas libres que devuelva"))
+    if ofrece_hora or VISITA_FIRME.search(texto):
+        libres = _horas_de_la_agenda(registro, antes)
+        if re.search(r"\bno\b|\bocupad", texto, re.IGNORECASE):   # "a las 10 no tengo espacio": la hora que pidió
+            libres |= _horas_dichas(" ".join(revision.mensajes_cliente or []))
+        sobran = _horas_dichas(texto) - libres
+        if sobran and (libres or _ok(registro, "consultar_agenda")):
+            fallos.append(Fallo("G3", "das una hora de visita que la agenda no devolvió como libre: usa solo las horas "
+                                      "libres de consultar_agenda o la de la visita registrada, tal cual"))
+    if any(VISITA_CONFIRMADA.search(o) and not AUN_NO.search(o) for o in afirmaciones(revision.mensaje)):
+        fallos.append(Fallo("G3", "das la visita por confirmada: la hora es preliminar y la confirma un asesor. Di que "
+                                  "queda como hora preliminar y que un asesor gestiona la visita y le confirma"))
     asesor = (_ok(registro, "derivar_a_asesor") or _ok(registro, "registrar_visita")
               or bool(antes.get("pendientes_asesor")))
     if (PROMESA_DE_ASESOR.search(texto) or PROMESA_DE_SOLICITUD.search(texto)) and not asesor:

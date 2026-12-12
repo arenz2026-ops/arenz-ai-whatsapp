@@ -170,6 +170,9 @@ def derivacion(acciones, texto_del_cliente=""):
     if visita:
         preferencia = (visita.get("preferencia") or "").strip()
         detalle = None if not preferencia or preferencia == SIN_PREFERENCIA else f"Prefiere: {preferencia}"
+        if visita.get("cuando"):    # hora libre en la agenda cuando se registró (agente/agenda.py)
+            detalle = "; ".join(p for p in (detalle, f"Hora preliminar, por confirmar (libre en la agenda al registrarla): "
+                                                     f"{visita['cuando']}") if p)
         return {"request_type": "visit", "property_reference": visita["referencia"], "detalle": detalle}
     derivar = next((a for a in acciones or [] if a.get("tipo") == "derivar"), None)
     if not derivar:

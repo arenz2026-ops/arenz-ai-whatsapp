@@ -11,6 +11,7 @@ prometa exactamente eso, o {"ok": False, "error": ...} con el motivo, para que n
 import re
 import unicodedata
 
+from agente import agenda as agendas
 from agente.datos import MARCA
 
 CAMPOS = ("nombre", "plazo", "forma_pago", "estado_credito", "se_adapta", "requisito", "objecion",
@@ -123,10 +124,13 @@ class Escritura:
     mensajes_cliente: lo que escribió el cliente en este turno y en el historial reciente; toda cita y toda preferencia
     de visita tienen que estar ahí, literal.
     nombre_valido: validación adicional del nombre (en la fase 3, app.bare_name de la v1).
+    agenda: la agenda del asesor (agente/agenda.py); registrar_visita solo acepta una hora que esté libre ahí.
     """
 
-    def __init__(self, inventario, memoria, mensajes_cliente, nombre_valido=None):
+    def __init__(self, inventario, memoria, mensajes_cliente, nombre_valido=None, agenda=None, ahora=None):
         self.inventario = inventario
+        self.agenda = agenda      # agente.agenda.Agenda, o None: sin agenda no se confirma ninguna hora
+        self.ahora = ahora        # cuándo llegó el mensaje (la sombra lo atiende después)
         self.memoria = memoria
         self.mensajes_cliente = [m for m in mensajes_cliente or [] if isinstance(m, str) and m.strip()]
         self.nombre_valido = nombre_valido
@@ -213,7 +217,10 @@ class Escritura:
         self.acciones.append({"tipo": "enviar_fotos", "referencia": referencia, "urls": nuevas})
         return {"ok": True, "enviadas": len(nuevas), "quedan": len([u for u in aprobadas if u not in ya])}
 
-    def registrar_visita(self, referencia, preferencia):
+    def registrar_visita(self, referencia, preferencia, fecha="", hora=""):
+        """La visita con una hora solo queda registrada si esa hora está libre en la agenda del asesor
+        (agente/agenda.py). Sin hora, o si la agenda no se pudo leer, queda una solicitud: el día y la hora los
+        confirma un asesor y la IA no puede darla por agendada (guarda G3)."""
         referencia, item = self._unidad(referencia)
         if not item:
             return self._error("la unidad no está activa en el inventario")
@@ -225,17 +232,47 @@ class Escritura:
             return self._error(f"indica el día u hora que dijo el cliente, o {SIN_PREFERENCIA}")
         if preferencia != SIN_PREFERENCIA and not self._citado(preferencia):
             return self._error("la preferencia tiene que ser lo que escribió el cliente, literal")
+        fecha, hora = (fecha or "").strip(), (hora or "").strip()
+        if bool(fecha) != bool(hora):
+            return self._error("fecha y hora van juntas (las de consultar_agenda) o las dos vacías")
+        estado, inicio = None, None
+        if hora:
+            estado, dato = agendas.verificar(self.agenda, fecha, hora, self.ahora)
+            if estado == agendas.OCUPADA:
+                return self._error(dato)
+            inicio = dato if estado == agendas.LIBRE else None
         visitas = self.memoria.setdefault("visitas", [])
-        hecho = (f"Visita registrada para la referencia {referencia}; un asesor de {MARCA} confirmará el día y la hora "
-                 "con el cliente.")
+        con_hora = self.memoria.setdefault("visitas_con_hora", {})
         self.memoria["unidad_en_foco"] = referencia
-        if referencia in visitas:
-            return {"ok": True, "ya_registrada": True, "hecho": hecho}
-        visitas.append(referencia)
-        self.memoria.setdefault("pendientes_asesor", []).append({"tipo": "visita", "referencia": referencia,
-                                                                "preferencia": preferencia})
-        self.acciones.append({"tipo": "registrar_visita", "referencia": referencia, "preferencia": preferencia})
-        return {"ok": True, "hecho": hecho}
+        if referencia in visitas and (not inicio or referencia in con_hora):
+            hecho = (f"La visita de la referencia {referencia} ya estaba registrada"
+                     + (f" para el {con_hora[referencia]}" if referencia in con_hora else
+                        "; un asesor confirmará el día y la hora") + ".")
+            return {"ok": True, "ya_registrada": True, "agenda": "libre" if referencia in con_hora else "sin_hora",
+                    "hecho": hecho}
+        if referencia not in visitas:
+            visitas.append(referencia)
+        accion = {"tipo": "registrar_visita", "referencia": referencia, "preferencia": preferencia}
+        pendiente = {"tipo": "visita", "referencia": referencia, "preferencia": preferencia}
+        if inicio:
+            cita = {"dia": agendas.texto_de_dia(inicio.date()), "hora": agendas.texto_de_hora(inicio.time())}
+            con_hora[referencia] = f"{cita['dia']} a las {cita['hora']}"
+            accion.update(inicio=inicio.isoformat(), cuando=con_hora[referencia])
+            pendiente.update(cuando=con_hora[referencia])
+            self.memoria.setdefault("pendientes_asesor", []).append(pendiente)
+            self.acciones.append(accion)
+            return {"ok": True, "agenda": "libre", "cita": cita,
+                    "hecho": (f"Visita registrada con hora preliminar: {con_hora[referencia]} (libre en la agenda). "
+                              "Dile al cliente ese día y esa hora como hora preliminar, y que un asesor de "
+                              f"{MARCA} gestiona la visita y se la confirma. Nunca digas que la visita está "
+                              "confirmada: la confirma un asesor.")}
+        self.memoria.setdefault("pendientes_asesor", []).append(pendiente)
+        self.acciones.append(accion)
+        motivo = ("no se pudo revisar la agenda" if estado == agendas.NO_DISPONIBLE else "sin una hora revisada en la agenda")
+        return {"ok": True, "agenda": "sin_hora",
+                "hecho": (f"Solicitud de visita registrada para la referencia {referencia}, {motivo}. Di que registraste "
+                          f"su solicitud de visita y que un asesor de {MARCA} le confirmará el día y la hora. No digas "
+                          "que la visita está registrada, agendada o confirmada para un día u hora.")}
 
     def derivar_a_asesor(self, tipo, motivo):
         motivo = (motivo or "").strip()

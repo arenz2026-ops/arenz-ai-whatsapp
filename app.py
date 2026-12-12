@@ -547,9 +547,9 @@ def run_agent_shadow_task():
     principal, respaldo = agent_models.desde_entorno()
     if principal is None and respaldo is None:
         return jsonify({"status": "no_model"}), 503
-    from agente import juez
+    from agente import agenda, juez
     started = sombra.iniciar(sombra.Store(memory), get_inventory_store(), (principal, respaldo), nombre_valido=bare_name,
-                             juez=juez.desde_entorno())
+                             juez=juez.desde_entorno(), agenda=agenda.Agenda(memory))
     return jsonify({"status": "started" if started else "already_running"}), 202
 
 
@@ -5678,7 +5678,7 @@ def agent_campaign_turn(memory, sender, previous, text, raw_text, referral, stor
     turno: en la forma de plan_turn, o None si responde la v1 (sin modelo, error, tiempo, guardas, sin historial o un
     fallo al armarlo). traza: lo que se guarda del agente con el mensaje (agente/campana.traza). La observación de la
     v1 viene si se preparó en paralelo (run_agent_with_hedge)."""
-    from agente import bucle, busqueda, campana, modelos as agent_models
+    from agente import agenda, bucle, busqueda, campana, modelos as agent_models
     from agente.ficha import Fichas
     principal, backup = agent_models.desde_entorno()
     if principal is None and backup is None:
@@ -5700,7 +5700,7 @@ def agent_campaign_turn(memory, sender, previous, text, raw_text, referral, stor
     def work():
         return bucle.atender(principal, inventory, state, raw_text or text, history, lead, referral, backup,
                              nombre_valido=bare_name, fichas=Fichas(inventory, AGENT_FICHAS), buscador=finder,
-                             foco=focus)
+                             foco=focus, agenda=agenda.Agenda(memory))
 
     result, observation = run_agent_with_hedge(work, hedge)
     if result is None:
