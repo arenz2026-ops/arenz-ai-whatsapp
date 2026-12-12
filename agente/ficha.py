@@ -45,6 +45,8 @@ def armar_ficha(datos):
     if _valor(datos["precio"]):
         cabecera.append(f"💰 PRECIO DE VENTA: {_valor(datos['precio'])}")
     cabecera.append(_estacionamiento(datos["estacionamiento"]))
+    if _valor(datos.get("estacionamiento_cercano")):
+        cabecera.append(f"🅿️ {_valor(datos['estacionamiento_cercano'])}")
     partes.append("\n".join(cabecera))
 
     unidad = ["🏡 CARACTERÍSTICAS DEL DEPARTAMENTO"]

@@ -431,7 +431,10 @@ class EscrituraTest(unittest.TestCase):
         self.assertFalse(e.registrar_visita(REF, "el sábado")["ok"])
         resultado = e.registrar_visita(REF, "mañana a las 10")
         self.assertTrue(resultado["ok"])
-        self.assertIn(f"Visita registrada para la referencia {REF}", resultado["hecho"])
+        # Sin una hora revisada en la agenda no es una visita agendada: es una solicitud que confirma un asesor.
+        self.assertEqual(resultado["agenda"], "sin_hora")
+        self.assertIn(f"Solicitud de visita registrada para la referencia {REF}", resultado["hecho"])
+        self.assertIn("No digas que la visita está registrada", resultado["hecho"])
         self.assertTrue(e.registrar_visita(REF, "mañana a las 10")["ya_registrada"])
         self.assertEqual(e.acciones, [{"tipo": "registrar_visita", "referencia": REF, "preferencia": "mañana a las 10"}])
         self.assertTrue(self.herramienta("sí").registrar_visita(REF_OTRA, escritura.SIN_PREFERENCIA)["ok"])
@@ -466,7 +469,8 @@ class HerramientasTest(unittest.TestCase):
                 self.assertTrue(especificacion["descripcion"])
         self.assertEqual({e["nombre"] for e in herramientas.ESPECIFICACIONES},
                          {"unidad_del_anuncio", "ficha_unidad", "datos_del_anuncio", "respuesta_aprobada",
-                          "guardar_dato_del_lead", "enviar_ficha", "enviar_fotos", "registrar_visita",
+                          "guardar_dato_del_lead", "enviar_ficha", "enviar_fotos", "consultar_agenda",
+                          "registrar_visita",
                           "derivar_a_asesor", "cerrar_conversacion"})
 
     def test_argumentos_invalidos_no_se_ejecutan(self):

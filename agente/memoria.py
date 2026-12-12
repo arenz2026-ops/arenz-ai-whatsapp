@@ -36,6 +36,7 @@ def nueva():
         "fichas_enviadas": [],
         "fotos_enviadas": {},
         "visitas": [],
+        "visitas_con_hora": {},   # referencia -> "domingo 13/12 a las 3:00 p. m." (hora libre en la agenda al registrarla)
         "pendientes_asesor": [],
         "cerrada": None,
         "busqueda": None,         # lo que pidió el cliente (agente/busqueda.py), en la forma de buscar_inventario

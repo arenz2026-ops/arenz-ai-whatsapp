@@ -78,8 +78,8 @@ class G1CifrasTest(unittest.TestCase):
     def test_las_cifras_que_dio_el_cliente_y_se_guardaron_pasan(self):
         e = Escenario("Quiero visitarlo el sábado 14 a las 10")
         e.llamar("registrar_visita", referencia=REF, preferencia="el sábado 14 a las 10")
-        self.assertEqual(e.revisar("¡Listo! Registré tu visita para el sábado 14 a las 10; un asesor te confirmará 🏡"),
-                         [])
+        self.assertEqual(e.revisar("¡Listo! Registré tu solicitud de visita para el sábado 14 a las 10; un asesor te "
+                                   "confirmará el día y la hora 🏡"), [])
         self.assertIn("G1", codigos(e.revisar("Registré tu visita para el domingo 15")))
 
     def test_lo_que_escribe_la_ia_en_una_escritura_no_respalda_cifras(self):
@@ -145,7 +145,11 @@ class G3PromesasTest(unittest.TestCase):
         self.assertIn("G3", codigos(e.revisar("¡Listo! Registré tu visita para el sábado 🏡")))
         self.assertIn("G3", codigos(e.revisar("Tu visita quedó agendada 😊")))
         e.llamar("registrar_visita", referencia=REF, preferencia="el sábado")
-        self.assertEqual(e.revisar("¡Listo! Registré tu visita para el sábado; un asesor te confirmará la hora 🏡"), [])
+        # Registrada sin una hora revisada en la agenda: es una solicitud, no una visita agendada.
+        self.assertEqual(e.revisar("¡Listo! Registré tu solicitud de visita para el sábado; un asesor te confirmará el "
+                                   "día y la hora 🏡"), [])
+        self.assertIn("G3", codigos(e.revisar("¡Listo! Registré tu visita para el sábado; un asesor te confirmará la "
+                                              "hora 🏡")))
 
     def test_una_visita_que_no_se_pudo_registrar_no_se_promete(self):
         e = Escenario("Quiero verlo", estado={"agente": {**memoria.nueva(), "unidad_en_foco": REF_FUTURA}})

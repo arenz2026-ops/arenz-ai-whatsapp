@@ -242,12 +242,12 @@ def _resultado(turno, inventario, estado, texto, memoria, herramientas, argument
 
 
 def _intento(turno, adaptador, inventario, estado, texto, base, historial, mensajes_cliente, referido, nombre_valido,
-             fichas, buscador=None):
+             fichas, buscador=None, agenda=None, ahora=None):
     """Un intento completo con un modelo. Devuelve el Resultado o lanza _Respaldo."""
     turno.modelo = getattr(adaptador, "modelo", "")
     memoria = copy.deepcopy(base)
     herramientas = Herramientas(inventario, memoria, mensajes_cliente, referido=referido, nombre_valido=nombre_valido,
-                                buscador=buscador)
+                                buscador=buscador, agenda=agenda, ahora=ahora)
     turno.registro = herramientas.registro
     unidad, ficha = _precargar(herramientas, memoria)
     if herramientas.fallo:
@@ -255,7 +255,7 @@ def _intento(turno, adaptador, inventario, estado, texto, base, historial, mensa
     primer_contacto = not any(t["rol"] == "bot" for t in historial)
     conversacion = _conversacion(historial)
     ultimo = {"rol": "usuario", "texto": instrucciones.contexto(memoria, unidad, ficha, primer_contacto, texto,
-                                                               busqueda=bool(buscador))}
+                                                               busqueda=bool(buscador), ahora=ahora)}
     if conversacion and conversacion[-1]["rol"] == "usuario":
         conversacion[-1]["texto"] += "\n\n" + ultimo["texto"]
     else:
@@ -331,7 +331,7 @@ def _intento(turno, adaptador, inventario, estado, texto, base, historial, mensa
 
 def atender(modelo, inventario, estado, texto, filas=None, lead_crm=None, referido=None, modelo_de_respaldo=None,
             nombre_valido=None, fichas=None, reloj=time.monotonic, limite=LIMITE_SEGUNDOS, buscador=None, foco=None,
-            ahora=None):
+            ahora=None, agenda=None):
     """Un turno del agente.
 
     modelo, modelo_de_respaldo: adaptadores de agente/modelos.py (o cualquier objeto con responder()); None si falta
@@ -342,6 +342,7 @@ def atender(modelo, inventario, estado, texto, filas=None, lead_crm=None, referi
     buscador: agente.busqueda.Buscador (AGENTE_IA=on): ofrece buscar_inventario y mostrar_opciones. foco: la unidad
     del anuncio por el que escribe un lead sin campaña, si el agente aún no tiene una unidad en foco. ahora: cuándo llegó
     el mensaje (la sombra lo atiende después); con eso se sabe si un adjunto del historial es de recién o de hace días.
+    agenda: agente.agenda.Agenda (las tareas pendientes del CRM); sin ella el agente no confirma ninguna hora de visita.
     """
     turno = _Turno(reloj, limite)
     texto = (texto or "").strip()
@@ -366,7 +367,7 @@ def atender(modelo, inventario, estado, texto, filas=None, lead_crm=None, referi
     for adaptador in modelos:
         try:
             resultado = _intento(turno, adaptador, inventario, estado, texto, base, historial, mensajes_cliente,
-                                 referido, nombre_valido, fichas, buscador)
+                                 referido, nombre_valido, fichas, buscador, agenda, ahora)
         except _Respaldo as motivo:
             respaldo = motivo
             if motivo.motivo != ERROR_MODELO:

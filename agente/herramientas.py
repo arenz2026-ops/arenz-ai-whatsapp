@@ -10,7 +10,7 @@ import copy
 import json
 import logging
 
-from agente import busqueda, lectura
+from agente import agenda as agendas, busqueda, lectura
 from agente.escritura import CAMPOS, MAX_FOTOS, MOTIVOS_DE_CIERRE, SIN_PREFERENCIA, TIPOS_DE_DERIVACION, Escritura
 
 logger = logging.getLogger("arenz.agente")
@@ -54,13 +54,29 @@ ESPECIFICACIONES = [
      "descripcion": f"Envía fotos aprobadas de la unidad que el cliente aún no recibió (de 1 a {MAX_FOTOS}).",
      "parametros": _objeto({"referencia": REFERENCIA,
                             "cantidad": {"type": "integer", "description": f"De 1 a {MAX_FOTOS}."}})},
+    {"nombre": "consultar_agenda",
+     "descripcion": "Revisa la agenda del asesor para un día y devuelve las horas libres para una visita. Úsala "
+                    "siempre antes de proponer, aceptar o registrar un día u hora de visita: nunca ofrezcas una hora "
+                    "que no salga de aquí.",
+     "parametros": _objeto({"fecha": {"type": "string",
+                                      "description": "El día que pidió el cliente, AAAA-MM-DD (del contexto del turno)."},
+                            "franja": {"type": "string", "enum": list(agendas.FRANJAS),
+                                       "description": "manana (hasta la 1 p. m.), tarde o cualquiera."}})},
     {"nombre": "registrar_visita",
-     "descripcion": "Registra la solicitud de visita cuando el cliente la acepta (solo unidades de entrega "
-                    "inmediata). Sin registrarla, nunca digas que la visita está registrada o coordinada.",
+     "descripcion": "Registra la visita cuando el cliente la acepta (solo unidades de entrega inmediata). Con fecha y "
+                    "hora, el código vuelve a revisar la agenda y solo la registra si esa hora sigue libre. Sin fecha "
+                    "ni hora queda una solicitud que un asesor confirmará: no la des por agendada. Sin registrarla, "
+                    "nunca digas que la visita está registrada o coordinada.",
      "parametros": _objeto({"referencia": REFERENCIA,
                             "preferencia": {"type": "string",
                                             "description": "Día u hora que dijo el cliente, literal, o "
-                                                           f"{SIN_PREFERENCIA}."}})},
+                                                           f"{SIN_PREFERENCIA}."},
+                            "fecha": {"type": "string",
+                                      "description": "AAAA-MM-DD de la hora libre que eligió el cliente (de "
+                                                     "consultar_agenda), o cadena vacía."},
+                            "hora": {"type": "string",
+                                     "description": "HH:MM (24 horas) de la hora libre que eligió el cliente (de "
+                                                    "consultar_agenda), o cadena vacía."}})},
     {"nombre": "derivar_a_asesor",
      "descripcion": "Pide que un asesor contacte al cliente. Sin llamarla, nunca digas que un asesor se comunicará.",
      "parametros": _objeto({"tipo": {"type": "string", "enum": list(TIPOS_DE_DERIVACION)},
@@ -132,13 +148,17 @@ class Herramientas:
     respuesta contra estos resultados). acciones: las escrituras pendientes (simuladas en la fase 2).
     """
 
-    def __init__(self, inventario, memoria, mensajes_cliente, referido=None, nombre_valido=None, buscador=None):
+    def __init__(self, inventario, memoria, mensajes_cliente, referido=None, nombre_valido=None, buscador=None,
+                 agenda=None, ahora=None):
         self.inventario = inventario
+        self.agenda = agenda
+        self.ahora = ahora
         self.memoria = memoria
         self.referido = referido
         self.buscador = buscador
         self.mensajes_cliente = [m for m in mensajes_cliente or [] if isinstance(m, str) and m.strip()]
-        self.escritura = Escritura(inventario, memoria, mensajes_cliente, nombre_valido=nombre_valido)
+        self.escritura = Escritura(inventario, memoria, mensajes_cliente, nombre_valido=nombre_valido, agenda=agenda,
+                                   ahora=ahora)
         self.registro = []
         self.fallo = False
 
@@ -164,6 +184,9 @@ class Herramientas:
         especificacion = POR_NOMBRE.get(nombre)
         if especificacion in DE_BUSQUEDA and not self.buscador:
             especificacion = None
+        if nombre == "registrar_visita" and isinstance(argumentos, dict):
+            # Sin fecha ni hora es una solicitud sin hora revisada: nunca una visita agendada.
+            argumentos = {"fecha": "", "hora": "", **argumentos}
         if not especificacion:
             resultado = {"ok": False, "error": f"herramienta desconocida: {nombre}"}
         else:
@@ -189,6 +212,8 @@ class Herramientas:
             return lectura.datos_del_anuncio(self.inventario, argumentos["referencia"])
         if nombre == "respuesta_aprobada":
             return lectura.respuesta_aprobada(self.inventario, argumentos["tema"], argumentos["referencia"])
+        if nombre == "consultar_agenda":
+            return agendas.consultar(self.agenda, argumentos["fecha"], argumentos["franja"], self.ahora)
         if nombre == "buscar_inventario":
             return busqueda.buscar_inventario(self.buscador, self.memoria, self.mensajes_cliente, **argumentos)
         if nombre == "mostrar_opciones":

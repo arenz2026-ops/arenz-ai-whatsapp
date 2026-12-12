@@ -114,6 +114,21 @@ def _estacionamiento(public, anuncio):
     return por_confirmar(INVENTARIO, f"{espacios} {nombre}; falta confirmar si está incluido en el precio")
 
 
+# Un estacionamiento que no es de la unidad pero se puede alquilar cerca (inventory_properties.features). Es la única
+# característica con un monto que llega al cliente: lo demás con cifras se descarta (agente/tarjeta.py).
+ESTACIONAMIENTO_CERCANO = re.compile(r"\b(?:estacionamiento|cochera)s?\b.*\b(?:alquil|cerca)|"
+                                     r"\balquil\w*\b.*\b(?:estacionamiento|cochera)", re.IGNORECASE)
+
+
+def _estacionamiento_cercano(public):
+    for linea in public.get("features") or []:
+        if (isinstance(linea, str) and ESTACIONAMIENTO_CERCANO.search(linea) and len(linea) <= tarjeta.LIMITE_CARACTERES
+                and not (tarjeta.INTERNA.search(linea) or tarjeta.LEGAL.search(linea) or tarjeta.TELEFONO.search(linea)
+                         or tarjeta.CORREO.search(linea))):
+            return confirmado(tarjeta.limpiar(linea), INVENTARIO)
+    return sin_dato()
+
+
 def _lista(valores, fuente):
     return confirmado(valores, fuente) if valores else sin_dato()
 
@@ -182,6 +197,7 @@ def ficha_unidad(inventario, referencia):
         "vista": confirmado(vista, INVENTARIO) if vista else sin_dato(),
         "entrega": _entrega(item, descripcion),
         "estacionamiento": _estacionamiento(public, anuncio),
+        "estacionamiento_cercano": _estacionamiento_cercano(public),
         "amoblado": (confirmado("no viene amoblado" if amoblado.group(1) else "amoblado", ANUNCIO)
                      if amoblado else sin_dato()),
         "antiguedad": confirmado(de_tarjeta["antiguedad"], TARJETA) if de_tarjeta["antiguedad"] else sin_dato(),
@@ -308,7 +324,8 @@ def respuesta_aprobada(inventario, tema, referencia=""):
             respuesta["nota"] = "Sin una unidad en foco no se ofrece visita."
         elif item.get("delivery") == "inmediata":
             respuesta["texto"] = confirmado(VISITA_INMEDIATA, TEXTO_APROBADO)
-            respuesta["sugerencia"] = "registrar_visita cuando el cliente acepte, con su día y hora preferidos"
+            respuesta["sugerencia"] = ("consultar_agenda con el día que diga el cliente y ofrecer solo horas libres; "
+                                       "registrar_visita con la fecha y la hora que elija")
         else:
             respuesta["texto"] = confirmado(VISITA_FUTURA, TEXTO_APROBADO)
             respuesta["nota"] = "La unidad no es de entrega inmediata: no se registran visitas."
