@@ -30,7 +30,7 @@ def nueva():
         "unidad_en_foco": None,
         "campana": None,
         "lead": {"nombre": None, "plazo": None, "forma_pago": None, "estado_credito": None, "se_adapta": None,
-                 "requisitos": [], "objeciones": [], "preferencia_visita": None},
+                 "requisitos": [], "objeciones": [], "preferencia_visita": None, "dni_visitantes": None},
         "dicho": [],              # datos ya dados al cliente (p. ej. "precio", "estacionamiento"), para no repetirlos
         "ofrecido": [],           # ofertas hechas (fotos, visita, asesor), para no insistir
         "fichas_enviadas": [],

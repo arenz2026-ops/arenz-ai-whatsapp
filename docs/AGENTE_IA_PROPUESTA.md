@@ -422,7 +422,7 @@ Siguen llegando leads todos los días a la v1. Si ARENZ quiere, un PR pequeño c
 3. **Textos aprobados** para: cómo se paga (contado, crédito, mixto), cuota inicial ("desde el 10 %" lo dice hoy la v1),
    Bono MiVivienda y AFP, requisitos, separación, documentos, si el precio es conversable, si pueden "guiar" con bancos.
 4. **Visitas:** ¿el agente solo registra la preferencia de día y hora, o puede proponer horarios (como "martes 11:45 o
-   domingo")? ¿Quién pide los datos para el ingreso al edificio? (El bot nunca pide DNI).
+   domingo")? ¿Quién pide los datos para el ingreso al edificio? (Decisión del 12/12: tras acordar la hora preliminar, el agente pide el DNI de quienes irán, solo para el trámite de ingreso al inmueble; queda en la memoria del lead y el código no lo envía ni lo usa para evaluar al cliente).
 5. **Leads que no calzan** (cochera, piso bajo, alquiler, provincia): ¿se les busca otra unidad del inventario durante la
    campaña o se derivan?
 6. **"Lo voy a pensar":** ¿un seguimiento a las cuántas horas, o ninguno?

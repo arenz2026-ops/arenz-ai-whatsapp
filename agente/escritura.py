@@ -15,7 +15,8 @@ from agente import agenda as agendas
 from agente.datos import MARCA
 
 CAMPOS = ("nombre", "plazo", "forma_pago", "estado_credito", "se_adapta", "requisito", "objecion",
-          "preferencia_visita")
+          "preferencia_visita", "dni_visitantes")
+DNI = re.compile(r"(?<!\d)\d{8}(?!\d)")
 TIPOS_DE_DERIVACION = ("llamada", "asesor", "dato_pendiente", "negociacion", "legal", "sin_resultados")
 MOTIVOS_DE_CIERRE = ("lo_pensara", "no_le_interesa", "solo_alquiler", "fuera_de_lima", "otro")
 MAX_FOTOS = 5
@@ -164,6 +165,8 @@ class Escritura:
             return self._error("eso es una pregunta del cliente, no una respuesta: respóndela y no la guardes como dato")
         lead = self.memoria["lead"]
         normalizado = None
+        if campo == "dni_visitantes":
+            return self._guardar_dni(valor, cita)
         if campo == "nombre":
             actual = lead.get("nombre") or {}
             if actual.get("fuente") == "manual":
@@ -185,6 +188,26 @@ class Escritura:
         self.acciones.append({"tipo": "guardar_dato", "campo": campo, "valor": registro["valor"], "texto": valor,
                               "cita": cita})
         return {"ok": True, "campo": campo, "guardado": registro["valor"]}
+
+    def _guardar_dni(self, valor, cita):
+        """El DNI de quienes irán a la visita, solo para el trámite de ingreso al inmueble. Se guarda en la memoria del
+        lead y en ningún otro sitio: el código no lo envía a nadie ni lo usa para evaluar al cliente, y el número no
+        va a las acciones ni a la traza del turno."""
+        if not self.memoria.get("visitas"):
+            return self._error("el DNI solo se pide después de registrar la visita")
+        numeros = list(dict.fromkeys(DNI.findall(valor)))
+        if not numeros or re.sub(r"[\d\s,;y.-]", "", valor):
+            return self._error("valor: solo los números de DNI (8 dígitos cada uno), separados por comas")
+        if len(numeros) > 4 or any(n not in DNI.findall(cita) for n in numeros):
+            return self._error("cada DNI tiene que estar en la cita, tal como lo escribió el cliente (máximo 4)")
+        anteriores = ((self.memoria["lead"].get("dni_visitantes") or {}).get("valor") or "").split(", ")
+        todos = [n for n in dict.fromkeys([*anteriores, *numeros]) if n][:4]
+        self.memoria["lead"]["dni_visitantes"] = {"valor": ", ".join(todos), "fuente": "cliente"}
+        self.acciones.append({"tipo": "guardar_dato", "campo": "dni_visitantes", "valor": f"recibido ({len(todos)})",
+                              "texto": f"recibido ({len(todos)})", "cita": ""})
+        return {"ok": True, "campo": "dni_visitantes", "guardado": f"{len(todos)} DNI",
+                "hecho": "DNI recibido. Agradece y di que un asesor gestiona la visita y le confirma. No repitas los "
+                         "números ni digas que la visita está confirmada."}
 
     def enviar_ficha(self, referencia):
         referencia, item = self._unidad(referencia)

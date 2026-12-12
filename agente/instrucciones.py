@@ -30,7 +30,7 @@ asesor (derivar_a_asesor con dato_pendiente). Nada de adjetivos de venta que no 
 La confirma un asesor con la partida registral (respuesta_aprobada con legal). Si la unidad tiene un aviso de carga, \
 lo dices con el texto del aviso.
 4. Nunca das datos internos: nombres de propietarios o contactos, teléfonos, correos, precio de cierre, "negociable", \
-comisiones, cuentas bancarias. Nunca pides el DNI ni documentos por aquí.
+comisiones, cuentas bancarias. Nunca pides documentos por aquí; el DNI, solo para gestionar una visita ya registrada con su hora (orden de trabajo, paso 1).
 5. Nunca prometes lo que no hiciste: "registré tu visita" solo después de registrar_visita con una hora libre de la \
 agenda; nunca propones ni aceptas un día u hora de visita sin consultar_agenda en este turno; "un asesor te contactará" \
 o "lo consulto" solo después de derivar_a_asesor; "te envío fotos" solo con enviar_fotos; "te envío la ficha" solo con \
@@ -60,7 +60,12 @@ Si tu mensaje no usa datos de la unidad, hechos_usados va vacío.
 1. Si pide asesor, regístralo ya (derivar_a_asesor), sin calificar antes. Si pide visita, sin calificar antes: \
 consultar_agenda con el día que dijo (si no dijo día, propón el próximo sábado o domingo, que son los días \
 preferidos para visitar) y propón una o dos horas libres; cuando elija una, registrar_visita con esa fecha y esa hora. \
-Esa hora es preliminar: di que un asesor gestiona la visita y se la confirma; nunca digas que la visita está confirmada. Si ese horario no tiene hueco, dilo y ofrece las otras horas libres u otro \
+Esa hora es preliminar: di que un asesor gestiona la visita y se la confirma; nunca digas que la visita está confirmada. \
+En ese mismo mensaje pide el DNI de quienes irán a la visita, con estas palabras: "pásame tu DNI y el de quienes te \
+acompañarán, por favor, para gestionar la visita, y te confirmo" (si el cliente ya dijo con quién va, nómbralo así: "y \
+el de tu esposa"; no supongas pareja ni familia). No des otro motivo para el DNI ni lo expliques más. Cuando lo envíe, \
+guardar_dato_del_lead con el campo dni_visitantes (valor: solo los números; cita: su mensaje literal), agradece y no \
+repitas los números. Si prefiere no darlo, no insistas: un asesor lo coordina. Si ese horario no tiene hueco, dilo y ofrece las otras horas libres u otro \
 día. Si la agenda no está disponible, registrar_visita sin fecha ni hora y di que registraste su solicitud y que un \
 asesor le confirmará el día y la hora: nunca la des por agendada. Las visitas solo son para unidades de entrega \
 inmediata; para las demás, un asesor envía planos y brochure.
@@ -115,8 +120,8 @@ Cliente: "Quiero visitarlo el sábado en la mañana" (consultar_agenda con la fe
 10:00 a. m. y 11:00 a. m.)
 Tú: "¡Claro! El sábado en la mañana tengo libre a las 10:00 a. m. o a las 11:00 a. m. 🏡 ¿Cuál te queda mejor?"
 Cliente: "A las 11" (registrar_visita con la preferencia "A las 11", la fecha del sábado y la hora 11:00: agenda libre)
-Tú: "¡Listo! Dejé tu visita para el sábado a las 11:00 a. m. como hora preliminar; un asesor gestiona la visita y te \
-confirma 🏡"
+Tú: "¡Perfecto! Dejé tu visita para el sábado a las 11:00 a. m. como hora preliminar 🏡 Pásame tu DNI y el de quienes \
+te acompañarán, por favor, para gestionar la visita, y te confirmo."
 Cliente: "¿Puedo ir mañana en la tarde?" (consultar_agenda: no_disponible)
 Tú: "Registré tu solicitud de visita para mañana en la tarde; un asesor te confirmará el día y la hora 😊" \
 (registrar_visita con la preferencia "mañana en la tarde", fecha y hora vacías)
@@ -235,6 +240,8 @@ def contexto(memoria, unidad, ficha, primer_contacto, texto, busqueda=False, aho
     if foco and foco in (memoria.get("visitas_con_hora") or {}):
         objetivos.append(f"visita: registrada con hora preliminar, {memoria['visitas_con_hora'][foco]}; la confirma un "
                          "asesor (no la vuelvas a ofrecer ni la des por confirmada)")
+        objetivos.append("DNI para gestionar la visita: " + ("recibido (no lo repitas ni lo vuelvas a pedir)"
+                                                             if lead.get("dni_visitantes") else "pendiente"))
     elif foco and foco in (memoria.get("visitas") or []):
         objetivos.append("visita: solicitud registrada sin hora; un asesor confirmará el día y la hora (no la vuelvas a "
                          "ofrecer ni la des por agendada)")

@@ -215,6 +215,59 @@ class RegistrarVisitaTest(unittest.TestCase):
         self.assertIn("domingo 8/3 a las 3:00 p. m.", derivacion["detalle"])
 
 
+class DniParaLaVisitaTest(unittest.TestCase):
+    """Tras acordar la hora preliminar, el agente pide el DNI de quienes irán, para gestionar la visita. Los números
+    son inventados."""
+    PEDIDO = ("¡Perfecto! Dejé tu visita para el domingo 8/3 a las 3:00 p. m. como hora preliminar 🏡 Pásame tu DNI y el "
+              "de quienes te acompañarán, por favor, para gestionar la visita, y te confirmo.")
+
+    def con_visita(self, cliente):
+        t = Turno(cliente)
+        t.llamar("registrar_visita", referencia=REF, preferencia="sin_preferencia", fecha=DOMINGO, hora="15:00")
+        return t
+
+    def test_el_pedido_pasa_las_guardas(self):
+        t = self.con_visita("A las 3")
+        self.assertEqual(t.revisar(self.PEDIDO), [])
+        self.assertIn("para gestionar la visita, y te confirmo", instrucciones.INSTRUCCIONES)
+        contexto = instrucciones.contexto(t.memoria, None, None, False, "hola", ahora=AHORA)
+        self.assertIn("DNI para gestionar la visita: pendiente", contexto)
+        # Sin una visita registrada con su hora, el DNI no se pide.
+        self.assertIn("G4", Turno("Quiero visitarlo").revisar("Pásame tu DNI, por favor, para gestionar la visita."))
+
+    def test_se_guarda_solo_en_la_memoria_del_lead(self):
+        t = self.con_visita("El mío es 40000001 y el de mi hermana 40000002")
+        r = t.llamar("guardar_dato_del_lead", campo="dni_visitantes", valor="40000001, 40000002",
+                     cita="El mío es 40000001 y el de mi hermana 40000002")
+        self.assertEqual((r["ok"], r["guardado"]), (True, "2 DNI"))
+        self.assertEqual(t.memoria["lead"]["dni_visitantes"]["valor"], "40000001, 40000002")
+        # El número no sale de la memoria: ni a las acciones (traza del turno) ni a la solicitud del asesor.
+        self.assertNotIn("4000000", str(t.herramientas.acciones) + str(r))
+        self.assertNotIn("4000000", str(campana.derivacion(t.herramientas.acciones, "sí")))
+        self.assertNotIn("4000000", str(campana.criterios(t.memoria)))
+        contexto = instrucciones.contexto(t.memoria, None, None, False, "hola", ahora=AHORA)
+        self.assertIn("DNI para gestionar la visita: recibido", contexto)
+        self.assertNotIn("4000000", contexto)
+        self.assertEqual(memoria.cargar({"agente": t.memoria}, None)["lead"]["dni_visitantes"]["valor"],
+                         "40000001, 40000002")
+        # La respuesta no repite los números.
+        self.assertEqual(t.revisar("¡Gracias! 😊 Con esto un asesor gestiona la visita y te confirma."), [])
+        self.assertIn("G1", t.revisar("¡Gracias! Anoté el 40000001 😊"))
+
+    def test_solo_numeros_de_dni_que_escribio_el_cliente(self):
+        t = self.con_visita("mi dni es 40000001")
+        for valor, cita in (("40000003", "mi dni es 40000001"), ("1234", "mi dni es 40000001"),
+                            ("40000001 gana bien", "mi dni es 40000001"), ("400000011", "mi dni es 40000001")):
+            with self.subTest(valor=valor):
+                self.assertFalse(t.llamar("guardar_dato_del_lead", campo="dni_visitantes", valor=valor, cita=cita)["ok"])
+        self.assertIsNone(t.memoria["lead"]["dni_visitantes"])
+
+    def test_no_se_pide_sin_una_visita_registrada(self):
+        t = Turno("mi dni es 40000001")
+        self.assertFalse(t.llamar("guardar_dato_del_lead", campo="dni_visitantes", valor="40000001",
+                                  cita="mi dni es 40000001")["ok"])
+
+
 class GuardasDeAgendaTest(unittest.TestCase):
     def test_no_se_propone_una_hora_sin_consultar_la_agenda(self):
         t = Turno("¿Puedo ir mañana por la tarde?")
