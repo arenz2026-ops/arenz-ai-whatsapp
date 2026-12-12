@@ -137,5 +137,46 @@ class DatosDichosTest(unittest.TestCase):
         self.assertIsNone(app.without_unsaid_fields(None, "hola"))
 
 
+
+DOLARES = {"operation": "compra", "property_type": "departamento", "districts": ["Surco"], "budget_max": 300000, "currency": "USD"}
+PREGUNTAS_POR_EL_PRECIO = ("Por lo que veo tu precio es en soles o me equivoco", "Veo tu precio que tiene signo de soles",
+                           "son soles?", "¿Los precios están en dólares?", "cuanto cuesta en soles", "¿puedo pagar en dólares?")
+
+
+class MonedaTest(unittest.TestCase):
+    """10/12: con 300 mil dólares, "¿tu precio es en soles?" pasó el presupuesto a S/ 300,000 y el bot buscó en soles."""
+
+    def test_preguntar_por_la_moneda_del_precio_no_cambia_la_del_cliente(self):
+        previo = banco.historial("qualified", DOLARES, "300 mil dólares", "Con lo que me contaste tengo 4.")
+        for texto in PREGUNTAS_POR_EL_PRECIO:
+            for modo in ("on", "off"):
+                for intent in ("general_question", "property_search"):
+                    with self.subTest(texto=texto, modo=modo, intent=intent):
+                        r = turno(previo, texto, observacion(intent, **{**DOLARES, "currency": "PEN"}), modo)
+                        self.assertEqual((r.criterios.get("currency"), r.criterios.get("budget_max")), ("USD", 300000))
+                        self.assertNotIn("S/ 300,000", r.visible)
+
+    def test_la_capa_deterministica_tampoco(self):
+        for texto in PREGUNTAS_POR_EL_PRECIO:
+            o = app.with_explicit_operation({"intent": "general_question", "slot_updates": {}}, texto)
+            self.assertNotIn("currency", o["slot_updates"], texto)
+        o = app.with_explicit_operation({"intent": "property_search", "slot_updates": {}}, "300 mil dólares")
+        self.assertEqual((o["slot_updates"]["currency"], o["slot_updates"]["budget_max"]), ("USD", 300000))
+
+    def test_cuando_dice_su_moneda_si_cuenta(self):
+        for texto in ("Mi presupuesto es en dólares", "en dólares", "tengo 300 mil soles", "S/ 285,000",
+                      "¿hay algo hasta 300 mil dólares?", "¿Tienen precios hasta 300 mil dólares?", "mis ahorros están en soles"):
+            self.assertTrue(app.states_own_currency(normalize_client_text(texto)), texto)
+            o = limpia(texto, observacion(**{**DOLARES, "currency": "PEN"}))
+            self.assertEqual(o["slot_updates"]["currency"], "PEN", texto)
+
+    def test_respuesta_a_la_pregunta_de_la_moneda(self):
+        previo = banco.historial("qualification", {"districts": ["Surco"], "budget_max": 300000}, "300 mil",
+                                 "¿Ese monto es en soles o en dólares?")
+        for texto in ("¿en dólares?", "dólares", "soles"):
+            o = limpia(texto, observacion(currency="USD"), previo)
+            self.assertEqual(o["slot_updates"]["currency"], "USD", texto)
+
+
 if __name__ == "__main__":
     unittest.main()
