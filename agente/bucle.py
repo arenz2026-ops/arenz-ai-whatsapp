@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from agente import busqueda, guardas, instrucciones, memoria as memorias, tarjeta
 from agente.datos import ANUNCIO, CAMPANA, CONFIRMADO, MARCA
 from agente.escritura import MAX_FOTOS
-from agente.ficha import Fichas
+from agente.ficha import Fichas, sin_pregunta_de_cierre
 from agente.herramientas import Herramientas, validar
 from agente.modelos import ErrorDelModelo, costo
 
@@ -219,6 +219,9 @@ def _resultado(turno, inventario, estado, texto, memoria, herramientas, argument
                 listado, listado_guardado = busqueda.listado(inventario, memoria, accion["referencias"], MARCA)
             elif accion["tipo"] == "enviar_ficha":
                 ficha = fichas.ficha(accion["referencia"])
+                if ficha and (guardas.visita_en_curso(herramientas.registro)
+                              or accion["referencia"] in (memoria.get("visitas") or [])):
+                    ficha = sin_pregunta_de_cierre(ficha)   # ya pidió la visita: no se le vuelve a ofrecer
                 fotos += [{"reference": accion["referencia"], "url": u}
                           for u in _fotos_de_la_ficha(inventario, memoria, accion["referencia"])]
             elif accion["tipo"] == "enviar_fotos":

@@ -404,6 +404,30 @@ def _horas_de_la_agenda(registro, antes):
     return _horas_dichas(" ".join(textos))
 
 
+# El cliente pide la visita en este mensaje ("quiero visitarlo", "¿cuándo puedo ir a verlo?"). No cuenta lo que ya
+# pasó ("ya lo visité") ni un rechazo ("no quiero visitarlo").
+PIDE_VISITA = re.compile(
+    r"\b(?:quiero|queremos|quisiera|quisi[eé]ramos|deseo|deseamos|me\s+gustar[ií]a|nos\s+gustar[ií]a|me\s+interesa|"
+    r"nos\s+interesa|puedo|podemos|podr[ií]a(?:mos)?|se\s+puede|cu[aá]ndo|para)\b[^.!?\n]{0,40}?"
+    r"\b(?:visit(?:ar(?:l[oa])?|a)|ir\s+a\s+ver(?:l[oa])?|ver(?:l[oa])\b|conocer(?:l[oa])?)\b|"
+    r"\b(?:puedo|podemos|podr[ií]a(?:mos)?)\s+(?:ir|pasar)\b|\bagend\w+\s+(?:una\s+|la\s+)?visita\b|\bcoordin\w+\s+(?:una\s+|la\s+)?visita\b", re.IGNORECASE)
+NO_QUIERE = re.compile(r"\bno\s+(?:quiero|queremos|deseo|me\s+interesa|puedo|podemos|podr[ií]a)\b", re.IGNORECASE)
+
+
+def pide_visita(texto):
+    return bool(PIDE_VISITA.search(texto or "")) and not NO_QUIERE.search(texto or "")
+
+
+def _entrega_inmediata(registro, foco):
+    """La unidad en foco es de entrega inmediata según ficha_unidad (las visitas solo son para esas)."""
+    for r in registro or []:
+        resultado = r.get("resultado") if isinstance(r, dict) else None
+        if r.get("nombre") == "ficha_unidad" and isinstance(resultado, dict) and resultado.get("encontrada"):
+            entrega = resultado.get("entrega")
+            return (entrega.get("valor") if isinstance(entrega, dict) else entrega) == "inmediata"
+    return False
+
+
 def g3_promesas(revision):
     registro, acciones = revision.registro, revision.acciones
     antes = revision.memoria_antes or {}
@@ -419,8 +443,15 @@ def g3_promesas(revision):
                 or (foco and foco in (antes.get("visitas_con_hora") or {})))
     if visita and not con_hora and VISITA_FIRME.search(texto):
         fallos.append(Fallo("G3", "das la visita por registrada o agendada, pero ninguna hora quedó comprobada en la "
-                                  "agenda: di que registraste su solicitud de visita y que un asesor le confirmará el "
-                                  "día y la hora, o usa consultar_agenda y propón una hora libre"))
+                                  "agenda: usa consultar_agenda y propón una hora libre; solo si la agenda no está "
+                                  "disponible, di que registraste su solicitud de visita y que un asesor le confirmará "
+                                  "el día y la hora"))
+    actual = (revision.mensajes_cliente or [""])[0]
+    if (foco and pide_visita(actual) and not con_hora and _entrega_inmediata(registro, foco)
+            and not any(r.get("nombre") in ("consultar_agenda", "registrar_visita") for r in registro or [])):
+        fallos.append(Fallo("G3", "el cliente pide la visita y no revisaste la agenda: llama a consultar_agenda (con el "
+                                  "día que dijo, o con la fecha vacía si no dijo día) y propón de frente una hora "
+                                  "libre como hora preliminar"))
     ofrece_hora = any(HORA_OFRECIDA.search(o) and CUANDO.search(o) for o in afirmaciones(revision.mensaje))
     if ofrece_hora and not (_ok(registro, "consultar_agenda") or con_hora):
         fallos.append(Fallo("G3", "propones un día u hora de visita sin revisar la agenda: llama a consultar_agenda "
@@ -556,6 +587,21 @@ def _numero_de_preguntas(mensaje):
     return len(re.findall(r"\?+", mensaje or ""))
 
 
+def visita_en_curso(revision_o_registro, memoria=None):
+    """En este turno se está coordinando la visita: el agente revisó la agenda o la registró. La ficha va entonces sin
+    su pregunta de cierre ("¿Quieres que coordinemos una visita?") y la pregunta del turno es la del agente (la hora)."""
+    registro = getattr(revision_o_registro, "registro", revision_o_registro)
+    return any(isinstance(r, dict) and r.get("nombre") in ("consultar_agenda", "registrar_visita")
+               and (r.get("resultado") or {}).get("ok") for r in registro or [])
+
+
+def _con_hora_pendiente(revision, foco):
+    """La visita quedó como solicitud sin hora y en este turno se revisó la agenda para proponerle una: preguntar si
+    esa hora le queda bien no es volver a ofrecer la visita."""
+    antes = revision.memoria_antes or {}
+    return foco not in (antes.get("visitas_con_hora") or {}) and _ok(revision.registro, "consultar_agenda")
+
+
 def g6_forma(revision):
     mensaje = (revision.mensaje or "").strip()
     fallos = []
@@ -567,7 +613,7 @@ def g6_forma(revision):
     cantidad = _numero_de_preguntas(mensaje)
     if _acciones(revision.acciones, "cerrar") and cantidad:
         fallos.append(Fallo("G6", "cerraste la conversación: despídete sin hacer preguntas"))
-    elif _acciones(revision.acciones, "enviar_ficha") and cantidad:
+    elif _acciones(revision.acciones, "enviar_ficha") and cantidad and not visita_en_curso(revision):
         fallos.append(Fallo("G6", "la ficha que envía el código ya termina con una pregunta: no agregues otra"))
     elif _acciones(revision.acciones, "mostrar_opciones") and cantidad:
         fallos.append(Fallo("G6", "la lista de opciones que envía el código ya pide elegir una: no agregues preguntas"))
@@ -586,8 +632,8 @@ def g6_forma(revision):
                 fallos.append(Fallo("G6", f"preguntas por {campo.replace('_', ' ')}, pero el cliente ya lo dijo: no "
                                           "lo vuelvas a preguntar"))
         foco = (revision.memoria or {}).get("unidad_en_foco")
-        if re.search(r"\bvisita", pregunta, re.IGNORECASE) and foco in ((revision.memoria_antes or {}).get("visitas")
-                                                                         or []):
+        if (re.search(r"\bvisita", pregunta, re.IGNORECASE) and not _con_hora_pendiente(revision, foco)
+                and foco in ((revision.memoria_antes or {}).get("visitas") or [])):
             fallos.append(Fallo("G6", "la visita ya está registrada: no la vuelvas a ofrecer"))
     if PRESENTACION.search(mensaje) and any(t.get("rol") == "bot" for t in revision.historial or []):
         fallos.append(Fallo("G6", "no te vuelvas a presentar: ya conversaste con el cliente"))

@@ -55,11 +55,14 @@ ESPECIFICACIONES = [
      "parametros": _objeto({"referencia": REFERENCIA,
                             "cantidad": {"type": "integer", "description": f"De 1 a {MAX_FOTOS}."}})},
     {"nombre": "consultar_agenda",
-     "descripcion": "Revisa la agenda del asesor para un día y devuelve las horas libres para una visita. Úsala "
+     "descripcion": "Revisa la agenda del asesor (un día, o los próximos si el cliente no dijo día) y devuelve las "
+                    "horas libres para una visita. Úsala en cuanto el cliente pida visitar, y "
                     "siempre antes de proponer, aceptar o registrar un día u hora de visita: nunca ofrezcas una hora "
                     "que no salga de aquí.",
      "parametros": _objeto({"fecha": {"type": "string",
-                                      "description": "El día que pidió el cliente, AAAA-MM-DD (del contexto del turno)."},
+                                      "description": "El día que pidió el cliente, AAAA-MM-DD (del contexto del turno), o cadena "
+                                                     "vacía si no dijo día: devuelve las primeras horas libres, "
+                                                     "primero de sábado y domingo."},
                             "franja": {"type": "string", "enum": list(agendas.FRANJAS),
                                        "description": "manana (hasta la 1 p. m.), tarde o cualquiera."}})},
     {"nombre": "registrar_visita",
