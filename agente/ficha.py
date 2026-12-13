@@ -95,6 +95,14 @@ def armar_ficha(datos):
     return texto
 
 
+def sin_pregunta_de_cierre(texto):
+    """La ficha sin su pregunta de cierre (la de la visita o la de planos y brochure). Para cuando el cliente ya pidió
+    la visita: la pregunta del turno es la del agente, con la hora que propone."""
+    for cierre in (VISITA_INMEDIATA, VISITA_FUTURA):
+        texto = (texto or "").replace(f"\n\n{cierre}", "", 1)
+    return texto
+
+
 def huella(datos):
     """Identifica el contenido de la ficha: si cambia un dato (precio, aviso, tarjeta…), cambia la huella."""
     return hashlib.sha256(json.dumps(datos, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()[:16]

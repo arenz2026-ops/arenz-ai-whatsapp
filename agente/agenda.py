@@ -31,6 +31,7 @@ DIAS_MAXIMO = 14
 PRIMERA_HORA, ULTIMA_HORA = 9, 18        # las visitas empiezan desde las 9:00 y terminan a más tardar a las 18:00
 FRANJAS = {"manana": (PRIMERA_HORA, 13), "tarde": (13, ULTIMA_HORA), "cualquiera": (PRIMERA_HORA, ULTIMA_HORA)}
 MAX_HORAS = 4                            # horas libres que se le dan a la IA por consulta
+DIAS_PROPUESTOS, HORAS_POR_DIA = 2, 2    # sin día pedido: hasta dos días (sábado y domingo primero), dos horas de cada uno
 ES_VISITA = re.compile(r"^\s*visita\b", re.IGNORECASE)
 DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 
@@ -176,11 +177,14 @@ def consultar(agenda, fecha, franja, ahora=None):
     estado: libre (con las horas libres de esa franja), ocupada (sin hueco en la franja; trae las horas libres del
     resto del día, si hay) o no_disponible (no se pudo leer la agenda, o la fecha no se puede ofrecer)."""
     ahora = en_lima(ahora)
-    dia = leer_fecha(fecha)
-    if dia is None:
-        return {"ok": False, "error": "fecha debe ser AAAA-MM-DD (mira los próximos días del contexto)"}
     if franja not in FRANJAS:
         return {"ok": False, "error": f"franja debe ser una de: {', '.join(FRANJAS)}"}
+    if not (fecha or "").strip():
+        return proximas(agenda, franja, ahora)
+    dia = leer_fecha(fecha)
+    if dia is None:
+        return {"ok": False, "error": "fecha debe ser AAAA-MM-DD (mira los próximos días del contexto), o vacía si el "
+                                      "cliente no dijo día"}
     motivo = _motivo_de_rechazo(dia, None, ahora)
     if motivo:
         return {"ok": False, "error": motivo}
@@ -206,6 +210,39 @@ def consultar(agenda, fecha, franja, ahora=None):
                       else "Ese día no tiene hueco: pregunta por otro día y vuelve a consultar.")
                       + " No digas que la visita está registrada."))
     return salida
+
+
+def proximas(agenda, franja="cualquiera", ahora=None):
+    """consultar_agenda sin fecha: el cliente pidió la visita sin decir día (12/12: "quiero visitarlo" recibió "un
+    asesor te confirmará el día y la hora" en vez de una hora). Devuelve las primeras horas libres de los próximos
+    días, primero sábados y domingos (los días preferidos para visitar); si ninguno tiene hueco, de los otros días.
+    Nunca lanza."""
+    ahora = en_lima(ahora)
+    if agenda is None:
+        return {"ok": True, "estado": NO_DISPONIBLE, "indicacion": SIN_REVISAR}
+    dias = [ahora.date() + timedelta(days=i) for i in range(DIAS_MAXIMO + 1)]
+    orden = [d for d in dias if d.weekday() >= 5] + [d for d in dias if d.weekday() < 5]
+    encontrados = []
+    try:
+        for dia in orden:
+            if len(encontrados) >= DIAS_PROPUESTOS or (encontrados and dia.weekday() < 5):
+                break
+            libres = _libres(dia, franja, _tramos_del_dia(agenda, dia), ahora)
+            if libres:
+                encontrados.append((dia, libres[:HORAS_POR_DIA]))
+    except Exception as error:  # noqa: BLE001 — sin agenda no se propone nada; el turno sigue
+        logger.warning("Agenda no disponible: %s", type(error).__name__)
+        return {"ok": True, "estado": NO_DISPONIBLE, "indicacion": SIN_REVISAR}
+    if not encontrados:
+        return {"ok": True, "estado": OCUPADA, "horas_libres": [],
+                "indicacion": (f"No hay hueco en los próximos {DIAS_MAXIMO} días. Registra la solicitud con "
+                               "registrar_visita (fecha y hora vacías) y di que un asesor confirmará el día y la hora.")}
+    horas = [{"dia": texto_de_dia(dia), "fecha": dia.isoformat(), "hora": h.strftime("%H:%M"),
+              "texto": texto_de_hora(h)} for dia, libres in encontrados for h in libres]
+    return {"ok": True, "estado": LIBRE, "duracion_de_la_visita": "1 hora", "horas_libres": horas,
+            "indicacion": ("El cliente no dijo día: propón de frente la primera de estas horas, con su día, como hora "
+                           "preliminar, y pregúntale si le queda bien (puedes nombrar una segunda como alternativa). "
+                           "No le preguntes qué día prefiere. Cuando acepte, registrar_visita con esa fecha y esa hora.")}
 
 
 def verificar(agenda, fecha, hora, ahora=None):

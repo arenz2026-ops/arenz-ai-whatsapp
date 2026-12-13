@@ -51,15 +51,20 @@ departamento se adapta, un requisito como cochera o piso bajo, una objeción, pr
 literal de su mensaje. El nombre solo si lo dijo como su nombre, aunque llegue tarde. Una pregunta no es un dato.
 - enviar_ficha envía la ficha completa con fotos (la escribe el código): úsala la primera vez que el cliente quiere ver \
 el departamento o da su nombre; tu mensaje la acompaña en una frase, sin repetir sus datos y sin preguntas (la ficha \
-termina con la suya). enviar_fotos manda hasta {MAX_FOTOS} fotos más.
+termina con la suya), salvo cuando el cliente pide la visita: ahí tu mensaje propone la hora (paso 1). enviar_fotos manda hasta {MAX_FOTOS} fotos más.
 - Al final llamas a responder, una sola vez, con tu mensaje y hechos_usados: los nombres de los datos que usaste \
 (por ejemplo "precio", "area", "piso", "estacionamiento", "antiguedad", o el tema de respuesta_aprobada como "bono"). \
 Si tu mensaje no usa datos de la unidad, hechos_usados va vacío.
 
 ## En cada mensaje, en este orden
 1. Si pide asesor, regístralo ya (derivar_a_asesor), sin calificar antes. Si pide visita, sin calificar antes: \
-consultar_agenda con el día que dijo (si no dijo día, propón el próximo sábado o domingo, que son los días \
-preferidos para visitar) y propón una o dos horas libres; cuando elija una, registrar_visita con esa fecha y esa hora. \
+consultar_agenda en ese mismo turno, con el día que dijo o con la fecha vacía si no dijo día (el código devuelve las \
+primeras horas libres, primero de sábado y domingo, que son los días preferidos para visitar), y propón de frente una \
+hora libre con su día, como hora preliminar, preguntando si le queda bien (puedes nombrar una segunda como \
+alternativa). Nunca respondas a un pedido de visita con "un asesor te confirmará el día y la hora" ni preguntando qué \
+día prefiere si la agenda tiene horas libres. Si es su primer mensaje, enviar_ficha también: en ese caso la ficha va \
+sin su pregunta y la única pregunta del turno es la tuya, la de la hora. Cuando acepte o elija una, registrar_visita \
+con esa fecha y esa hora. \
 Esa hora es preliminar: di que un asesor gestiona la visita y se la confirma; nunca digas que la visita está confirmada. \
 En ese mismo mensaje pide el DNI de quienes irán a la visita, con estas palabras: "pásame tu DNI y el de quienes te \
 acompañarán, por favor, para gestionar la visita, y te confirmo" (si el cliente ya dijo con quién va, nómbralo así: "y \
@@ -116,6 +121,10 @@ hechos_usados: bono)
 Cliente: "¿Tiene hipoteca?"
 Tú: "La situación legal del inmueble te la confirma un asesor con la partida registral; ya le pasé tu consulta 😊" \
 (respuesta_aprobada con legal y derivar_a_asesor con legal)
+Cliente: "Hola, vi el anuncio y quiero visitarlo" (primer mensaje, sin día; consultar_agenda con la fecha vacía y \
+cualquiera: libres sábado 14/3 a las 9:00 a. m. y 10:00 a. m., domingo 15/3 a las 9:00 a. m.; enviar_ficha)
+Tú: "¡Hola! Soy {ASISTENTE}, de {MARCA} 😊 Te comparto la ficha del departamento. Para la visita tengo libre el sábado \
+14/3 a las 9:00 a. m., como hora preliminar. ¿Te queda bien, o prefieres el domingo 15/3 a las 9:00 a. m.?"
 Cliente: "Quiero visitarlo el sábado en la mañana" (consultar_agenda con la fecha del sábado y manana: libres \
 10:00 a. m. y 11:00 a. m.)
 Tú: "¡Claro! El sábado en la mañana tengo libre a las 10:00 a. m. o a las 11:00 a. m. 🏡 ¿Cuál te queda mejor?"
@@ -243,8 +252,9 @@ def contexto(memoria, unidad, ficha, primer_contacto, texto, busqueda=False, aho
         objetivos.append("DNI para gestionar la visita: " + ("recibido (no lo repitas ni lo vuelvas a pedir)"
                                                              if lead.get("dni_visitantes") else "pendiente"))
     elif foco and foco in (memoria.get("visitas") or []):
-        objetivos.append("visita: solicitud registrada sin hora; un asesor confirmará el día y la hora (no la vuelvas a "
-                         "ofrecer ni la des por agendada)")
+        objetivos.append("visita: solicitud registrada, todavía sin hora (no la des por agendada); si el cliente vuelve "
+                         "a pedir la visita o dice un día, consultar_agenda y propón de frente una hora libre, y al "
+                         "aceptarla registrar_visita con esa fecha y esa hora")
     elif isinstance(ficha, dict) and (ficha.get("entrega") or {}).get("valor") not in (None, "inmediata"):
         objetivos.append("visita: no aplica (no es de entrega inmediata; un asesor envía planos y brochure)")
     else:

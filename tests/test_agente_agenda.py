@@ -8,6 +8,7 @@ import unittest
 from datetime import datetime
 
 from agente import agenda, bucle, campana, ficha, guardas, instrucciones, lectura, memoria
+from agente import ficha as ficha_del_codigo
 from agente.escritura import Escritura
 from agente.herramientas import Herramientas
 from test_agente import REF, Inventario
@@ -81,7 +82,7 @@ class ConsultarTest(unittest.TestCase):
         self.assertEqual(agenda.verificar(AgendaFalsa([]), DOMINGO, "15:00", ahora)[0], "ocupada")
 
     def test_fechas_que_no_se_ofrecen(self):
-        for fecha in ("2026-03-06", "2026-03-30", "mañana", ""):
+        for fecha in ("2026-03-06", "2026-03-30", "mañana"):
             with self.subTest(fecha=fecha):
                 self.assertFalse(agenda.consultar(AgendaFalsa(), fecha, "tarde", AHORA)["ok"])
         self.assertFalse(agenda.consultar(AgendaFalsa(), DOMINGO, "noche", AHORA)["ok"])
@@ -300,10 +301,80 @@ class GuardasDeAgendaTest(unittest.TestCase):
 
     def test_las_instrucciones_piden_revisar_la_agenda(self):
         self.assertIn("consultar_agenda", instrucciones.INSTRUCCIONES)
-        self.assertIn("sábado o domingo", instrucciones.INSTRUCCIONES)
+        self.assertIn("primero de sábado y domingo", instrucciones.INSTRUCCIONES)
+        self.assertIn("propón de frente una hora libre", instrucciones.INSTRUCCIONES)
         self.assertIn("nunca digas que la visita está confirmada", instrucciones.INSTRUCCIONES)
         self.assertNotIn("Registré tu visita para el sábado en la mañana; un asesor te confirmará la hora",
                          instrucciones.INSTRUCCIONES)
+
+
+class VisitaSinDiaTest(unittest.TestCase):
+    """12/12: "vi el anuncio y quiero visitarlo" recibió "un asesor te confirmará el día y la hora" y la ficha con su
+    pregunta de la visita. Sin día, el agente propone de frente una hora libre, primero de sábado o domingo."""
+    PIDE = "Hola, vi el anuncio del depa y quiero visitarlo"
+
+    def test_sin_fecha_devuelve_horas_de_sabado_y_domingo(self):
+        r = agenda.consultar(AgendaFalsa(), "", "cualquiera", AHORA)     # sábado 7/3, 6:08 p. m.: hoy ya no hay hueco
+        self.assertEqual(r["estado"], "libre")
+        self.assertEqual([(h["dia"], h["hora"]) for h in r["horas_libres"]],
+                         [("domingo 8/3", "12:00"), ("domingo 8/3", "13:00"),
+                          ("sábado 14/3", "09:00"), ("sábado 14/3", "10:00")])
+        self.assertIn("propón de frente", r["indicacion"])
+
+    def test_sin_fin_de_semana_libre_ofrece_otro_dia(self):
+        llenos = [tarea("Visita con Ana (cliente)", dia, f"{h:02d}:00")
+                  for dia in ("2026-03-07", "2026-03-08", "2026-03-14", "2026-03-15", "2026-03-21")
+                  for h in range(9, 18)]
+        r = agenda.consultar(AgendaFalsa(llenos), "", "cualquiera", AHORA)
+        self.assertEqual([(h["dia"], h["hora"]) for h in r["horas_libres"]],
+                         [("lunes 9/3", "09:00"), ("lunes 9/3", "10:00")])
+
+    def test_sin_agenda_no_propone(self):
+        self.assertEqual(agenda.consultar(None, "", "cualquiera", AHORA)["estado"], "no_disponible")
+        self.assertEqual(agenda.consultar(AgendaFalsa(error=RuntimeError("x")), "", "cualquiera", AHORA)["estado"],
+                         "no_disponible")
+
+    def test_pedir_la_visita_exige_revisar_la_agenda(self):
+        t = Turno(self.PIDE)
+        evasiva = "¡Hola! 😊 Te cuento que un asesor coordina la visita contigo."
+        self.assertIn("G3", t.revisar(evasiva))
+        t.llamar("consultar_agenda", fecha="", franja="cualquiera")
+        self.assertEqual(t.revisar("¡Hola! 😊 Para la visita tengo libre el domingo 8/3 a las 12:00 p. m., como hora "
+                                   "preliminar. ¿Te queda bien?"), [])
+
+    def test_lo_que_no_es_pedir_la_visita(self):
+        for texto in ("No quiero visitarlo todavía", "¿Cuánto cuesta?", "Ya lo visité ayer", "Gracias"):
+            with self.subTest(texto=texto):
+                self.assertFalse(guardas.pide_visita(texto))
+        for texto in (self.PIDE, "¿Cuándo puedo ir a verlo?", "me gustaría conocerlo", "podemos coordinar una visita?",
+                      "¿Puedo ir mañana?"):
+            with self.subTest(texto=texto):
+                self.assertTrue(guardas.pide_visita(texto))
+
+    def test_con_la_ficha_la_unica_pregunta_es_la_de_la_hora(self):
+        t = Turno(self.PIDE)
+        t.llamar("enviar_ficha", referencia=REF)
+        propuesta = ("¡Hola! 😊 Te comparto la ficha. Para la visita tengo libre el domingo 8/3 a las 12:00 p. m., como "
+                     "hora preliminar. ¿Te queda bien?")
+        self.assertIn("G6", t.revisar("¡Hola! 😊 Te comparto la ficha. ¿Te animas a verlo?"))
+        t.llamar("consultar_agenda", fecha="", franja="cualquiera")
+        self.assertEqual(t.revisar(propuesta), [])
+        self.assertIn("G6", t.revisar(propuesta + " ¿O prefieres otro día?"))
+        ficha = "🏠 FICHA\n\n¿Quieres que coordinemos una visita al departamento?\n\nRef. X\n\n⚠️ Aviso"
+        self.assertEqual(ficha_del_codigo.sin_pregunta_de_cierre(ficha), "🏠 FICHA\n\nRef. X\n\n⚠️ Aviso")
+
+    def test_una_solicitud_sin_hora_recibe_una_hora(self):
+        estado = {"agente": {**memoria.nueva(), "unidad_en_foco": REF, "visitas": [REF]}}
+        t = Turno(self.PIDE, estado=estado)
+        contexto = instrucciones.contexto(t.memoria, None, None, False, self.PIDE, ahora=AHORA)
+        self.assertIn("todavía sin hora", contexto)
+        self.assertNotIn("no la vuelvas a ofrecer", contexto)
+        self.assertIn("G3", t.revisar("Registré tu solicitud de visita y un asesor te confirmará el día y la hora 😊"))
+        t.llamar("consultar_agenda", fecha="", franja="cualquiera")
+        self.assertEqual(t.revisar("Para tu visita tengo libre el domingo 8/3 a las 12:00 p. m., como hora preliminar. "
+                                   "¿Te queda bien esa hora para la visita?"), [])
+        r = t.llamar("registrar_visita", referencia=REF, preferencia=self.PIDE, fecha=DOMINGO, hora="12:00")
+        self.assertEqual((r["agenda"], t.memoria["visitas_con_hora"][REF]), ("libre", "domingo 8/3 a las 12:00 p. m."))
 
 
 class EstacionamientoCercanoTest(unittest.TestCase):
