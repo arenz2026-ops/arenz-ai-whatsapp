@@ -414,3 +414,106 @@ class EstacionamientoCercanoTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Respuesta:
+    def __init__(self, filas=None, falla=None):
+        self.filas, self.falla = filas if filas is not None else [], falla
+
+    def raise_for_status(self):
+        if self.falla:
+            raise self.falla
+
+    def json(self):
+        return self.filas
+
+
+class Supabase:
+    """Un Supabase de mentira para Agenda.crear_visita: guarda lo que se pide, se crea y se corrige."""
+    url, headers = "https://ejemplo.invalid", {"apikey": "x"}
+
+    def __init__(self, leads=None, tareas=None, falla=None):
+        self.leads = [{"id": "lead-1", "assigned_to": "asesor-1"}] if leads is None else leads
+        self.lista, self.falla, self.creadas, self.corregidas = tareas or [], falla, [], []
+
+    def pedir(self, url, headers=None, timeout=None, params=None):
+        return Respuesta(self.leads if url.endswith("/crm_leads") else self.lista)
+
+    def publicar(self, url, headers=None, timeout=None, json=None):
+        self.creadas.append(json)
+        return Respuesta(falla=self.falla)
+
+    def corregir(self, url, headers=None, timeout=None, params=None, json=None):
+        self.corregidas.append((dict(params), json))
+        return Respuesta()
+
+    def agenda(self):
+        return agenda.Agenda(self, pedir=self.pedir, publicar=self.publicar, corregir=self.corregir)
+
+
+class TareaDeVisitaTest(unittest.TestCase):
+    """Cuando el cliente acepta una hora libre, la visita queda como tarea del CRM a esa hora, marcada como preliminar."""
+    INICIO = datetime.fromisoformat("2026-03-08T15:00:00-05:00")
+
+    def tarea(self, nombre="Ana", preferencia="El domingo a las 3"):
+        return agenda.tarea_de_visita(REF, self.INICIO, nombre, preferencia)
+
+    def test_titulo_y_detalle_de_la_tarea(self):
+        t = self.tarea()
+        self.assertEqual(t["title"], "Visita preliminar por confirmar con Ana (cliente)")
+        self.assertEqual(t["due_at"], "2026-03-08T15:00:00-05:00")
+        # Solo estos datos: la tarea no lleva el DNI ni ningún otro dato del lead.
+        self.assertEqual(set(t), {"title", "detail", "due_at", "referencia"})
+        self.assertIn("Hora preliminar, por confirmar: domingo 8/3 a las 3:00 p. m.", t["detail"])
+        self.assertIn(f"Ref. {REF}.", t["detail"])
+        # El único paréntesis del título es "(cliente)", también si el nombre trae uno; sin nombre, sin "con".
+        self.assertEqual(agenda.tarea_de_visita(REF, self.INICIO, "Ana (hija)")["title"].count("("), 1)
+        self.assertEqual(agenda.tarea_de_visita(REF, self.INICIO)["title"], "Visita preliminar por confirmar (cliente)")
+        self.assertNotIn("escribió", agenda.tarea_de_visita(REF, self.INICIO, None, "sin_preferencia")["detail"])
+
+    def test_la_tarea_ocupa_su_hora_en_la_agenda(self):
+        ocupada = AgendaFalsa([*TAREAS, {k: self.tarea()[k] for k in ("title", "due_at")}])
+        self.assertNotIn("15:00", horas(agenda.consultar(ocupada, DOMINGO, "tarde", AHORA)))
+        self.assertIn("15:00", horas(agenda.consultar(AgendaFalsa(), DOMINGO, "tarde", AHORA)))
+
+    def test_registrar_visita_con_hora_deja_la_tarea_en_la_accion_y_sin_hora_no(self):
+        t = Turno("Mañana a las 3 de la tarde")
+        t.memoria["lead"]["nombre"] = {"valor": "Ana", "fuente": "cliente"}
+        t.llamar("registrar_visita", referencia=REF, preferencia="Mañana a las 3 de la tarde", fecha=DOMINGO, hora="15:00")
+        accion = t.herramientas.acciones[-1]
+        self.assertEqual(accion["tarea"]["title"], "Visita preliminar por confirmar con Ana (cliente)")
+        self.assertEqual(accion["tarea"]["due_at"], accion["inicio"])
+        self.assertEqual(campana.tarea_de_visita(t.herramientas.acciones), accion["tarea"])
+        otro = Turno("Quiero visitarlo")
+        otro.llamar("registrar_visita", referencia=REF, preferencia="sin_preferencia", fecha="", hora="")
+        self.assertIsNone(campana.tarea_de_visita(otro.herramientas.acciones))
+
+    def test_crea_la_tarea_para_el_lead_del_telefono(self):
+        base = Supabase()
+        self.assertEqual(base.agenda().crear_visita("51900000001", self.tarea()), "creada")
+        self.assertEqual(base.creadas, [{"title": "Visita preliminar por confirmar con Ana (cliente)",
+                                         "detail": self.tarea()["detail"], "due_at": "2026-03-08T15:00:00-05:00",
+                                         "lead_id": "lead-1", "assigned_to": "asesor-1"}])
+
+    def test_le_pone_la_hora_a_la_tarea_que_abrio_el_crm_en_vez_de_crear_otra(self):
+        base = Supabase(tareas=[{"id": "t-9", "title": f"Coordinar visita · {REF}", "due_at": "2026-03-08T23:10:00+00:00"}])
+        self.assertEqual(base.agenda().crear_visita("51900000001", self.tarea()), "actualizada")
+        self.assertEqual(base.creadas, [])
+        (filtro, cambio), = base.corregidas
+        self.assertEqual(filtro["id"], "eq.t-9")
+        self.assertEqual((cambio["title"], cambio["due_at"]),
+                         ("Visita preliminar por confirmar con Ana (cliente)", "2026-03-08T15:00:00-05:00"))
+
+    def test_no_la_duplica_ni_la_crea_sin_lead(self):
+        ya = Supabase(tareas=[{"id": "t-1", "title": "Visita preliminar por confirmar con Ana (cliente)",
+                               "due_at": "2026-03-08T20:00:00+00:00"}])
+        self.assertEqual(ya.agenda().crear_visita("51900000001", self.tarea()), "ya_estaba")
+        sin = Supabase(leads=[])
+        self.assertEqual(sin.agenda().crear_visita("51900000001", self.tarea()), "sin_lead")
+        self.assertEqual((ya.creadas, ya.corregidas, sin.creadas), ([], [], []))
+
+    def test_si_la_agenda_falla_el_turno_sigue(self):
+        rota = Supabase(falla=RuntimeError("sin red"))
+        self.assertEqual(campana.agendar_visita(rota.agenda(), "51900000001", self.tarea()), "error")
+        self.assertIsNone(campana.agendar_visita(rota.agenda(), "51900000001", None))
+        self.assertEqual(campana.agendar_visita(Supabase().agenda(), "51900000001", self.tarea()), "creada")

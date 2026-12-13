@@ -1,8 +1,11 @@
 """Agenda del asesor para las visitas: el agente la revisa antes de ofrecer o registrar una hora.
 
 La agenda son las tareas pendientes con fecha y hora del CRM (crm_tasks con done_at vacío): ahí están las visitas, las
-llamadas y los seguimientos del asesor. El agente solo la LEE (con la clave de servicio de app.ConversationMemoryStore);
-nunca crea, mueve ni cierra tareas.
+llamadas y los seguimientos del asesor. El agente la lee (con la clave de servicio de app.ConversationMemoryStore) y
+solo escribe una cosa: cuando el cliente acepta una hora libre, deja la visita como tarea a esa hora, marcada como
+preliminar y por confirmar (tarea_de_visita y Agenda.crear_visita), para que nadie más reciba la misma hora. Solo en un
+turno que el agente respondió de verdad (AGENTE_IA=campana u on): en la sombra la tarea queda simulada. Nunca mueve ni
+cierra tareas, y la tarea no lleva el DNI de nadie.
 
 Cómo se decide si hay hueco (todo en hora de Lima):
   - las visitas se ofrecen entre las 9:00 a. m. y las 6:00 p. m., a la hora en punto o a la media, y cada una ocupa
@@ -34,6 +37,9 @@ MAX_HORAS = 4                            # horas libres que se le dan a la IA po
 DIAS_PROPUESTOS, HORAS_POR_DIA = 2, 2    # sin día pedido: hasta dos días (sábado y domingo primero), dos horas de cada uno
 ES_VISITA = re.compile(r"^\s*visita\b", re.IGNORECASE)
 DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+
+PREFIJO_TAREA = "Visita preliminar por confirmar"   # empieza con "Visita": ocupa su hora en la agenda (ES_VISITA)
+TAREA_DEL_CRM = "Coordinar visita"                  # la tarea que crm_sync_phone abre con la solicitud de visita del bot
 
 LIBRE, OCUPADA, NO_DISPONIBLE = "libre", "ocupada", "no_disponible"
 SIN_REVISAR = ("No se pudo revisar la agenda: no confirmes ni propongas ninguna hora. Registra la solicitud con "
@@ -89,10 +95,51 @@ def leer_hora(hora):
 class Agenda:
     """Lectura de las tareas pendientes del CRM. memory: app.ConversationMemoryStore (url y headers de Supabase)."""
 
-    def __init__(self, memory, pedir=requests.get):
+    def __init__(self, memory, pedir=requests.get, publicar=requests.post, corregir=requests.patch):
         self.url = getattr(memory, "url", None)
         self.headers = getattr(memory, "headers", None)
-        self.pedir = pedir
+        self.pedir, self.publicar, self.corregir = pedir, publicar, corregir
+
+    def _filas(self, tabla, parametros):
+        respuesta = self.pedir(f"{self.url}/rest/v1/{tabla}", headers=self.headers, timeout=8, params=parametros)
+        respuesta.raise_for_status()
+        filas = respuesta.json()
+        return filas if isinstance(filas, list) else []
+
+    def crear_visita(self, telefono, tarea):
+        """Deja en la agenda la visita con hora preliminar (tarea: la de tarea_de_visita). Devuelve "creada",
+        "actualizada" (era la tarea "Coordinar visita" que el CRM abre sola con la solicitud del bot: se le pone la hora
+        en vez de dejar dos tareas), "ya_estaba" o "sin_lead". Lanza si Supabase falla: quien llama lo registra y sigue,
+        porque la solicitud de visita del turno ya quedó guardada."""
+        if not self.url or not self.headers:
+            raise RuntimeError("sin Supabase")
+        titulo, cuando = (tarea or {}).get("title"), (tarea or {}).get("due_at")
+        if not titulo or not cuando or not telefono:
+            raise ValueError("tarea de visita incompleta")
+        leads = self._filas("crm_leads", [("select", "id,assigned_to"), ("phone", f"eq.{telefono}"), ("limit", "1")])
+        if not leads:
+            return "sin_lead"
+        lead = leads[0]
+        pendientes = self._filas("crm_tasks", [("select", "id,title,due_at"), ("lead_id", f"eq.{lead['id']}"),
+                                               ("done_at", "is.null"), ("limit", "100")])
+        inicio = en_lima(cuando)
+        for fila in pendientes:
+            if (fila.get("title") or "").startswith(PREFIJO_TAREA) and fila.get("due_at") \
+                    and en_lima(str(fila["due_at"])) == inicio:
+                return "ya_estaba"
+        cuerpo = {"title": titulo, "detail": tarea.get("detail"), "due_at": cuando}
+        cabeceras = {**self.headers, "Content-Type": "application/json", "Prefer": "return=minimal"}
+        referencia = tarea.get("referencia")
+        abierta = next((f for f in pendientes if referencia and f.get("title") == f"{TAREA_DEL_CRM} · {referencia}"), None)
+        if abierta:
+            respuesta = self.corregir(f"{self.url}/rest/v1/crm_tasks", headers=cabeceras, timeout=8,
+                                      params=[("id", f"eq.{abierta['id']}"), ("done_at", "is.null")], json=cuerpo)
+            respuesta.raise_for_status()
+            return "actualizada"
+        respuesta = self.publicar(f"{self.url}/rest/v1/crm_tasks", headers=cabeceras, timeout=8,
+                                  json={**cuerpo, "lead_id": lead["id"], "assigned_to": lead.get("assigned_to")})
+        respuesta.raise_for_status()
+        return "creada"
 
     def tareas(self, desde, hasta):
         """[{title, due_at}] pendientes con hora entre desde y hasta (datetime con zona). Lanza si Supabase falla."""
@@ -105,6 +152,22 @@ class Agenda:
         respuesta.raise_for_status()
         filas = respuesta.json()
         return filas if isinstance(filas, list) else []
+
+
+def tarea_de_visita(referencia, inicio, nombre=None, preferencia=None):
+    """La tarea que deja en la agenda una visita con hora preliminar: {title, detail, due_at, referencia}.
+
+    El título solo lleva "(cliente)" entre paréntesis y el nombre que dio el cliente, si lo dio. El detalle dice que la
+    hora es preliminar y que falta confirmarla; no lleva el nombre de ningún asesor ni el DNI de nadie."""
+    nombre = " ".join((nombre or "").replace("(", " ").replace(")", " ").split())[:60]
+    detalle = [f"Hora preliminar, por confirmar: {texto_de_dia(inicio.date())} a las {texto_de_hora(inicio.time())}.",
+               "El cliente aceptó esta hora por WhatsApp con el agente. Falta gestionar la visita y confirmarle la hora, "
+               "o moverla.", f"Ref. {referencia}."]
+    preferencia = " ".join((preferencia or "").split())[:120]
+    if preferencia and preferencia != "sin_preferencia":
+        detalle.append(f"El cliente escribió: {preferencia}")
+    return {"title": f"{PREFIJO_TAREA}{' con ' + nombre if nombre else ''} (cliente)", "detail": " ".join(detalle),
+            "due_at": inicio.isoformat(), "referencia": referencia}
 
 
 def ocupado(tareas):

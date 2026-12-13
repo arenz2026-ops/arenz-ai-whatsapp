@@ -186,6 +186,29 @@ def derivacion(acciones, texto_del_cliente=""):
             "detalle": detalle}
 
 
+def tarea_de_visita(acciones):
+    """La tarea de la visita con hora preliminar que registró este turno (agente/agenda.tarea_de_visita), o None."""
+    visita = next((a for a in acciones or [] if a.get("tipo") == "registrar_visita" and a.get("tarea")), None)
+    return copy.deepcopy(visita["tarea"]) if visita else None
+
+
+def agendar_visita(agenda, telefono, tarea, registro=None):
+    """Deja la tarea de la visita en la agenda del CRM después de guardar el turno. Nunca lanza: si falla, la
+    solicitud de visita del turno ya está guardada y el asesor la ve igual. Devuelve lo que pasó."""
+    if not tarea:
+        return None
+    try:
+        hecho = agenda.crear_visita(telefono, tarea)
+    except Exception as error:  # noqa: BLE001 — la agenda no puede romper la respuesta al cliente
+        hecho = "error"
+        if registro:
+            registro.warning("No se pudo dejar la visita en la agenda: %s", type(error).__name__)
+    else:
+        if registro:
+            registro.info("Visita preliminar en la agenda: %s", hecho)
+    return hecho
+
+
 # --------------------------------------------------------------------------- etapa y paso del guion
 def etapa(memoria, solicitud, etapa_anterior=None):
     """La etapa de conversation_sessions después del turno del agente.
