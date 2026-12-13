@@ -281,6 +281,10 @@ class Escritura:
             cita = {"dia": agendas.texto_de_dia(inicio.date()), "hora": agendas.texto_de_hora(inicio.time())}
             con_hora[referencia] = f"{cita['dia']} a las {cita['hora']}"
             accion.update(inicio=inicio.isoformat(), cuando=con_hora[referencia])
+            nombre = (self.memoria["lead"].get("nombre") or {}).get("valor")
+            # La tarea que quedará en la agenda del CRM a esa hora (agente/agenda.py). Aquí no se escribe nada: la crea
+            # el webhook si el turno se envía; en la sombra queda simulada.
+            accion.update(tarea=agendas.tarea_de_visita(referencia, inicio, nombre, preferencia))
             pendiente.update(cuando=con_hora[referencia])
             self.memoria.setdefault("pendientes_asesor", []).append(pendiente)
             self.acciones.append(accion)
