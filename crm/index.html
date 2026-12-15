@@ -160,6 +160,11 @@ nav.tabs button[aria-selected=true]{color:#fff;background:rgba(255,255,255,.1);b
 .task .d{font-size:13px;color:var(--muted)}
 .task.overdue .due{color:var(--danger);font-weight:600}
 .task.done .t{text-decoration:line-through;color:var(--muted)}
+.tseg{max-width:100%;overflow-x:auto}
+.tseg button{white-space:nowrap}
+.tseg button .n{display:inline-block;min-width:18px;margin-left:6px;padding:0 6px;border-radius:10px;background:var(--mist);color:var(--muted);font-size:12px}
+.tseg button .n:empty{display:none}
+.tseg button[aria-pressed=true] .n{background:rgba(255,255,255,.2);color:#fff}
 .linky{background:none;border:0;padding:0;color:var(--navy);text-decoration:underline;cursor:pointer;font-size:13px}
 
 /* Campañas */
@@ -546,8 +551,18 @@ table.mini select{padding:4px 6px;font-size:12px}
     <div id="alertAdmin" class="admin-card hidden"></div>
     <div class="toolbar">
       <select id="tWho" aria-label="Responsable"><option value="me">Mis tareas</option><option value="">Todas</option></select>
-      <label class="chk"><input type="checkbox" id="tDone"> Ver completadas</label>
+      <div class="seg tseg" id="tFilter" role="group" aria-label="Filtrar tareas">
+        <button type="button" data-tf="late">Vencidas <span class="n"></span></button>
+        <button type="button" data-tf="today">Hoy <span class="n"></span></button>
+        <button type="button" data-tf="tomorrow">Mañana <span class="n"></span></button>
+        <button type="button" data-tf="week">Próximas <span class="n"></span></button>
+        <button type="button" data-tf="open" aria-pressed="true">Pendientes <span class="n"></span></button>
+        <button type="button" data-tf="done">Hechas <span class="n"></span></button>
+        <button type="button" data-tf="range">Rango de fechas</button>
+      </div>
+      <span id="tRange" class="hidden"><label class="chk">Desde <input type="date" id="tFrom"></label> <label class="chk">Hasta <input type="date" id="tTo"></label></span>
     </div>
+    <p class="hist" id="tHint" style="margin:0 20px 8px"></p>
     <div class="list" id="taskList"></div>
   </div>
 
@@ -2471,16 +2486,50 @@ function bindTaskChecks(root, after){
     };
   });
 }
+/* Filtros de la pestaña Tareas (días en hora de Lima). "Próximas" = de mañana al domingo de esta semana
+   (si hoy es domingo, hasta el domingo siguiente). El rango incluye pendientes y hechas. */
+let T_FILTER = localStorage.getItem("crm_tfilter") || "open";
+const DAY = 86400000;
+function taskBuckets(){
+  const now = Date.now(), d0 = limaMidnight(now).getTime(), d1 = d0 + DAY, d2 = d0 + 2*DAY;
+  const back = (lp(now).dow + 6) % 7; let wEnd = d0 + (7 - back) * DAY; if (wEnd <= d1) wEnd += 7*DAY;
+  const due = t => t.due_at ? new Date(t.due_at).getTime() : null;
+  const dayOf = v => { const [y,m,d] = (v||"").split("-").map(Number); return y ? limaAt(y, m-1, d).getTime() : null; };
+  const from = dayOf($("tFrom").value), to = dayOf($("tTo").value);
+  return {
+    late:     t => !t.done_at && due(t) !== null && due(t) < now,
+    today:    t => !t.done_at && due(t) !== null && due(t) >= d0 && due(t) < d1,
+    tomorrow: t => !t.done_at && due(t) !== null && due(t) >= d1 && due(t) < d2,
+    week:     t => !t.done_at && due(t) !== null && due(t) >= d1 && due(t) < wEnd,
+    open:     t => !t.done_at,
+    done:     t => !!t.done_at,
+    range:    t => due(t) !== null && (from === null || due(t) >= from) && (to === null || due(t) < to + DAY)
+  };
+}
+const T_EMPTY = { late:"No hay tareas vencidas.", today:"No hay tareas para hoy.", tomorrow:"No hay tareas para mañana.", week:"No hay tareas próximas esta semana.", open:"No tienes tareas pendientes.", done:"No hay tareas hechas.", range:"No hay tareas en ese rango de fechas." };
 function renderTasks(){
-  const who = $("tWho").value, showDone = $("tDone").checked;
+  const who = $("tWho").value;
   const visibleLead = id => { const l = S.leads.find(x=>x.id===id); return l && !l.is_test; };
-  const list = S.tasks.filter(t => (showDone || !t.done_at) && (!who || t.assigned_to === S.me.id) && (visibleLead(t.lead_id) || $("fTest").checked));
+  const base = S.tasks.filter(t => (!who || t.assigned_to === S.me.id) && (visibleLead(t.lead_id) || $("fTest").checked));
+  const B = taskBuckets(); if (!B[T_FILTER]) T_FILTER = "open";
+  $("tFilter").querySelectorAll("[data-tf]").forEach(b => {
+    const k = b.dataset.tf; b.setAttribute("aria-pressed", k === T_FILTER ? "true" : "false");
+    const n = b.querySelector(".n"); if (n) n.textContent = base.filter(B[k]).length;
+  });
+  $("tRange").classList.toggle("hidden", T_FILTER !== "range");
+  let list = base.filter(B[T_FILTER]);
+  if (T_FILTER === "done") list = list.slice().sort((a,b) => new Date(b.done_at) - new Date(a.done_at));
+  $("tHint").textContent = T_FILTER === "range" ? (list.length + " tarea" + (list.length===1?"":"s") + " en el rango (pendientes y hechas)") : "";
   const mineOpen = S.tasks.filter(t => !t.done_at && t.assigned_to === S.me.id && visibleLead(t.lead_id)).length;
   $("taskCount").textContent = mineOpen ? "("+mineOpen+")" : "";
-  $("taskList").innerHTML = list.map(t=>taskHTML(t,true)).join("") || '<div class="empty" style="margin-top:12px">No tienes tareas pendientes.</div>';
+  $("taskList").innerHTML = list.map(t=>taskHTML(t,true)).join("") || `<div class="empty" style="margin-top:12px">${T_EMPTY[T_FILTER]}</div>`;
   bindTaskChecks($("taskList"));
 }
-["tWho","tDone"].forEach(id => $(id).addEventListener("input", renderTasks));
+["tWho","tFrom","tTo"].forEach(id => $(id).addEventListener("input", renderTasks));
+$("tFilter").addEventListener("click", e => {
+  const b = e.target.closest("[data-tf]"); if (!b) return;
+  T_FILTER = b.dataset.tf; localStorage.setItem("crm_tfilter", T_FILTER); renderTasks();
+});
 
 /* ---------- Campañas ---------- */
 function renderCampaigns(){
