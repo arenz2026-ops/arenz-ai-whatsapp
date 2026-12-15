@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="crm-version" content="2026-12-10b">
+<meta name="crm-version" content="2026-12-15a">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#0B1F3A">
@@ -48,6 +48,8 @@ textarea{min-height:76px;resize:vertical}
 .btn-primary:hover{background:var(--navy-2)}
 .btn-gold{background:var(--gold);color:var(--navy)}
 .btn-ghost{background:transparent;color:var(--navy);border:1px solid var(--line)}
+.btn-danger{background:var(--danger);color:#fff}
+.linky.danger{color:var(--danger);margin-left:8px}
 .btn-link{background:none;border:0;color:var(--navy);text-decoration:underline;cursor:pointer;padding:0}
 .btn:disabled{opacity:.55;cursor:default}
 .full{width:100%;margin-top:20px}
@@ -1854,15 +1856,31 @@ async function loadAlertAdmin(){
 
 
 
-/* ---------- Notas publicadas: se pueden corregir (autor o administrador) ---------- */
+/* ---------- Notas publicadas: se pueden corregir o eliminar (autor o administrador) ---------- */
 function canEditNote(n){ return S.me && (n.author_id === S.me.id || S.me.role === "admin"); }
 function noteHTML(n){
   return `<div class="note" data-note="${n.id}"><div class="nb">${esc(n.body)}</div>
     <small>${esc((S.users.find(u => u.id === n.author_id) || {}).full_name || "—")} · ${fmtDate(n.created_at)}${n.updated_at ? ` · editada ${fmtDate(n.updated_at)}` : ""}</small>
-    ${canEditNote(n) ? ` <button class="linky" type="button" data-editnote="${n.id}">Editar</button>` : ""}</div>`;
+    ${canEditNote(n) ? ` <button class="linky" type="button" data-editnote="${n.id}">Editar</button> <button class="linky danger" type="button" data-delnote="${n.id}">Eliminar</button>` : ""}</div>`;
 }
 function bindNotes(l, notes){
   const list = $("noteList"); if (!list) return;
+  list.querySelectorAll("[data-delnote]").forEach(b => b.onclick = () => {
+    const n = notes.find(x => x.id === b.dataset.delnote), box = list.querySelector(`[data-note="${n.id}"]`);
+    if (box.querySelector("[data-delyes]")) return;
+    const ask = document.createElement("div");
+    ask.className = "row"; ask.style.cssText = "margin-top:6px;gap:8px;align-items:center";
+    ask.innerHTML = `<span>¿Eliminar esta nota?</span><button class="btn btn-danger" type="button" data-delyes>Sí, eliminar</button><button class="btn btn-ghost" type="button" data-delno>Cancelar</button>`;
+    box.appendChild(ask);
+    ask.querySelector("[data-delno]").onclick = () => ask.remove();
+    ask.querySelector("[data-delyes]").onclick = async (ev) => {
+      ev.target.disabled = true;
+      const r = await sb.rpc("crm_note_delete", { p_note_id: n.id });
+      if (r.error) { ev.target.disabled = false; return toast("No se eliminó: " + r.error.message); }
+      toast("Nota eliminada");
+      openLead(l.id);
+    };
+  });
   list.querySelectorAll("[data-editnote]").forEach(b => b.onclick = () => {
     const n = notes.find(x => x.id === b.dataset.editnote), box = list.querySelector(`[data-note="${n.id}"]`);
     if (box.querySelector("textarea")) return;
