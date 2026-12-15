@@ -1085,11 +1085,18 @@ function cardHTML(l){
   </button>`;
 }
 ["q","fAssigned","fCampaign","fNoResp","fDecide","fTest"].forEach(id => $(id).addEventListener("input", renderBoard));
+// El filtro de campañas y "Ver pruebas" del embudo también mandan en Tareas y Calendario.
+["fCampaign","fTest"].forEach(id => $(id).addEventListener("input", () => {
+  renderTasks();
+  if (S.calInit && !$("view-cal").classList.contains("hidden")) renderCal();
+}));
 
 /* ---------- Filtro de campañas con casillas ----------
    «Todas las campañas» o una o varias marcadas. La selección se guarda en #fCampaign (códigos separados por coma)
    y se recuerda en este navegador. */
 function selCampaigns(){ return ($("fCampaign").value || "").split(",").filter(Boolean); }
+// ¿El prospecto está en las campañas elegidas en el embudo? Sin selección = todas. Lo usan Tareas y Calendario.
+function inSelCampaigns(l){ const c = selCampaigns(); return !c.length || (!!l && c.includes(l.campaign_code)); }
 function setCampaigns(list){
   $("fCampaign").value = list.join(",");
   try { localStorage.setItem("crm.campaigns", $("fCampaign").value); } catch (e) {}
@@ -2153,7 +2160,7 @@ function leadLabel(id){ const l = S.leads.find(x => x.id === id); return l ? (l.
 function calVisibleTasks(){
   const who = $("calWho").value, showDone = $("calDone").checked;
   return S.tasks.filter(t => t.due_at && (showDone || !t.done_at) && (!who || t.assigned_to === who) &&
-    (() => { const l = S.leads.find(x => x.id === t.lead_id); return l && (!l.is_test || $("fTest").checked); })());
+    (() => { const l = S.leads.find(x => x.id === t.lead_id); return l && (!l.is_test || $("fTest").checked) && inSelCampaigns(l); })());
 }
 function evClass(t){ return t.done_at ? "done" : (new Date(t.due_at) < new Date() ? "late" : taskType(t)); }
 function openCal(){
@@ -2509,8 +2516,9 @@ function taskBuckets(){
 const T_EMPTY = { late:"No hay tareas vencidas.", today:"No hay tareas para hoy.", tomorrow:"No hay tareas para mañana.", week:"No hay tareas próximas esta semana.", open:"No tienes tareas pendientes.", done:"No hay tareas hechas.", range:"No hay tareas en ese rango de fechas." };
 function renderTasks(){
   const who = $("tWho").value;
-  const visibleLead = id => { const l = S.leads.find(x=>x.id===id); return l && !l.is_test; };
-  const base = S.tasks.filter(t => (!who || t.assigned_to === S.me.id) && (visibleLead(t.lead_id) || $("fTest").checked));
+  const visibleLead = id => { const l = S.leads.find(x=>x.id===id); return l && !l.is_test && inSelCampaigns(l); };
+  const campOk = id => inSelCampaigns(S.leads.find(x=>x.id===id));
+  const base = S.tasks.filter(t => (!who || t.assigned_to === S.me.id) && (visibleLead(t.lead_id) || ($("fTest").checked && campOk(t.lead_id))));
   const B = taskBuckets(); if (!B[T_FILTER]) T_FILTER = "open";
   $("tFilter").querySelectorAll("[data-tf]").forEach(b => {
     const k = b.dataset.tf; b.setAttribute("aria-pressed", k === T_FILTER ? "true" : "false");
@@ -2519,7 +2527,9 @@ function renderTasks(){
   $("tRange").classList.toggle("hidden", T_FILTER !== "range");
   let list = base.filter(B[T_FILTER]);
   if (T_FILTER === "done") list = list.slice().sort((a,b) => new Date(b.done_at) - new Date(a.done_at));
-  $("tHint").textContent = T_FILTER === "range" ? (list.length + " tarea" + (list.length===1?"":"s") + " en el rango (pendientes y hechas)") : "";
+  const camps = selCampaigns();
+  $("tHint").textContent = [T_FILTER === "range" ? (list.length + " tarea" + (list.length===1?"":"s") + " en el rango (pendientes y hechas)") : "",
+    camps.length ? "Solo campañas elegidas en el embudo: " + camps.join(", ") : ""].filter(Boolean).join(" · ");
   const mineOpen = S.tasks.filter(t => !t.done_at && t.assigned_to === S.me.id && visibleLead(t.lead_id)).length;
   $("taskCount").textContent = mineOpen ? "("+mineOpen+")" : "";
   $("taskList").innerHTML = list.map(t=>taskHTML(t,true)).join("") || `<div class="empty" style="margin-top:12px">${T_EMPTY[T_FILTER]}</div>`;
