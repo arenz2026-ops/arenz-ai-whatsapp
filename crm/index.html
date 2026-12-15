@@ -317,6 +317,11 @@ td.five5{min-width:230px;font-size:12.5px;line-height:1.45} td.five5 small{displ
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 /* Búsqueda activa y alertas de inventario */
 .task .d.det{white-space:pre-line;margin-top:4px}
+.task > div:last-child{flex:1;min-width:0}
+.task .tact{margin-top:4px}
+.task .tact .linky{margin-right:12px}
+.task .tact .linky.danger{margin-left:0}
+.task input[type=text],.task textarea,.task input[type=datetime-local]{width:100%}
 .srch-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0 10px}
 .chip{font-size:12px;padding:3px 9px;border-radius:20px;font-weight:600;background:var(--mist);color:var(--muted)}
 .chip.on{background:#E7F3EC;color:var(--ok)} .chip.paused{background:var(--gold-soft);color:#6E5610} .chip.off{background:#ECECEC;color:#555}
@@ -2408,9 +2413,12 @@ function taskHTML(t, withLead){
     <div><div class="t">${esc(t.title)}</div>
       <div class="d"><span class="due">${t.due_at? (overdue?"Vencida · ":"Para ")+fmtDate(t.due_at) : "Sin fecha"}</span> · ${esc(who)}
       ${withLead && lead ? ` · <button class="linky" data-open="${lead.id}">${esc(lead.full_name || fmtPhone(lead.phone))}</button>` : ""}</div>
-      ${t.detail ? `<div class="d det">${esc(t.detail)}</div>` : ""}</div>
+      ${t.detail ? `<div class="d det">${esc(t.detail)}</div>` : ""}
+      <div class="tact"><button class="linky" type="button" data-tedit="${t.id}">Editar</button>${canDeleteTask() ? `<button class="linky danger" type="button" data-tdel="${t.id}">Eliminar</button>` : ""}</div></div>
   </div>`;
 }
+// Eliminar tareas: la base solo lo permite a administradores (política crm_tasks_delete).
+function canDeleteTask(){ return S.me && S.me.role === "admin"; }
 function bindTaskChecks(root, after){
   root.querySelectorAll("input[data-task]").forEach(cb => cb.onchange = async () => {
     const { error } = await sb.from("crm_tasks").update({ done_at: cb.checked ? new Date().toISOString() : null }).eq("id", cb.dataset.task);
@@ -2418,6 +2426,50 @@ function bindTaskChecks(root, after){
     toast(cb.checked ? "Tarea completada" : "Tarea reabierta"); await refresh(false); if (after) after();
   });
   root.querySelectorAll("[data-open]").forEach(b => b.onclick = () => openLead(b.dataset.open));
+  root.querySelectorAll("[data-tedit]").forEach(b => b.onclick = () => {
+    const t = S.tasks.find(x => x.id === b.dataset.tedit), box = b.closest(".task");
+    if (!t || box.querySelector("[data-tsave]")) return;
+    const body = box.lastElementChild;
+    body.innerHTML = `<label>Título</label><input type="text" data-tf="title" value="${esc(t.title || "")}">
+      <label>Detalle</label><textarea rows="2" data-tf="detail">${esc(t.detail || "")}</textarea>
+      <label>Fecha y hora</label><input type="datetime-local" step="900" data-tf="due" value="${t.due_at ? toLimaInput(new Date(t.due_at)) : ""}">
+      <div class="row" style="margin-top:8px;gap:8px"><button class="btn btn-gold" type="button" data-tsave>Guardar cambios</button><button class="btn btn-ghost" type="button" data-tcancel>Cancelar</button></div>`;
+    const f = k => body.querySelector(`[data-tf="${k}"]`);
+    f("title").focus();
+    body.querySelector("[data-tcancel]").onclick = () => { box.outerHTML = taskHTML(t, root.id === "taskList"); bindTaskChecks(root, after); };
+    body.querySelector("[data-tsave]").onclick = async (ev) => {
+      const title = f("title").value.trim(), detail = f("detail").value.trim(), dv = f("due").value;
+      if (!title) return toast("El título no puede quedar vacío.");
+      const upd = { title, detail: detail || null, due_at: dv ? fromLimaInput(dv).toISOString() : null };
+      ev.target.disabled = true;
+      const r = await sb.from("crm_tasks").update(upd).eq("id", t.id).select("id");
+      if (r.error) { ev.target.disabled = false; return toast("No se guardó: " + r.error.message); }
+      if (!r.data || !r.data.length) { ev.target.disabled = false; return toast("No tienes permiso para editar esta tarea."); }
+      // Si esta tarea es la próxima acción del prospecto, su fecha se mueve con ella.
+      const l = S.leads.find(x => x.id === t.lead_id);
+      if (l && l.next_action_task_id === t.id && upd.due_at !== t.due_at) {
+        const u = await sb.from("crm_leads").update({ next_action_at: upd.due_at }).eq("id", l.id);
+        if (u.error) toast("Tarea guardada; no se actualizó la próxima acción: " + u.error.message);
+      }
+      toast("Tarea actualizada"); await refresh(false); if (after) after();
+    };
+  });
+  root.querySelectorAll("[data-tdel]").forEach(b => b.onclick = () => {
+    const t = S.tasks.find(x => x.id === b.dataset.tdel), box = b.closest(".task");
+    if (!t || box.querySelector("[data-tdelyes]")) return;
+    const ask = document.createElement("div");
+    ask.className = "row"; ask.style.cssText = "margin-top:6px;gap:8px;align-items:center;flex-wrap:wrap";
+    ask.innerHTML = `<span>¿Eliminar esta tarea? No se puede deshacer.</span><button class="btn btn-danger" type="button" data-tdelyes>Sí, eliminar</button><button class="btn btn-ghost" type="button" data-tdelno>Cancelar</button>`;
+    box.lastElementChild.appendChild(ask);
+    ask.querySelector("[data-tdelno]").onclick = () => ask.remove();
+    ask.querySelector("[data-tdelyes]").onclick = async (ev) => {
+      ev.target.disabled = true;
+      const r = await sb.from("crm_tasks").delete().eq("id", t.id).select("id");
+      if (r.error) { ev.target.disabled = false; return toast("No se eliminó: " + r.error.message); }
+      if (!r.data || !r.data.length) { ev.target.disabled = false; return toast("No tienes permiso para eliminar esta tarea."); }
+      toast("Tarea eliminada"); await refresh(false); if (after) after();
+    };
+  });
 }
 function renderTasks(){
   const who = $("tWho").value, showDone = $("tDone").checked;
