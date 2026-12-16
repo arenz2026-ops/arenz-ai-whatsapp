@@ -841,8 +841,16 @@ async function refresh(sync){
   S.refreshing = true;
   try {
     if (sync) { const r = await sb.rpc("crm_sync_from_bot"); if (r.error) console.warn(r.error); }
-    const [b, t] = await Promise.all([ sb.rpc("crm_board"), sb.from("crm_tasks").select("*").order("due_at",{ascending:true,nullsFirst:false}) ]);
+    const [b, t, cp] = await Promise.all([ sb.rpc("crm_board"), sb.from("crm_tasks").select("*").order("due_at",{ascending:true,nullsFirst:false}),
+      sb.from("crm_campaigns").select("*").order("created_at") ]);
     if (b.error) { toast("No se pudo cargar el embudo: "+b.error.message); return; }
+    // Campañas nuevas o con otro nombre aparecen sin recargar la página; se conserva lo que tenías elegido.
+    if (!cp.error && cp.data) {
+      const key = list => JSON.stringify(list.map(c => [c.code, c.name, c.channel]));
+      const changed = key(cp.data) !== key(S.campaigns);
+      S.campaigns = cp.data;
+      if (changed && !$("fCampaignBox").open) fillCampaignFilter();
+    }
     S.leads = b.data || []; S.tasks = t.data || [];
     S.lastRefresh = new Date(); liveBadge();
     renderBoard(); renderTasks(); renderCampaigns();
