@@ -56,7 +56,9 @@ class Http:
 
     def post(self, url, json=None, timeout=None, headers=None):
         self.calls.append(json)
-        return Respuesta({"output": [{"content": [{"type": "output_text", "text": __import__("json").dumps(self.result)}]}]})
+        self.urls = getattr(self, "urls", []) + [(url, headers)]
+        return Respuesta({"stop_reason": "end_turn", "content": [{"type": "thinking", "thinking": ""},
+                                                                {"type": "text", "text": __import__("json").dumps(self.result)}]})
 
 
 class Cola:
@@ -79,7 +81,7 @@ class Cola:
 class RegeneraTest(unittest.TestCase):
     def test_lee_notas_y_guarda_todos_los_distritos(self):
         cola, http = Cola(FUENTES_MARUJITA), Http(RESPUESTA_IA)
-        res = qa.run(cola, "sk-test", "gpt-4.1-mini", app.canonical_district, http=http)
+        res = qa.run(cola, "sk-test", "claude-haiku-5-5", app.canonical_district, http=http)
         self.assertEqual(res[0][1], "ok")
         _, q, reasons = cola.aplicado[0]
         self.assertEqual(q["donde"]["districts"], ["Chorrillos", "Jesús María", "Magdalena", "Lince"])
@@ -90,8 +92,13 @@ class RegeneraTest(unittest.TestCase):
         self.assertEqual(reasons, ["nota"])
         self.assertEqual(cola.terminados, [("51917109977", "2026-12-09T22:00:00Z", None)])
         enviado = http.calls[0]
-        self.assertIn("Jesús María", enviado["input"])            # la nota llega a la IA
-        self.assertTrue(enviado["text"]["format"]["strict"])
+        self.assertIn("Jesús María", enviado["messages"][0]["content"])   # la nota llega a la IA
+        self.assertEqual(enviado["output_config"]["format"], {"type": "json_schema", "schema": qa.SCHEMA})
+        self.assertEqual(enviado["model"], "claude-haiku-5-5")
+        url, cabeceras = http.urls[0]
+        self.assertEqual(url, "https://api.anthropic.com/v1/messages")   # Claude, ya no OpenAI (sin crédito desde el 14/12)
+        self.assertEqual(cabeceras["x-api-key"], "sk-test")
+        self.assertNotIn("temperature", enviado)
 
     def test_sin_perfil_actual_y_bot_marcado_como_oferta(self):
         texto = qa.build_input(dict(FUENTES_MARUJITA, whatsapp=[{"fecha": "2026-12-05", "de": "bot", "texto": "Área: 72.9 m²"}]))
@@ -99,34 +106,44 @@ class RegeneraTest(unittest.TestCase):
         self.assertNotIn("30000", texto.split("Línea de tiempo")[0])     # el perfil viejo no llega a la IA
         self.assertIn("WhatsApp · bot (oferta)", texto)
 
-    def test_si_el_modelo_preferido_no_existe_usa_el_del_bot(self):
+    def test_si_el_modelo_preferido_falla_usa_el_de_respaldo(self):
         class Http2(Http):
             def post(self, url, json=None, timeout=None, headers=None):
                 self.calls.append(json)
-                if json["model"] == "gpt-4.1":
-                    r = Respuesta({}); r.status_code = 404; return r
+                if json["model"] == "claude-haiku-5-5":
+                    r = Respuesta({}); r.status_code = 529; return r
                 return super().post(url, json, timeout, headers)
         cola, http = Cola(FUENTES_MARUJITA), Http2(RESPUESTA_IA)
-        qa.run(cola, "sk", ["gpt-4.1", "gpt-4.1-mini"], app.canonical_district, http=http)
-        self.assertEqual([c["model"] for c in http.calls][0], "gpt-4.1")
-        self.assertEqual([c["model"] for c in http.calls][-1], "gpt-4.1-mini")
+        qa.run(cola, "sk", qa.DEFAULT_MODELS, app.canonical_district, http=http)
+        self.assertEqual(http.calls[0]["model"], "claude-haiku-5-5")
+        self.assertEqual(http.calls[-1]["model"], "claude-sonnet-5-5")
         self.assertEqual(len(cola.aplicado), 1)
 
     def test_error_http_guarda_codigo_y_motivo(self):
         class Http429(Http):
             def post(self, url, json=None, timeout=None, headers=None):
                 self.calls.append(json)
-                r = Respuesta({"error": {"code": "insufficient_quota", "message": "You exceeded your current quota"}})
+                r = Respuesta({"type": "error", "error": {"type": "rate_limit_error", "message": "Rate limited"}})
                 r.status_code = 429
                 return r
         cola, http = Cola(FUENTES_MARUJITA), Http429(RESPUESTA_IA)
-        res = qa.run(cola, "sk", ["gpt-4.1", "gpt-4.1-mini"], app.canonical_district, http=http)
+        res = qa.run(cola, "sk", qa.DEFAULT_MODELS, app.canonical_district, http=http)
         self.assertEqual(res[0][1], "error")
         self.assertEqual(len(http.calls), 2)                       # 429 también prueba el modelo de respaldo
         error = cola.terminados[0][2]
         self.assertIn("HTTP 429", error)
-        self.assertIn("insufficient_quota", error)
-        self.assertNotIn("sk", error.replace("insufficient", ""))
+        self.assertIn("rate_limit_error", error)
+        self.assertNotIn("sk", error)
+
+    def test_rechazo_o_corte_queda_para_reintentar(self):
+        class Rechazo(Http):
+            def post(self, url, json=None, timeout=None, headers=None):
+                return Respuesta({"stop_reason": "refusal", "content": []})
+        cola = Cola(FUENTES_MARUJITA)
+        res = qa.run(cola, "sk", "claude-haiku-5-5", http=Rechazo({}))
+        self.assertEqual(res[0][1], "error")
+        self.assertIn("refusal", cola.terminados[0][2])
+        self.assertEqual(cola.aplicado, [])
 
     def test_sin_fuentes_no_llama_a_la_ia(self):
         cola, http = Cola({"perfil_actual": {}, "notas": [], "tareas": [], "whatsapp": []}), Http(RESPUESTA_IA)
@@ -150,6 +167,9 @@ class RegeneraTest(unittest.TestCase):
 
     def test_esquema_estricto_completo(self):
         def revisa(schema):
+            self.assertNotIsInstance(schema.get("type"), list)      # Claude: null con anyOf, no con lista de tipos
+            for alt in schema.get("anyOf", []):
+                self.assertNotIn(None, alt.get("enum", []))
             if schema.get("type") == "object":
                 self.assertFalse(schema["additionalProperties"])
                 self.assertEqual(sorted(schema["required"]), sorted(schema["properties"]))
@@ -190,7 +210,7 @@ class EndpointTest(unittest.TestCase):
     def test_procesa_la_cola(self):
         with mock.patch.dict(os.environ, {"CRON_TOKEN": "t" * 40}), \
              mock.patch.object(app, "get_conversation_memory_store", return_value=object()), \
-             mock.patch.object(app, "OPENAI_API_KEY", "sk"), \
+             mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-ant"}), \
              mock.patch("qualification_auto.run", return_value=[("519", "ok", ""), ("518", "ok", "")]):
             r = self.client.post("/tareas/lo-que-busca", headers={"X-Cron-Token": "t" * 40})
         self.assertEqual(r.status_code, 200)
