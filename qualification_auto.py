@@ -222,20 +222,43 @@ class Store:
             pass   # la función no devuelve nada (204): el cierre ya quedó hecho
 
 
+class RegenerationError(requests.HTTPError):
+    """Falla de la IA con el código HTTP y el código de error de OpenAI, sin la clave ni el texto del cliente."""
+
+
+def error_detail(response):
+    detail = f"HTTP {response.status_code}"
+    try:
+        error = (response.json() or {}).get("error") or {}
+    except ValueError:
+        error = {}
+    if isinstance(error, dict):
+        code = error.get("code") or error.get("type")
+        message = str(error.get("message") or "")[:160]
+        detail += "".join(f" {x}" for x in [code, message and f"({message})"] if x)
+    return detail
+
+
 def regenerate(store, phone, reasons, api_key, model, canonical_district=None, http=None):
     sources = store.sources(phone)
     has_text = sources.get("notas") or sources.get("tareas") or sources.get("whatsapp")
     if not has_text:
         return "sin_fuentes", None
     models = [m for m in dict.fromkeys(model if isinstance(model, (list, tuple)) else [model]) if m]
+    failures = []
     for i, name in enumerate(models):
         response = (http or requests).post("https://api.openai.com/v1/responses", json=build_payload(sources, name), timeout=60,
                                            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"})
-        # Si el modelo preferido no está disponible para esta clave, se usa el siguiente (el del bot).
-        if response.status_code in (400, 403, 404) and i < len(models) - 1:
+        if response.status_code < 400:
+            break
+        failures.append(f"{name}: {error_detail(response)}")
+        # Si el modelo preferido no está disponible o está saturado para esta clave, se usa el siguiente (el del bot).
+        if response.status_code in (400, 403, 404, 429, 500, 502, 503) and i < len(models) - 1:
             continue
-        break
-    response.raise_for_status()
+        # Antes solo quedaba «HTTPError» en el registro y en la cola, sin código ni motivo (falla del 14/12).
+        raise RegenerationError("; ".join(failures), response=response)
+    if failures:
+        logger.info("Lo que busca: modelo de respaldo usado tras %s", "; ".join(failures))
     text = output_text(response.json())
     result = json.loads(text)
     qualification = clean(result, canonical_district)
@@ -262,9 +285,10 @@ def run(store, api_key, model, canonical_district=None, limit=4, budget_seconds=
             results.append((phone, outcome, summary))
             log.info("Lo que busca regenerado: outcome=%s reasons=%s", outcome, ",".join(reasons))
         except (requests.RequestException, ValueError, KeyError, TypeError) as error:
-            log.warning("Lo que busca no regenerado: error=%s", type(error).__name__)
+            detail = type(error).__name__ + (f": {error}" if isinstance(error, (RegenerationError, ValueError, KeyError)) else "")
+            log.warning("Lo que busca no regenerado: error=%s", detail[:400])
             try:
-                store.done(phone, last_at, type(error).__name__)
+                store.done(phone, last_at, detail)
             except requests.RequestException:
                 pass
             results.append((phone, "error", None))

@@ -112,6 +112,22 @@ class RegeneraTest(unittest.TestCase):
         self.assertEqual([c["model"] for c in http.calls][-1], "gpt-4.1-mini")
         self.assertEqual(len(cola.aplicado), 1)
 
+    def test_error_http_guarda_codigo_y_motivo(self):
+        class Http429(Http):
+            def post(self, url, json=None, timeout=None, headers=None):
+                self.calls.append(json)
+                r = Respuesta({"error": {"code": "insufficient_quota", "message": "You exceeded your current quota"}})
+                r.status_code = 429
+                return r
+        cola, http = Cola(FUENTES_MARUJITA), Http429(RESPUESTA_IA)
+        res = qa.run(cola, "sk", ["gpt-4.1", "gpt-4.1-mini"], app.canonical_district, http=http)
+        self.assertEqual(res[0][1], "error")
+        self.assertEqual(len(http.calls), 2)                       # 429 también prueba el modelo de respaldo
+        error = cola.terminados[0][2]
+        self.assertIn("HTTP 429", error)
+        self.assertIn("insufficient_quota", error)
+        self.assertNotIn("sk", error.replace("insufficient", ""))
+
     def test_sin_fuentes_no_llama_a_la_ia(self):
         cola, http = Cola({"perfil_actual": {}, "notas": [], "tareas": [], "whatsapp": []}), Http(RESPUESTA_IA)
         res = qa.run(cola, "sk-test", "m", http=http)
