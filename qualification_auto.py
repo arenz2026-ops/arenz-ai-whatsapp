@@ -23,17 +23,22 @@ PAYMENT_METHODS = ["contado", "credito", "credito + contado", "contado o credito
 
 
 def _nullable(kind, extra=None):
-    """Un valor del tipo indicado o null (anyOf, que es lo que admite la salida estructurada de Claude)."""
+    """Un dato que puede no saberse, sin tipos unión: la salida estructurada de Claude rechaza más de unos pocos
+    (HTTP 400 del 16/12 con 26). Un texto desconocido va vacío (""); un número, entero o sí/no desconocido se omite.
+    clean() descarta ambos, así que en la ficha queda igual que un null."""
     schema = {"type": kind}
     if extra:
         schema.update(extra)
     if "enum" in schema:
-        schema["enum"] = [x for x in schema["enum"] if x is not None]
-    return {"anyOf": [schema, {"type": "null"}]}
+        schema["enum"] = ["" if x is None else x for x in schema["enum"]]
+    if kind != "string":
+        schema["_optional"] = True
+    return schema
 
 
 def _group(properties):
-    return {"type": "object", "additionalProperties": False, "required": list(properties), "properties": properties}
+    required = [k for k, v in properties.items() if not v.pop("_optional", False)]
+    return {"type": "object", "additionalProperties": False, "required": required, "properties": properties}
 
 
 SCHEMA = _group({
@@ -117,7 +122,7 @@ INSTRUCTIONS = (
     "teléfonos.\n"
     "- Los mensajes marcados «WhatsApp · bot (oferta)» los escribe la inmobiliaria: casi siempre describen el inmueble "
     "ofrecido. De ellos no sale ningún requisito del cliente.\n"
-    "- No inventes: si un dato nunca se dio, null.\n"
+    "- No inventes: si un dato nunca se dio, deja el texto vacío (\"\") o no incluyas el número, entero o sí/no.\n"
     "- resumen_cambios: una línea con lo principal que pide el cliente.\n"
     "Devuelve únicamente el JSON del esquema."
 )
