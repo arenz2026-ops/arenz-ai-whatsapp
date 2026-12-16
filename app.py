@@ -513,12 +513,17 @@ def run_qualification_task():
         return jsonify({"status": "forbidden"}), 403
     if not memory:
         return jsonify({"status": "no_memory"}), 503
-    if not OPENAI_API_KEY:
-        return jsonify({"status": "no_openai"}), 503
+    anthropic_key = os.getenv("ANTHROPIC_API_KEY", "")
+    if not anthropic_key:
+        return jsonify({"status": "no_anthropic"}), 503
     import qualification_auto
     try:
-        model = [os.getenv("QUALIFICATION_MODEL") or "gpt-4.1", OPENAI_MODEL]
-        results = qualification_auto.run(qualification_auto.Store(memory), OPENAI_API_KEY, model, canonical_district)
+        # Desde el 16/12 con Claude (qualification_auto.DEFAULT_MODELS); LO_QUE_BUSCA_MODELO cambia el preferido.
+        preferred = os.getenv("LO_QUE_BUSCA_MODELO", "").strip()
+        model = ([preferred] if preferred.startswith("claude-") else []) + qualification_auto.DEFAULT_MODELS
+        results = qualification_auto.run(qualification_auto.Store(memory), anthropic_key, model, canonical_district,
+                                         limit=qualification_auto.RUN_LIMIT,
+                                         budget_seconds=qualification_auto.RUN_BUDGET_SECONDS)
     except requests.RequestException as error:
         logger.warning("Qualification task failed: category=%s", type(error).__name__)
         return jsonify({"status": "error"}), 502

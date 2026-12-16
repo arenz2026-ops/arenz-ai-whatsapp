@@ -15,16 +15,21 @@ import time
 
 import requests
 
+from agente.modelos import ANTHROPIC_URL, ANTHROPIC_VERSION
+
 logger = logging.getLogger("arenz.qualification_auto")
 
 PAYMENT_METHODS = ["contado", "credito", "credito + contado", "contado o credito", "fovipol", "por_definir"]
 
 
 def _nullable(kind, extra=None):
-    schema = {"type": [kind, "null"]}
+    """Un valor del tipo indicado o null (anyOf, que es lo que admite la salida estructurada de Claude)."""
+    schema = {"type": kind}
     if extra:
         schema.update(extra)
-    return schema
+    if "enum" in schema:
+        schema["enum"] = [x for x in schema["enum"] if x is not None]
+    return {"anyOf": [schema, {"type": "null"}]}
 
 
 def _group(properties):
@@ -147,21 +152,39 @@ def build_input(sources):
             + "\n".join(f"[{x['fecha']}] {x['fuente']}: {x['texto']}" for x in timeline(sources)))
 
 
+# Desde el 16/12 «Lo que busca» lo hace Claude (Messages API) con la clave ANTHROPIC_API_KEY de Render: la cuenta de
+# OpenAI se quedó sin crédito el 14/12 y desde entonces la cola fallaba con 429. Haiku 5.5 es el modelo por defecto
+# (bajo costo); Sonnet 5.5 solo entra como respaldo si Haiku falla.
+DEFAULT_MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5"]
+EFFORT = "medium"
+MAX_TOKENS = 8000
+# gunicorn corta la petición a los 30 s: cada llamada tiene 20 s y no se empieza otra pasados 8 s de la vuelta.
+HTTP_TIMEOUT = 20
+RUN_LIMIT, RUN_BUDGET_SECONDS = 3, 8
+
+
 def build_payload(sources, model):
     return {
-        "model": model, "store": False, "max_output_tokens": 1500,
-        "instructions": INSTRUCTIONS,
-        "text": {"format": {"type": "json_schema", "name": "filtro_de_los_5", "strict": True, "schema": SCHEMA}},
-        "input": build_input(sources),
+        "model": model, "max_tokens": MAX_TOKENS,
+        "system": [{"type": "text", "text": INSTRUCTIONS, "cache_control": {"type": "ephemeral"}}],
+        "messages": [{"role": "user", "content": build_input(sources)}],
+        "output_config": {"effort": EFFORT, "format": {"type": "json_schema", "schema": SCHEMA}},
     }
 
 
+def headers(api_key):
+    return {"x-api-key": api_key, "anthropic-version": ANTHROPIC_VERSION, "content-type": "application/json"}
+
+
 def output_text(body):
-    for item in body.get("output", []) if isinstance(body, dict) else []:
-        for content in item.get("content", []) if isinstance(item, dict) else []:
-            if isinstance(content, dict) and content.get("type") == "output_text":
-                return content.get("text") or ""
-    return body.get("output_text", "") if isinstance(body, dict) else ""
+    """El JSON que devolvió Claude. Si se negó o se cortó, ValueError: queda en la cola para reintentar."""
+    if not isinstance(body, dict):
+        return ""
+    reason = body.get("stop_reason")
+    if reason in ("refusal", "max_tokens"):
+        raise ValueError(f"respuesta incompleta de la IA (stop_reason={reason})")
+    return "".join(b.get("text") or "" for b in body.get("content") or []
+                   if isinstance(b, dict) and b.get("type") == "text")
 
 
 def clean(result, canonical_district=None):
@@ -223,7 +246,7 @@ class Store:
 
 
 class RegenerationError(requests.HTTPError):
-    """Falla de la IA con el código HTTP y el código de error de OpenAI, sin la clave ni el texto del cliente."""
+    """Falla de la IA con el código HTTP y el tipo de error del proveedor, sin la clave ni el texto del cliente."""
 
 
 def error_detail(response):
@@ -247,13 +270,13 @@ def regenerate(store, phone, reasons, api_key, model, canonical_district=None, h
     models = [m for m in dict.fromkeys(model if isinstance(model, (list, tuple)) else [model]) if m]
     failures = []
     for i, name in enumerate(models):
-        response = (http or requests).post("https://api.openai.com/v1/responses", json=build_payload(sources, name), timeout=60,
-                                           headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"})
+        response = (http or requests).post(ANTHROPIC_URL, json=build_payload(sources, name), timeout=HTTP_TIMEOUT,
+                                           headers=headers(api_key))
         if response.status_code < 400:
             break
         failures.append(f"{name}: {error_detail(response)}")
-        # Si el modelo preferido no está disponible o está saturado para esta clave, se usa el siguiente (el del bot).
-        if response.status_code in (400, 403, 404, 429, 500, 502, 503) and i < len(models) - 1:
+        # Si el modelo preferido no está disponible o está saturado para esta clave, se usa el siguiente.
+        if response.status_code in (400, 403, 404, 429, 500, 502, 503, 529) and i < len(models) - 1:
             continue
         # Antes solo quedaba «HTTPError» en el registro y en la cola, sin código ni motivo (falla del 14/12).
         raise RegenerationError("; ".join(failures), response=response)
