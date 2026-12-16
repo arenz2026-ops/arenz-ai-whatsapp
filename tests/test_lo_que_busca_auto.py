@@ -167,15 +167,22 @@ class RegeneraTest(unittest.TestCase):
 
     def test_esquema_estricto_completo(self):
         def revisa(schema):
-            self.assertNotIsInstance(schema.get("type"), list)      # Claude: null con anyOf, no con lista de tipos
-            for alt in schema.get("anyOf", []):
-                self.assertNotIn(None, alt.get("enum", []))
+            # Claude rechaza muchos tipos unión: ni listas de tipos ni anyOf, y pocos opcionales (máx. 24).
+            self.assertNotIsInstance(schema.get("type"), list)
+            self.assertNotIn("anyOf", schema)
+            self.assertNotIn(None, schema.get("enum", []))
+            self.assertNotIn("_optional", schema)
             if schema.get("type") == "object":
                 self.assertFalse(schema["additionalProperties"])
-                self.assertEqual(sorted(schema["required"]), sorted(schema["properties"]))
-                for sub in schema["properties"].values():
+                for nombre, sub in schema["properties"].items():
+                    if sub.get("type") in ("string", "array", "object"):
+                        self.assertIn(nombre, schema["required"])     # los textos siempre vienen ("" si no se sabe)
+                    else:
+                        opcionales.append(nombre)
                     revisa(sub)
+        opcionales = []
         revisa(qa.SCHEMA)
+        self.assertLessEqual(len(opcionales), 12)
 
     def test_rango_invertido_se_ordena(self):
         q = qa.clean({"cuanto": {"budget_min": 300000, "budget_max": 200000}})
