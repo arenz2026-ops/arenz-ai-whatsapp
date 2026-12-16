@@ -165,7 +165,7 @@ EFFORT = "medium"
 MAX_TOKENS = 8000
 # gunicorn corta la petición a los 30 s: cada llamada tiene 20 s y no se empieza otra pasados 8 s de la vuelta.
 HTTP_TIMEOUT = 20
-RUN_LIMIT, RUN_BUDGET_SECONDS = 3, 8
+RUN_LIMIT, RUN_BUDGET_SECONDS = 1, 8  # una ficha por minuto: cada llamada tarda ~10 s y las no procesadas gastaban intentos
 
 
 def build_payload(sources, model):
