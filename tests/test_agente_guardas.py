@@ -374,6 +374,17 @@ class InstruccionesTest(unittest.TestCase):
             self.assertIn("el mensaje del cliente de este turno siempre es texto", texto)
             self.assertIn("[Aviso del sistema: el cliente envió una imagen…]", texto)
 
+    def test_ritmo_y_trato_de_las_llamadas(self):
+        # Reglas del equipo en sus llamadas (17/12), llevadas a WhatsApp: filtro corto, cliente ocupado con hora
+        # concreta que elige él, no repetir la pregunta que esquivó, sin presión y despedirse si trata mal otra vez.
+        for texto in (instrucciones.INSTRUCCIONES, instrucciones.INSTRUCCIONES_CON_BUSQUEDA):
+            for regla in ("Filtro corto primero: dónde", "Cliente ocupado o cortante", "Nunca \"más tarde te escribo\"",
+                          "no la repitas", "nunca presión ni apuro", "despídete con educación, sin preguntas",
+                          "cerrar_conversacion con otro", "no lo dejes con las manos vacías"):
+                self.assertIn(regla, texto)
+            self.assertNotIn("precalific", texto.casefold())
+        self.assertIn("en el orden del filtro corto", instrucciones.INSTRUCCIONES_CON_BUSQUEDA)
+
     def test_los_ejemplos_pasan_las_reglas_de_forma(self):
         for linea in instrucciones.INSTRUCCIONES.split("Ejemplos (datos inventados)")[1].splitlines():
             if linea.startswith("Tú: "):
