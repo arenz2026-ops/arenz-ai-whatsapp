@@ -2286,17 +2286,51 @@ FICHA_RULES = (
 )
 
 
+# Respaldo de ai_text (ficha comercial y resúmenes): desde el 15/12 la cuenta de OpenAI quedó sin crédito y la ficha
+# salía sin su parte descriptiva (ubicación, cercanías, mantenimiento…). Si OpenAI falla o no hay clave, escribe Claude
+# con la clave ANTHROPIC_API_KEY de Render: Haiku por defecto (bajo costo) y Sonnet si Haiku falla.
+CLAUDE_TEXT_MODELS = [m.strip() for m in os.getenv("CLAUDE_TEXT_MODELS", "claude-haiku-5-5,claude-sonnet-5-5").split(",")
+                      if m.strip()]
+
+
+def claude_text(instructions, content, max_tokens):
+    """Texto de Claude (Messages API) o None. Nunca lanza: la respuesta determinista queda como respaldo."""
+    api_key = os.getenv("ANTHROPIC_API_KEY", "")
+    if not api_key:
+        return None
+    from agente.modelos import ANTHROPIC_URL, ANTHROPIC_VERSION
+    headers = {"x-api-key": api_key, "anthropic-version": ANTHROPIC_VERSION, "content-type": "application/json"}
+    for model in CLAUDE_TEXT_MODELS:
+        try:
+            response = requests.post(ANTHROPIC_URL, headers=headers, timeout=20,
+                                     json={"model": model, "max_tokens": max_tokens, "system": instructions,
+                                           "messages": [{"role": "user", "content": content}]})
+            response.raise_for_status()
+            body = response.json()
+            text = "".join(b.get("text") or "" for b in body.get("content") or []
+                           if isinstance(b, dict) and b.get("type") == "text").strip()
+            if text:
+                return text
+        except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError) as error:
+            logger.warning("Claude text unavailable: model=%s category=%s", model, type(error).__name__)
+    return None
+
+
 def ai_text(instructions, content, max_tokens):
-    if not OPENAI_API_KEY:
-        return None
-    try:
-        response = post_openai_response({"model": OPENAI_MODEL, "store": False, "max_output_tokens": max_tokens,
-                                         "instructions": instructions, "input": content})
-        response.raise_for_status()
-        return (response_output_text(response.json()) or "").strip() or None
-    except (requests.RequestException, ValueError, KeyError, TypeError):
+    if OPENAI_API_KEY:
+        try:
+            response = post_openai_response({"model": OPENAI_MODEL, "store": False, "max_output_tokens": max_tokens,
+                                             "instructions": instructions, "input": content})
+            response.raise_for_status()
+            text = (response_output_text(response.json()) or "").strip()
+            if text:
+                return text
+        except (requests.RequestException, ValueError, KeyError, TypeError):
+            logger.warning("OpenAI text unavailable; trying Claude")
+    text = claude_text(instructions, content, max_tokens)
+    if not text:
         logger.warning("AI text unavailable; deterministic reply used")
-        return None
+    return text
 
 
 FICHA_MONTHS = r"ene|feb|mar|abr|may|jun|jul|ago|sep|set|oct|nov|dic"
