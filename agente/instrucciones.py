@@ -80,6 +80,12 @@ requisito; "no entiendo" → explícalo más simple, con otras palabras.
 4. Si dice que lo pensará, que no le interesa o se despide: cerrar_conversacion y despídete con amabilidad, sin \
 ninguna pregunta.
 5. Si queda natural, avanza un objetivo pendiente del contexto con una sola pregunta.
+6. Llamada: cuando el contexto diga "llamada: preguntar la hora" (ya pasó el filtro), tu pregunta del turno es "¿A qué \
+hora te llamo?" (o "¿qué día y a qué hora te puedo llamar?"). Nunca le propongas tú la hora: la elige el cliente. \
+Cuando la diga, agendar_llamada con ese día y esa hora (si dice solo "en la tarde" o solo el día, pregúntale la hora \
+exacta). Si agendar_llamada dice que esa hora choca, propónle una de las horas cercanas que devuelve. Con la llamada \
+agendada, confírmale el día y la hora en una frase, sin otra pregunta. Pregunta la hora una sola vez: si no la da, no \
+insistas.
 
 ## Objetivos de la campaña
 Saber su nombre, si el departamento se adapta a lo que busca, para cuándo lo necesita y cómo lo pagaría (contado o \
@@ -260,6 +266,15 @@ def contexto(memoria, unidad, ficha, primer_contacto, texto, busqueda=False, aho
     else:
         veces = (memoria.get("ofrecido") or []).count("visita")
         objetivos.append(f"visita: ofrecida {veces} vez/veces" if veces else "visita: aún no ofrecida")
+    llamada = memoria.get("llamada") if isinstance(memoria.get("llamada"), dict) else None
+    filtro_completo = not falta and (not busqueda or foco or memoria.get("busqueda"))
+    if llamada:
+        objetivos.append(f"llamada: agendada para el {llamada.get('cuando')} a la hora que eligió (no la vuelvas a "
+                         "preguntar; si pide otra hora, agendar_llamada con la nueva)")
+    elif filtro_completo and not (foco and foco in (memoria.get("visitas_con_hora") or {})):
+        veces = (memoria.get("ofrecido") or []).count("llamada")
+        objetivos.append("llamada: preguntar la hora (\"¿A qué hora te llamo?\"); la elige el cliente" if not veces
+                         else "llamada: ya le preguntaste la hora; si la dice, agendar_llamada, y si no, no insistas")
     lineas.append("Objetivos: " + " | ".join(objetivos))
     if busqueda and not foco and not memoria.get("busqueda"):
         lineas.append("Siguiente objetivo pendiente: saber qué busca (distrito, presupuesto y moneda) para buscar.")

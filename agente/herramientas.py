@@ -80,6 +80,15 @@ ESPECIFICACIONES = [
                             "hora": {"type": "string",
                                      "description": "HH:MM (24 horas) de la hora libre que eligió el cliente (de "
                                                     "consultar_agenda), o cadena vacía."}})},
+    {"nombre": "agendar_llamada",
+     "descripcion": "Agenda la llamada del asesor a la hora que eligió el cliente (después de preguntarle \"¿a qué "
+                    "hora te llamo?\"). El código revisa la agenda: si esa hora choca, devuelve horas cercanas libres "
+                    "para proponerle. Sin llamarla, nunca digas que lo llamarán a una hora.",
+     "parametros": _objeto({"fecha": {"type": "string",
+                                      "description": "AAAA-MM-DD del día que eligió el cliente (del contexto del turno)."},
+                            "hora": {"type": "string", "description": "HH:MM (24 horas) de la hora que eligió."},
+                            "cita": {"type": "string",
+                                     "description": "Las palabras exactas del cliente con el día o la hora."}})},
     {"nombre": "derivar_a_asesor",
      "descripcion": "Pide que un asesor contacte al cliente. Sin llamarla, nunca digas que un asesor se comunicará.",
      "parametros": _objeto({"tipo": {"type": "string", "enum": list(TIPOS_DE_DERIVACION)},
@@ -114,7 +123,8 @@ DE_BUSQUEDA = [
                                                            "última búsqueda."}})},
 ]
 POR_NOMBRE = {e["nombre"]: e for e in ESPECIFICACIONES + DE_BUSQUEDA}
-ESCRITURA = {"guardar_dato_del_lead", "enviar_ficha", "enviar_fotos", "registrar_visita", "derivar_a_asesor",
+ESCRITURA = {"guardar_dato_del_lead", "enviar_ficha", "enviar_fotos", "registrar_visita", "agendar_llamada",
+             "derivar_a_asesor",
              "cerrar_conversacion", "mostrar_opciones"}
 TIPOS = {"string": str, "integer": int, "boolean": bool, "object": dict, "array": list}
 

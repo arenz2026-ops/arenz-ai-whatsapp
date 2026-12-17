@@ -332,3 +332,129 @@ def verificar(agenda, fecha, hora, ahora=None):
             f"horas libres el {texto_de_dia(dia)}: {libres}. Ofrécelas al cliente" if libres
             else f"el {texto_de_dia(dia)} no tiene hueco: pregunta por otro día y usa consultar_agenda"))
     return LIBRE, inicio
+
+
+# --------------------------------------------------------------------------- llamada a la hora que elige el cliente
+# 16/12: cuando el lead ya pasó el filtro, el agente le pregunta "¿a qué hora te llamo?" y el cliente elige el día y la
+# hora (el que elige su hora contesta más). Esa hora queda como tarea en la agenda del CRM, con lo que se sabe del
+# filtro en el detalle, para que la llamada sea para ofrecer. Una llamada ocupa DURACION_TAREA minutos.
+PREFIJO_LLAMADA = "Llamar a"
+MARCA_LLAMADA = "Hora que eligió el cliente por WhatsApp"   # en el detalle: así se reconoce la tarea al moverla
+LLAMADA_DESDE, LLAMADA_HASTA = time(8, 0), time(21, 0)       # hora de Lima
+ANTICIPACION_LLAMADA = 30                                    # minutos
+PASO_ALTERNATIVAS = 15                                       # minutos entre las horas cercanas que se proponen
+MAX_ALTERNATIVAS = 2
+
+
+def _motivo_llamada(dia, hora, ahora):
+    hoy = ahora.date()
+    if dia < hoy:
+        return "esa fecha ya pasó"
+    if dia > hoy + timedelta(days=DIAS_MAXIMO):
+        return f"las llamadas se agendan dentro de los próximos {DIAS_MAXIMO} días"
+    if hora < LLAMADA_DESDE or hora > LLAMADA_HASTA:
+        return (f"las llamadas son entre las {texto_de_hora(LLAMADA_DESDE)} y las {texto_de_hora(LLAMADA_HASTA)}: "
+                "pregúntale otra hora dentro de ese rango")
+    if datetime.combine(dia, hora, LIMA) < ahora + timedelta(minutes=ANTICIPACION_LLAMADA):
+        return "esa hora ya pasó o es demasiado pronto: pregúntale otra hora"
+    return None
+
+
+def _cruza_llamada(inicio, tramos, ignorar=None):
+    fin = inicio + timedelta(minutes=DURACION_TAREA)
+    return any(inicio < termina and empieza < fin for empieza, termina in tramos if (empieza, termina) != ignorar)
+
+
+def _cercanas(dia, inicio, tramos, ahora):
+    """Las horas libres más cercanas a la pedida, el mismo día, de 15 en 15 minutos (hasta 2 horas antes o después)."""
+    salida = []
+    for paso in range(1, 9):
+        for signo in (1, -1):
+            candidata = inicio + timedelta(minutes=signo * paso * PASO_ALTERNATIVAS)
+            if candidata.date() != dia or _motivo_llamada(dia, candidata.time(), ahora):
+                continue
+            if not _cruza_llamada(candidata, tramos):
+                salida.append(candidata)
+        if len(salida) >= MAX_ALTERNATIVAS:
+            break
+    return sorted(salida[:MAX_ALTERNATIVAS])
+
+
+def verificar_llamada(agenda, fecha, hora, ahora=None):
+    """(estado, dato) para agendar_llamada: (libre, inicio), (ocupada, motivo con horas cercanas libres) o
+    (no_disponible, None) si la agenda no se pudo leer. Nunca lanza."""
+    ahora = en_lima(ahora)
+    dia, hora = leer_fecha(fecha), leer_hora(hora)
+    if dia is None or hora is None:
+        return OCUPADA, "fecha debe ser AAAA-MM-DD (del contexto del turno) y hora HH:MM (24 horas)"
+    motivo = _motivo_llamada(dia, hora, ahora)
+    if motivo:
+        return OCUPADA, motivo
+    if agenda is None:
+        return NO_DISPONIBLE, None
+    try:
+        tramos = _tramos_del_dia(agenda, dia)
+    except Exception as error:  # noqa: BLE001
+        logger.warning("Agenda no disponible: %s", type(error).__name__)
+        return NO_DISPONIBLE, None
+    inicio = datetime.combine(dia, hora, LIMA)
+    if _cruza_llamada(inicio, tramos):
+        cercanas = _cercanas(dia, inicio, tramos, ahora)
+        return OCUPADA, ("a esa hora el asesor ya tiene otra cosa en la agenda; " + (
+            "propónle una de estas horas cercanas: " + " o ".join(
+                f"{texto_de_hora(c.time())} ({c.strftime('%H:%M')})" for c in cercanas)
+            if cercanas else "pregúntale otra hora u otro día"))
+    return LIBRE, inicio
+
+
+def tarea_de_llamada(inicio, nombre=None, filtro=None, cita=None):
+    """La tarea de la llamada a la hora que eligió el cliente: {title, detail, due_at}. Título solo con "(cliente)";
+    sin nombre de asesor. filtro: [(etiqueta, lo que dijo el cliente)]. Nunca empieza con "Visita"."""
+    nombre = " ".join((nombre or "").replace("(", " ").replace(")", " ").split())[:60]
+    titulo = f"{PREFIJO_LLAMADA} {nombre} (cliente)" if nombre else f"{PREFIJO_LLAMADA}l lead del WhatsApp (cliente)"
+    detalle = [f"{MARCA_LLAMADA}: {texto_de_dia(inicio.date())} a las {texto_de_hora(inicio.time())}.",
+               "Ya pasó el filtro con el agente: la llamada es para ofrecerle opciones."]
+    partes = [f"{etiqueta}: {valor}" for etiqueta, valor in filtro or [] if valor]
+    if partes:
+        detalle.append("Lo que dijo: " + "; ".join(partes)[:400] + ".")
+    cita = " ".join((cita or "").split())[:120]
+    if cita:
+        detalle.append(f"Para la hora escribió: «{cita}».")
+    return {"title": titulo, "detail": " ".join(detalle), "due_at": inicio.isoformat()}
+
+
+def crear_llamada(agenda, telefono, tarea, ahora=None):
+    """Deja la llamada en la agenda del CRM y actualiza last_contact_at del lead. Devuelve "creada", "movida" (ya
+    había una llamada pendiente que eligió el cliente: se le cambia la hora), "ya_estaba" o "sin_lead". Lanza si
+    Supabase falla: quien llama lo registra y sigue."""
+    if not agenda.url or not agenda.headers:
+        raise RuntimeError("sin Supabase")
+    titulo, cuando = (tarea or {}).get("title"), (tarea or {}).get("due_at")
+    if not titulo or not cuando or not telefono or ES_VISITA.search(titulo):
+        raise ValueError("tarea de llamada incompleta")
+    leads = agenda._filas("crm_leads", [("select", "id,assigned_to"), ("phone", f"eq.{telefono}"), ("limit", "1")])
+    if not leads:
+        return "sin_lead"
+    lead = leads[0]
+    pendientes = agenda._filas("crm_tasks", [("select", "id,title,detail,due_at"), ("lead_id", f"eq.{lead['id']}"),
+                                             ("done_at", "is.null"), ("limit", "100")])
+    inicio = en_lima(cuando)
+    nuestras = [f for f in pendientes if (f.get("detail") or "").startswith(MARCA_LLAMADA)]
+    if any(f.get("due_at") and en_lima(str(f["due_at"])) == inicio for f in nuestras):
+        return "ya_estaba"
+    cabeceras = {**agenda.headers, "Content-Type": "application/json", "Prefer": "return=minimal"}
+    cuerpo = {"title": titulo, "detail": tarea.get("detail"), "due_at": cuando}
+    if nuestras:
+        respuesta = agenda.corregir(f"{agenda.url}/rest/v1/crm_tasks", headers=cabeceras, timeout=8,
+                                    params=[("id", f"eq.{nuestras[0]['id']}"), ("done_at", "is.null")], json=cuerpo)
+        hecho = "movida"
+    else:
+        respuesta = agenda.publicar(f"{agenda.url}/rest/v1/crm_tasks", headers=cabeceras, timeout=8,
+                                    json={**cuerpo, "lead_id": lead["id"], "assigned_to": lead.get("assigned_to")})
+        hecho = "creada"
+    respuesta.raise_for_status()
+    respuesta = agenda.corregir(f"{agenda.url}/rest/v1/crm_leads", headers=cabeceras, timeout=8,
+                                params=[("id", f"eq.{lead['id']}")],
+                                json={"last_contact_at": en_lima(ahora).astimezone(timezone.utc).isoformat()})
+    respuesta.raise_for_status()
+    return hecho

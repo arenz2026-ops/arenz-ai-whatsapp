@@ -209,6 +209,29 @@ def agendar_visita(agenda, telefono, tarea, registro=None):
     return hecho
 
 
+def tarea_de_llamada(acciones):
+    """La tarea de la llamada a la hora que eligió el cliente en este turno (agente/agenda.tarea_de_llamada), o None."""
+    llamada = next((a for a in reversed(acciones or []) if a.get("tipo") == "agendar_llamada" and a.get("tarea")), None)
+    return copy.deepcopy(llamada["tarea"]) if llamada else None
+
+
+def agendar_llamada(agenda, telefono, tarea, registro=None):
+    """Deja la llamada en la agenda del CRM después de guardar el turno. Nunca lanza. Devuelve lo que pasó."""
+    if not tarea:
+        return None
+    from agente import agenda as agendas
+    try:
+        hecho = agendas.crear_llamada(agenda, telefono, tarea)
+    except Exception as error:  # noqa: BLE001 — la agenda no puede romper la respuesta al cliente
+        hecho = "error"
+        if registro:
+            registro.warning("No se pudo dejar la llamada en la agenda: %s", type(error).__name__)
+    else:
+        if registro:
+            registro.info("Llamada en la agenda: %s", hecho)
+    return hecho
+
+
 # --------------------------------------------------------------------------- etapa y paso del guion
 def etapa(memoria, solicitud, etapa_anterior=None):
     """La etapa de conversation_sessions después del turno del agente.
@@ -250,6 +273,8 @@ def resumen(referencia, acciones, solicitud=None):
             partes.append(f"conversación cerrada ({accion.get('motivo')})")
         elif tipo == "mostrar_opciones":
             partes.append("opciones mostradas")
+        elif tipo == "agendar_llamada":
+            partes.append("llamada agendada a la hora que eligió el cliente")
     quien = f"Agente IA, campaña {referencia}" if referencia else "Agente IA, búsqueda"
     return f"{quien}: " + ("; ".join(dict.fromkeys(partes)) or "conversación")
 

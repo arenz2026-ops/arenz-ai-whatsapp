@@ -470,7 +470,7 @@ class HerramientasTest(unittest.TestCase):
         self.assertEqual({e["nombre"] for e in herramientas.ESPECIFICACIONES},
                          {"unidad_del_anuncio", "ficha_unidad", "datos_del_anuncio", "respuesta_aprobada",
                           "guardar_dato_del_lead", "enviar_ficha", "enviar_fotos", "consultar_agenda",
-                          "registrar_visita",
+                          "registrar_visita", "agendar_llamada",
                           "derivar_a_asesor", "cerrar_conversacion"})
 
     def test_argumentos_invalidos_no_se_ejecutan(self):
