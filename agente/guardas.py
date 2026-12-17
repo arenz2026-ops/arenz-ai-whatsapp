@@ -84,7 +84,7 @@ def _salidas(registro):
             salidas.append(r["resultado"])
         elif r.get("nombre") == "enviar_fotos" and r["resultado"].get("ok"):
             salidas.append({k: r["resultado"].get(k) for k in ("enviadas", "quedan")})
-        elif r.get("nombre") == "registrar_visita" and isinstance(r["resultado"].get("cita"), dict):
+        elif r.get("nombre") in ("registrar_visita", "agendar_llamada") and isinstance(r["resultado"].get("cita"), dict):
             salidas.append(r["resultado"]["cita"])    # el día y la hora que el código comprobó en la agenda
     return salidas
 
@@ -158,6 +158,8 @@ def _permitidas(revision):
                 if isinstance(p, dict) and isinstance(p.get("preferencia"), str)]
     # El día y la hora de una visita ya registrada (los escribió el código tras revisar la agenda).
     fuentes += [v for v in ((revision.memoria_antes or {}).get("visitas_con_hora") or {}).values() if isinstance(v, str)]
+    # El día y la hora de la llamada que eligió el cliente (los comprobó el código en la agenda).
+    fuentes.append(((revision.memoria_antes or {}).get("llamada") or {}).get("cuando"))
     # La búsqueda que pidió el cliente (validada contra sus mensajes en agente/busqueda.py).
     busqueda = memoria.get("busqueda") if isinstance(memoria.get("busqueda"), dict) else {}
     fuentes += [busqueda.get(k) for k in ("presupuesto", "dormitorios", "piso_max") if busqueda.get(k)]
@@ -395,7 +397,8 @@ def _horas_de_la_agenda(registro, antes):
     textos = [v for v in (antes.get("visitas_con_hora") or {}).values() if isinstance(v, str)]
     for r in registro or []:
         resultado = r.get("resultado") if isinstance(r, dict) else None
-        if not isinstance(resultado, dict) or r.get("nombre") not in ("consultar_agenda", "registrar_visita"):
+        if not isinstance(resultado, dict) or r.get("nombre") not in ("consultar_agenda", "registrar_visita",
+                                                                      "agendar_llamada"):
             continue
         for clave in ("horas_libres", "otras_horas_libres_ese_dia"):
             textos += [h.get("hora", "") for h in resultado.get(clave) or [] if isinstance(h, dict)]
@@ -468,6 +471,7 @@ def g3_promesas(revision):
         fallos.append(Fallo("G3", "das la visita por confirmada: la hora es preliminar y la confirma un asesor. Di que "
                                   "queda como hora preliminar y que un asesor gestiona la visita y le confirma"))
     asesor = (_ok(registro, "derivar_a_asesor") or _ok(registro, "registrar_visita")
+              or _ok(registro, "agendar_llamada") or bool(antes.get("llamada"))
               or bool(antes.get("pendientes_asesor")))
     if (PROMESA_DE_ASESOR.search(texto) or PROMESA_DE_SOLICITUD.search(texto)) and not asesor:
         fallos.append(Fallo("G3", "dices que un asesor contactará al cliente o que lo consultas, pero no llamaste a "

@@ -194,7 +194,8 @@ def _ofertas(mensaje):
     ofrecido = []
     for pregunta in guardas.preguntas(mensaje):
         texto = pregunta.casefold()
-        for clave, palabra in (("visita", "visita"), ("fotos", "foto"), ("asesor", "asesor")):
+        for clave, palabra in (("visita", "visita"), ("fotos", "foto"), ("asesor", "asesor"), ("llamada", "te llamo"),
+                               ("llamada", "puedo llamar")):
             if palabra in texto:
                 ofrecido.append(clave)
     return ofrecido

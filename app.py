@@ -5650,7 +5650,8 @@ def agent_turn_plan(previous, text, raw_text, store, reference, result):
         previous_now = agent_search(previous, text) if needs_search else previous
         updates = campana.criterios(agent_memory, conversation_state(previous_now))
         turn = agent_general_result(previous_now, text, observation, updates, plan, stage, summary, **extra)
-        return {**turn, "handoff": handoff, "visit_task": campana.tarea_de_visita(result.escrituras)}
+        return {**turn, "handoff": handoff, "visit_task": campana.tarea_de_visita(result.escrituras),
+                "call_task": campana.tarea_de_llamada(result.escrituras)}
     prior_state = (previous or {}).get("state") if isinstance(previous, dict) else None
     prior_memory = prior_state.get("agente") if isinstance(prior_state, dict) else None
     known = (isinstance(prior_memory, dict) and prior_memory.get("campana") == campaign_ref) or \
@@ -5673,7 +5674,8 @@ def agent_turn_plan(previous, text, raw_text, store, reference, result):
         searches[search_state["active_search_id"]] = {**searches[search_state["active_search_id"]], "criteria": criteria}
         search_state = {**search_state, "searches": searches}
     return {**turn, "criteria": criteria, "search_state": search_state, "handoff": handoff,
-            "visit_task": campana.tarea_de_visita(result.escrituras)}
+            "visit_task": campana.tarea_de_visita(result.escrituras),
+            "call_task": campana.tarea_de_llamada(result.escrituras)}
 
 
 def agent_campaign_turn(memory, sender, previous, text, raw_text, referral, store, reference, hedge, focus=None):
@@ -5797,6 +5799,10 @@ def webhook_turn(memory, claim_token, message_id, sender, text, referral, timing
         # El cliente aceptó una hora libre: la visita queda en la agenda del CRM como preliminar, por confirmar.
         from agente import agenda as agent_agenda, campana as agent_campaign
         agent_campaign.agendar_visita(agent_agenda.Agenda(memory), sender, turn["visit_task"], logger)
+    if memory and turn.get("call_task"):
+        # El cliente eligió la hora de la llamada: queda como tarea en la agenda del CRM a esa hora.
+        from agente import agenda as agent_agenda, campana as agent_campaign
+        agent_campaign.agendar_llamada(agent_agenda.Agenda(memory), sender, turn["call_task"], logger)
     timings["internal_commit_ms"] = round((time.monotonic() - started_at) * 1000)
     started_at = time.monotonic()
     try:

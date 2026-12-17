@@ -301,6 +301,48 @@ class Escritura:
                           f"su solicitud de visita y que un asesor de {MARCA} le confirmará el día y la hora. No digas "
                           "que la visita está registrada, agendada o confirmada para un día u hora.")}
 
+    def agendar_llamada(self, fecha, hora, cita):
+        """La llamada a la hora que eligió el cliente (16/12): solo si esa hora está libre en la agenda del asesor. La
+        tarea del CRM la crea el webhook después de guardar el turno (agente/campana.py); en la sombra queda simulada."""
+        cita = (cita or "").strip()
+        if not cita or len(cita) > 200:
+            return self._error("cita: las palabras exactas del cliente con el día o la hora que eligió")
+        if not self._citado(cita):
+            return self._error("la cita tiene que copiar literalmente lo que escribió el cliente")
+        estado, dato = agendas.verificar_llamada(self.agenda, fecha, hora, self.ahora)
+        if estado == agendas.OCUPADA:
+            return self._error(dato)
+        if estado == agendas.NO_DISPONIBLE:
+            return self._error("no se pudo revisar la agenda: no le confirmes la hora; llama a derivar_a_asesor con "
+                               "tipo llamada y la hora que pidió en el motivo, y di que un asesor le escribirá para "
+                               "coordinar la llamada")
+        inicio = dato
+        cita_hora = {"dia": agendas.texto_de_dia(inicio.date()), "hora": agendas.texto_de_hora(inicio.time())}
+        cuando = f"{cita_hora['dia']} a las {cita_hora['hora']}"
+        anterior = (self.memoria.get("llamada") or {}).get("inicio")
+        if anterior == inicio.isoformat():
+            return {"ok": True, "ya_agendada": True, "cita": cita_hora,
+                    "hecho": f"La llamada ya estaba agendada para el {cuando}."}
+        lead = self.memoria["lead"]
+        nombre = (lead.get("nombre") or {}).get("valor")
+        filtro = [(etiqueta, (lead.get(campo) or {}).get("texto") or (lead.get(campo) or {}).get("valor"))
+                  for campo, etiqueta in (("se_adapta", "se adapta"), ("plazo", "plazo"),
+                                          ("forma_pago", "forma de pago"), ("estado_credito", "crédito"))]
+        busqueda = self.memoria.get("busqueda") if isinstance(self.memoria.get("busqueda"), dict) else {}
+        if busqueda:
+            filtro.insert(0, ("busca", ", ".join(str(v) for v in (
+                ", ".join(busqueda.get("distritos") or []), busqueda.get("presupuesto"), busqueda.get("moneda"),
+                f"{busqueda['dormitorios']}+ dorm." if busqueda.get("dormitorios") else None) if v)))
+        foco = self.memoria.get("unidad_en_foco")
+        if foco:
+            filtro.insert(0, ("unidad", foco))
+        self.memoria["llamada"] = {"inicio": inicio.isoformat(), "cuando": cuando}
+        self.acciones.append({"tipo": "agendar_llamada", "inicio": inicio.isoformat(), "cuando": cuando,
+                              "tarea": agendas.tarea_de_llamada(inicio, nombre, filtro, cita)})
+        return {"ok": True, "agenda": "libre", "cita": cita_hora,
+                "hecho": (f"Llamada agendada para el {cuando}. Confírmale al cliente ese día y esa hora en una frase "
+                          f"(te llamamos de {MARCA}) y agradécele; no le hagas otra pregunta.")}
+
     def derivar_a_asesor(self, tipo, motivo):
         motivo = (motivo or "").strip()
         if tipo not in TIPOS_DE_DERIVACION:
