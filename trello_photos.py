@@ -68,7 +68,41 @@ class ImageReviewer:
         self.http = session or requests.Session()
 
     def review(self, jpeg):
-        """{'categoria': foto|render|plano|no_enviar, 'motivo': str}."""
+        """{'categoria': foto|render|plano|no_enviar, 'motivo': str}. Si OpenAI falla, mira Claude."""
+        import os
+        if self.api_key:
+            try:
+                return self.review_openai(jpeg)
+            except requests.RequestException as error:  # sin crédito desde el 15/12/2026: 429 credit_balance_exhausted
+                if not os.getenv("ANTHROPIC_API_KEY"):
+                    raise
+                logger.warning("OpenAI photo review failed: category=%s; trying Claude", type(error).__name__)
+        return self.review_claude(jpeg)
+
+    def review_claude(self, jpeg):
+        """La misma revisión con Claude Haiku (visión). Sin clave o si falla, lanza: la foto queda retenida."""
+        import os
+        from agente.modelos import ANTHROPIC_URL, ANTHROPIC_VERSION
+        key = os.getenv("ANTHROPIC_API_KEY", "")
+        if not key:
+            raise RuntimeError("sin clave de Claude")
+        body = {"model": os.getenv("CLAUDE_PHOTO_MODEL", "claude-haiku-5-5"), "max_tokens": 200,
+                "system": "Responde SOLO con un objeto JSON con las claves 'categoria' (foto, render, plano o "
+                          "no_enviar) y 'motivo'.",
+                "messages": [{"role": "user", "content": [
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                 "data": base64.b64encode(jpeg).decode()}},
+                    {"type": "text", "text": REVIEW_PROMPT}]}]}
+        response = self.http.post(ANTHROPIC_URL, json=body, timeout=60, headers={
+            "x-api-key": key, "anthropic-version": ANTHROPIC_VERSION, "content-type": "application/json"})
+        response.raise_for_status()
+        text = "".join(b.get("text") or "" for b in response.json().get("content") or [] if b.get("type") == "text")
+        verdict = json.loads(text[text.find("{"):text.rfind("}") + 1])
+        if verdict.get("categoria") not in REVIEW_CATEGORIES:
+            raise ValueError("unknown category")
+        return verdict
+
+    def review_openai(self, jpeg):
         image = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()
         payload = {"model": self.model, "max_output_tokens": 100,
                    "input": [{"role": "user", "content": [{"type": "input_text", "text": REVIEW_PROMPT},

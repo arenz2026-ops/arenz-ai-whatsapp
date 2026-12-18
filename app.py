@@ -600,7 +600,8 @@ def run_trello_photos_task():
     if not (supabase_url and supabase_key):
         return jsonify({"status": "no_supabase"}), 503
     # Sin clave de OpenAI no hay revisión visual: las fotos se cargan, pero ninguna se aprueba para clientes.
-    reviewer = trello_photos.ImageReviewer(OPENAI_API_KEY, OPENAI_MODEL) if OPENAI_API_KEY else None
+    # Si OpenAI falla, la revisión la hace Claude (ImageReviewer.review_claude).
+    reviewer = trello_photos.ImageReviewer(OPENAI_API_KEY, OPENAI_MODEL) if ai_available() else None
     started = trello_photos.start_background(trello_photos.TrelloClient(*credentials),
                                              trello_photos.MediaStore(supabase_url, supabase_key), reviewer)
     return jsonify({"status": "started" if started else "already_running"}), 202
@@ -655,9 +656,119 @@ def generate_reply(sender, text):
 
 
 
+def ai_available():
+    return bool(OPENAI_API_KEY or os.getenv("ANTHROPIC_API_KEY"))
+
+
+class ClaudeAsOpenAIResponse:
+    """Respuesta de Claude con la forma de la Responses API de OpenAI (output_text y usage), para los llamadores."""
+
+    status_code = 200
+
+    def __init__(self, text, usage, model):
+        self.body = {"output_text": text, "model": model, "status": "completed",
+                     "output": [{"type": "message", "content": [{"type": "output_text", "text": text}]}],
+                     "usage": {"input_tokens": usage.get("input_tokens"), "output_tokens": usage.get("output_tokens"),
+                               "total_tokens": (usage.get("input_tokens") or 0) + (usage.get("output_tokens") or 0)}}
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self.body
+
+
+def _claude_messages_from_openai_input(value):
+    """La 'input' de la Responses API (texto o lista de mensajes) como mensajes de Claude."""
+    if isinstance(value, str):
+        return [{"role": "user", "content": value}]
+    messages = []
+    for item in value or []:
+        if not isinstance(item, dict):
+            continue
+        role = "assistant" if item.get("role") == "assistant" else "user"
+        content = item.get("content")
+        if isinstance(content, list):
+            content = "\n".join(part.get("text", "") for part in content if isinstance(part, dict) and part.get("text"))
+        if not content:
+            continue
+        if messages and messages[-1]["role"] == role:
+            messages[-1]["content"] += "\n\n" + content
+        else:
+            messages.append({"role": role, "content": str(content)})
+    if not messages or messages[0]["role"] != "user":
+        messages.insert(0, {"role": "user", "content": "(conversación)"})
+    return messages
+
+
+def claude_for_openai_payload(payload):
+    """La misma petición hecha a Claude Haiku cuando OpenAI no responde (sin crédito desde el 15/12/2026).
+
+    Con salida JSON (text.format json_schema) pide ese esquema; si Claude lo rechaza (p. ej. por muchos tipos unión),
+    lo pide en las instrucciones y toma el JSON del texto. Devuelve None si tampoco Claude responde.
+    """
+    api_key = os.getenv("ANTHROPIC_API_KEY", "")
+    if not api_key:
+        return None
+    from agente.modelos import ANTHROPIC_URL, ANTHROPIC_VERSION
+    headers = {"x-api-key": api_key, "anthropic-version": ANTHROPIC_VERSION, "content-type": "application/json"}
+    model = CLAUDE_TEXT_MODELS[0] if CLAUDE_TEXT_MODELS else "claude-haiku-5-5"
+    system = payload.get("instructions") or ""
+    fmt = ((payload.get("text") or {}).get("format") or {})
+    schema = fmt.get("schema") if fmt.get("type") == "json_schema" else None
+    request = {"model": model, "max_tokens": int(payload.get("max_output_tokens") or 1024),
+               "messages": _claude_messages_from_openai_input(payload.get("input"))}
+    attempts = [{**request, "system": system, "output_config": {"format": {"type": "json_schema", "schema": schema}}}] \
+        if schema else []
+    attempts.append({**request, "system": system + (
+        "\n\nResponde SOLO con un objeto JSON válido que cumpla este esquema, sin texto adicional:\n"
+        + json.dumps(schema, ensure_ascii=False) if schema else "")})
+    for body in attempts:
+        try:
+            response = requests.post(ANTHROPIC_URL, headers=headers, json=body, timeout=15)
+            if response.status_code == 400 and body is not attempts[-1]:
+                continue
+            response.raise_for_status()
+            data = response.json()
+            text = "".join(b.get("text") or "" for b in data.get("content") or []
+                           if isinstance(b, dict) and b.get("type") == "text").strip()
+            if schema:
+                start, end = text.find("{"), text.rfind("}")
+                text = text[start:end + 1] if start >= 0 and end > start else text
+            if text:
+                return ClaudeAsOpenAIResponse(text, data.get("usage") or {}, model)
+        except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError) as error:
+            logger.warning("Claude fallback unavailable: category=%s", type(error).__name__)
+            return None
+    return None
+
+
 def post_openai_response(payload):
-    """POST to the Responses API; on model_not_found, switch once to the fallback model for good."""
+    """POST to the Responses API; on model_not_found, switch once to the fallback model for good.
+
+    Si OpenAI no responde o rechaza la petición (sin crédito desde el 15/12/2026), la hace Claude Haiku.
+    """
+    try:
+        response, error = _post_openai_response(payload), None
+    except requests.RequestException as exc:
+        response, error = None, exc
+    status = getattr(response, "status_code", None)
+    if response is None or not isinstance(status, int) or status >= 400:
+        claude = claude_for_openai_payload(payload) if os.getenv("ANTHROPIC_API_KEY") else None
+        if claude is not None:
+            logger.info("OpenAI unavailable (status=%s); Claude answered", status)
+            return claude
+        if error is not None:
+            raise error
+        if response is None:
+            raise requests.ConnectionError("OpenAI y Claude no disponibles")
+    return response
+
+
+def _post_openai_response(payload):
     global OPENAI_MODEL
+    if not OPENAI_API_KEY and os.getenv("ANTHROPIC_API_KEY"):
+        return None
     headers = {"Authorization": f"Bearer {OPENAI_API_KEY}", "Content-Type": "application/json"}
     response = requests.post("https://api.openai.com/v1/responses", headers=headers, json=payload, timeout=15)
     if response.status_code == 404 and payload.get("model") != OPENAI_FALLBACK_MODEL:
@@ -710,7 +821,7 @@ def record_openai_usage(payload, response):
 
 
 def generate_ai_reply(sender, text, fallback):
-    if not OPENAI_API_KEY: return fallback
+    if not ai_available(): return fallback
     payload = {"model":OPENAI_MODEL, "store":False, "max_output_tokens":220, "instructions":f"Eres {ASSISTANT_NAME}, asistente virtual de {COMMERCIAL_BRAND} en Lima. Responde en español, breve y profesional. No inventes inmuebles, precios ni disponibilidad. Conserva la intención de la respuesta base y pide solo el siguiente dato necesario.", "input":f"Mensaje del usuario: {text}\nRespuesta base: {fallback}"}
     try:
         response = post_openai_response(payload)
@@ -888,7 +999,7 @@ def build_observation_payload(previous, text, raw_text=None):
 
 def observe_conversation(sender, text, deterministic_reply, timings=None, previous=None, previous_loaded=False, raw_text=None):
     """Extract structured signals only; never controls the user-facing reply."""
-    if not OPENAI_API_KEY:
+    if not ai_available():
         return None
     memory = get_conversation_memory_store()
     if not previous_loaded and memory:
