@@ -459,6 +459,7 @@ table.mini select{padding:4px 6px;font-size:12px}
 .q5 .qform .acts{grid-column:1/-1;display:flex;gap:8px;justify-content:flex-end}
 .gapbox{background:#FDF1D8;border:1px solid #E7C27A;color:#5A3D00;border-radius:var(--r-s);padding:10px 12px;margin-top:10px;font-size:13px}
 .gapbox p{margin:0 0 6px}
+.gapbox.staleq{margin:0 0 10px}
 .gapl{display:grid;gap:6px}
 .gapl .chk{display:flex;gap:8px;align-items:flex-start;margin:0;font-size:13px;line-height:1.4}
 .gapl .chk input{margin-top:3px}
@@ -1374,6 +1375,7 @@ function renderLead(l, d, notes){
     </div>
 
     <div class="section" id="qualSection"><h4>Lo que busca</h4>
+      ${staleQualHTML(notes, d.qual_history)}
       ${qualHTML(d)}
       ${gapBoxHTML(d.qual_gaps)}
       ${ses.summary ? `<div class="summary"><b>Resumen del bot:</b> ${esc(ses.summary)}</div>` : ""}
@@ -2084,6 +2086,26 @@ async function checkNoteAgainstQual(l, body){
     $("dlgX").onclick = () => finish(null);
     $("dlg").onclick = e => { if (e.target === $("dlg")) finish(null); };
   });
+}
+/* ---------- Aviso: «Lo que busca» más viejo que la última nota de filtro ----------
+   Nota de filtro = trae al menos 2 de los campos QUÉ/DÓNDE/CUÁNTO/CÓMO/CUÁNDO y no es un «Historial de búsqueda».
+   Solo compara fechas que la ficha ya carga (notas e historial de «Lo que busca»): sin consultas nuevas ni costo. */
+const FILTER_LABELS = [/QU[ÉE]\s*:/i, /D[ÓO]NDE\s*:/i, /CU[ÁA]NTO\s*:/i, /C[ÓO]MO\s*:/i, /CU[ÁA]NDO\s*:/i];
+function isFilterNote(body){
+  const b = String(body || "");
+  if (/historial de b[úu]squeda/i.test(b)) return false;
+  return FILTER_LABELS.filter(r => r.test(b)).length >= 2;
+}
+function staleQualHTML(notes, hist){
+  const noteAt = n => new Date(n.updated_at || n.created_at).getTime();
+  const last = (notes || []).filter(n => isFilterNote(n.body)).sort((x, y) => noteAt(y) - noteAt(x))[0];
+  if (!last) return "";
+  const qAt = hist && hist.length ? new Date(hist[0].at).getTime() : 0;
+  const nAt = noteAt(last);
+  if (qAt >= nAt) return "";
+  const mins = (Date.now() - nAt) / 60000;
+  if (mins < 5) return `<div class="gapbox staleq"><p><b>«Lo que busca» se está actualizando</b> con la nota de filtro del ${esc(fmtDate(nAt))}; suele tardar 1 a 2 minutos; vuelve a abrir la ficha para verlo al día.</p></div>`;
+  return `<div class="gapbox staleq"><p><b>«Lo que busca» puede estar desactualizado:</b> hay una nota de filtro más nueva (${esc(fmtDate(nAt))}) que la última versión de «Lo que busca» (${qAt ? esc(fmtDate(qAt)) : "sin versiones"}). Revísalo contra esa nota antes de confiar en el resumen.</p></div>`;
 }
 function qualHistHTML(h){
   if (!h || !h.length) return "";
