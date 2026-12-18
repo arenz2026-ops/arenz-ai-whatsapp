@@ -2272,17 +2272,23 @@ def unit_facts(item):
 
 
 FICHA_RULES = (
-    "Eres la asesora de {brand}. Redacta la ficha descriptiva de UN departamento para WhatsApp en español, usando la "
-    "tarjeta del proyecto, con este orden y omitiendo lo que no tenga datos (nunca escribas 'no especificado' ni similares; "
-    "nunca inventes): una línea '✨' con un resumen de 1-2 frases; '🏗️ CARACTERÍSTICAS DEL EDIFICIO' (pisos, antigüedad o "
-    "etapa, acabados); '🌟 ÁREAS COMUNES'; '📍 UBICACIÓN' (dirección); '📌 ENTORNO Y CONECTIVIDAD' (avenidas, colegios, "
-    "comercios); '🗺️ GOOGLE MAPS' (solo el enlace si existe); '📑 FINANCIAMIENTO' (crédito hipotecario, AFP si aplica), con "
-    "un emoji por línea. El sistema escribe aparte el título, el precio, el estacionamiento, el área, el piso, los dormitorios, "
-    "los baños, la vista y la entrega de la unidad: NO los escribas, ni montos, metrajes ni fechas de entrega de la tarjeta. "
+    "Eres la asesora de {brand}. Redacta la ficha descriptiva de UN departamento para WhatsApp en español, usando TODA la "
+    "información útil de la tarjeta del proyecto y del anuncio, con este orden y omitiendo solo las secciones que no tengan "
+    "datos (nunca escribas 'no especificado' ni similares; nunca inventes): una línea '✨' con un resumen de 1-2 frases; "
+    "'🏗️ CARACTERÍSTICAS DEL EDIFICIO' (pisos del edificio, antigüedad o etapa, ascensor); '🛋️ DETALLES DEL DEPARTAMENTO' "
+    "(sala, comedor, cocina, lavandería, balcón, acabados, estado de conservación, iluminación, ventilación, "
+    "intercomunicador, luz o agua independiente, y todo lo que describa los ambientes); '💧 MANTENIMIENTO' (monto "
+    "aproximado y qué incluye, tal como dice la tarjeta); '🌟 ÁREAS COMUNES' (cada una que mencione la tarjeta); "
+    "'📍 UBICACIÓN' (dirección y urbanización); '📌 ENTORNO Y CONECTIVIDAD' (avenidas, colegios, comercios, parques, "
+    "todos los que mencione la tarjeta); '🗺️ GOOGLE MAPS' (solo el enlace si existe); '📑 FINANCIAMIENTO' (crédito "
+    "hipotecario, AFP, Bono MiVivienda si aplica), con un emoji por línea. Escribe todas las secciones que tengan datos: "
+    "no te quedes en el resumen. El sistema escribe aparte el título, el precio, el estacionamiento, el área, el piso, los "
+    "dormitorios, los baños, la vista y la entrega de la unidad: NO los escribas, ni el precio, metrajes ni fechas de "
+    "entrega de la tarjeta (el monto del mantenimiento sí). "
     "PROHIBIDO mencionar el nombre de la inmobiliaria, constructora, desarrolladora o empresa comercializadora, titulares, "
     "nombres de contactos internos, teléfonos, 'XXXXX', precios de cierre u observaciones internas, "
     "ni embargos, cargas, hipotecas o situación legal (eso lo informa el sistema aparte). "
-    "Sin título y sin pregunta final. Máximo 1800 caracteres. Solo ese texto."
+    "Sin título y sin pregunta final. Máximo 2500 caracteres. Solo ese texto."
 )
 
 
@@ -2390,11 +2396,21 @@ def ficha_unit_facts(item):
     return lines, [f"💰 PRECIO DE VENTA: {format_price(public['price_amount'], public['currency'])}", ficha_parking_line(item)], facts
 
 
+# 17/12: el mantenimiento (p. ej. "S/ 300 aprox. incluyendo agua") es un dato que el cliente pide y la ficha lo debe
+# llevar con su monto; las demás cifras de dinero de la IA se siguen quitando (el precio sale del inventario).
+MAINTENANCE_LINE = re.compile(r"manten", re.IGNORECASE)
+
+
 def ficha_ai_sections(text):
     """The AI's summary and descriptive sections, without any line that states a unit fact."""
-    kept = [line.rstrip() for line in (text or "").splitlines()
-            if not AI_TEXT_FORBIDDEN.search(line) and not FICHA_LINE_FORBIDDEN.search(line)
-            and not LEGAL_CARD_LINE.search(line) and not line.lstrip().startswith(("🏠", "💰", "🚗", "¿"))]
+    kept, in_maintenance = [], False
+    for line in (text or "").splitlines():
+        if FICHA_HEADER_LINE.match(line.strip().strip("*#_ ")):
+            in_maintenance = bool(MAINTENANCE_LINE.search(line))
+        money_ok = in_maintenance or MAINTENANCE_LINE.search(line)
+        if ((money_ok or not AI_TEXT_FORBIDDEN.search(line)) and not FICHA_LINE_FORBIDDEN.search(line)
+                and not LEGAL_CARD_LINE.search(line) and not line.lstrip().startswith(("🏠", "💰", "🚗", "¿"))):
+            kept.append(line.rstrip())
     summary = next((line for line in kept if line.lstrip().startswith("✨")), None)
     body = [line for line in kept if line is not summary]
     # A section whose every line was dropped leaves no orphan header behind.
@@ -2426,8 +2442,11 @@ def full_unit_reply(item):
     ad = ad_for_ficha(item)
     text = ai_text(FICHA_RULES.format(brand=COMMERCIAL_BRAND),
                    f"Proyecto y distrito: {unit_project_name(item) or ''}, {item['public']['district']}\n"
-                   f"Tarjeta del proyecto:\n{card or '(sin tarjeta)'}" + ad, 1000) if card or ad else None
+                   f"Tarjeta del proyecto:\n{card or '(sin tarjeta)'}" + ad, 1800) if card or ad else None
     summary, sections = ficha_ai_sections(text)
+    # Diagnóstico (17/12): cuánto escribió la IA y cuánto quedó tras los filtros, sin el texto.
+    logger.info("Ficha AI: ref=%s card_chars=%d ai_chars=%d ai_lines=%d kept_chars=%d", reference, len(card or ""),
+                len(text or ""), len((text or "").splitlines()), len(sections or ""))
     title, price, facts = ficha_unit_facts(item)
     parts = ["\n".join(title + ([summary] if summary else []) + price),
              "\n".join(["🏡 CARACTERÍSTICAS DEL DEPARTAMENTO"] + facts)]
