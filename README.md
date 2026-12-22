@@ -236,6 +236,10 @@ No contactar, importación fallida, carga incompleta, reactivación, descarte de
 - `inventory_ad_facts` guarda lo que dice cada anuncio, aprobado por ARENZ (una línea por dato). El bot lo usa para
   responder (mantenimiento, Bono MiVivienda/AFP, piso, amoblado virtual, cercanías…), lo da a la IA como información que
   el lead ya vio y lo usa en la ficha. Ver `sql/inventory_ad_facts.sql`.
+- **Embudo de propietarios** (`sql/crm_propietarios.sql`, pestaña «Propietarios»): dueños que quieren vender, en tablas aparte
+  (`crm_owners`, `crm_owner_stages`, `crm_owner_notes`, `crm_owner_history`). No cambia el embudo de compradores ni el bot. Sus
+  tareas viven en `crm_tasks` con `owner_id` (y `lead_id` vacío). Al cambiar de etapa se crea la tarea siguiente, y la ficha
+  muestra a qué búsquedas activas les puede calzar el inmueble. El CRM no le escribe a ningún propietario.
 - **Campañas con guion** (`crm_ad_campaigns`): el lead del anuncio de una unidad con campaña activa sigue el guion
   nombre → ficha y fotos (precisando si no tiene estacionamiento) → ¿se adapta a lo que necesitas? → ¿para cuándo? →
   ¿crédito o contado? → visita. Las preguntas sobre la unidad se responden en cualquier paso y se retoma el guion. Plazo

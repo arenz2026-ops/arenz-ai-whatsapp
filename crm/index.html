@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="crm-version" content="2026-12-15a">
+<meta name="crm-version" content="2026-12-22a">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#0B1F3A">
@@ -509,6 +509,7 @@ table.mini select{padding:4px 6px;font-size:12px}
     <div class="wordmark">CREENZIA<small>CRM</small></div>
     <nav class="tabs" role="tablist">
       <button role="tab" data-view="board" aria-selected="true">Embudo</button>
+      <button role="tab" data-view="owners" aria-selected="false">Propietarios</button>
       <button role="tab" data-view="tasks" aria-selected="false">Tareas <span id="taskCount"></span></button>
       <button role="tab" data-view="cal" aria-selected="false">Calendario</button>
       <button role="tab" data-view="cadence" aria-selected="false">Cadencia</button>
@@ -546,6 +547,17 @@ table.mini select{padding:4px 6px;font-size:12px}
     </div></div>
     <div class="board" id="board"></div>
     <div class="board-bar hidden" id="boardBar" aria-hidden="true"><div></div></div>
+  </div>
+
+  <div id="view-owners" class="hidden">
+    <div class="funnel" id="ownFunnel"></div>
+    <div class="toolbar">
+      <input type="text" id="ownQ" placeholder="Buscar por nombre, número o distrito" aria-label="Buscar propietario">
+      <label class="chk"><input type="checkbox" id="ownTest"> Ver pruebas</label>
+      <button class="btn btn-gold" id="ownNew" type="button">+ Nuevo propietario</button>
+    </div>
+    <div class="toolbar" id="ownRates" style="padding-top:0"></div>
+    <div class="board" id="ownBoard"></div>
   </div>
 
   <div id="view-tasks" class="hidden">
@@ -746,7 +758,7 @@ const BOT_URL = "https://arenz-ai-whatsapp-prod.onrender.com";
 window.__crmOk = true;
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 
-const S = { me:null, users:[], stages:[], reasons:[], campaigns:[], leads:[], tasks:[], stageFilter:null, signup:false, timer:null };
+const S = { me:null, users:[], stages:[], reasons:[], campaigns:[], leads:[], tasks:[], owners:[], ownStages:[], stageFilter:null, signup:false, timer:null };
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmtPhone = p => { const d = String(p||"").replace(/\D/g,""); if (d.length===11 && d.startsWith("51")) return "+51 "+d.slice(2,5)+" "+d.slice(5,8)+" "+d.slice(8); return p || "Sin número"; };
@@ -843,7 +855,7 @@ async function refresh(sync){
   try {
     if (sync) { const r = await sb.rpc("crm_sync_from_bot"); if (r.error) console.warn(r.error); }
     const [b, t, cp] = await Promise.all([ sb.rpc("crm_board"), sb.from("crm_tasks").select("*").order("due_at",{ascending:true,nullsFirst:false}),
-      sb.from("crm_campaigns").select("*").order("created_at") ]);
+      sb.from("crm_campaigns").select("*").order("created_at"), loadOwners() ]);
     if (b.error) { toast("No se pudo cargar el embudo: "+b.error.message); return; }
     // Campañas nuevas o con otro nombre aparecen sin recargar la página; se conserva lo que tenías elegido.
     if (!cp.error && cp.data) {
@@ -852,9 +864,10 @@ async function refresh(sync){
       S.campaigns = cp.data;
       if (changed && !$("fCampaignBox").open) fillCampaignFilter();
     }
-    S.leads = b.data || []; S.tasks = t.data || [];
+    S.leads = b.data || [];
+    S.tasks = (t.data || []).map(x => ({ ...x, lead_id: x.owner_id ? "own:" + x.owner_id : x.lead_id }));
     S.lastRefresh = new Date(); liveBadge();
-    renderBoard(); renderTasks(); renderCampaigns();
+    renderBoard(); renderOwners(); renderTasks(); renderCampaigns();
     if (!$("view-cal").classList.contains("hidden") && !S.calDrag) renderCal();
   } finally {
     S.refreshing = false;
@@ -1105,7 +1118,7 @@ function cardHTML(l){
    y se recuerda en este navegador. */
 function selCampaigns(){ return ($("fCampaign").value || "").split(",").filter(Boolean); }
 // ¿El prospecto está en las campañas elegidas en el embudo? Sin selección = todas. Lo usan Tareas y Calendario.
-function inSelCampaigns(l){ const c = selCampaigns(); return !c.length || (!!l && c.includes(l.campaign_code)); }
+function inSelCampaigns(l){ const c = selCampaigns(); return !c.length || (!!l && (l.owner || c.includes(l.campaign_code))); }
 function setCampaigns(list){
   $("fCampaign").value = list.join(",");
   try { localStorage.setItem("crm.campaigns", $("fCampaign").value); } catch (e) {}
@@ -1193,6 +1206,7 @@ function askLostReason(l){
 
 /* ---------- Ficha ---------- */
 async function openLead(id, focus, opts){
+  if (String(id).startsWith("own:")) return openOwner(id, opts);
   const keepEdits = !!(opts && opts.keepEdits);
   const l = S.leads.find(x=>x.id===id); if(!l) return;
   const sh = $("sheet");
@@ -2142,7 +2156,7 @@ function nameRx(name){
 }
 function shortTitle(t, leadId){
   let s = String(t || "").replace(/^Cadencia:\s*/i, "").trim();
-  const l = leadId && S.leads.find(x => x.id === leadId);
+  const l = findContact(leadId);
   // Teléfono (ya está en la ficha).
   // (Sin «lookbehind» (?<!…): Safari de iPhone anterior a iOS 16.4 no lo entiende y no cargaba nada del CRM.)
   s = s.replace(/(^|[^\d+])(?:\s*\b(?:al|a|del|de)\b)?\s*\+?(?:51[\s-]?)?9\d{2}[\s-]?\d{3}[\s-]?\d{3}(?!\d)/gi, "$1");
@@ -2186,11 +2200,11 @@ function taskType(t){
   if (/^llamada|^llamar|^volver a llamar|llamarl/.test(s)) return "llamada";
   return "seguimiento";
 }
-function leadLabel(id){ const l = S.leads.find(x => x.id === id); return l ? (l.full_name || fmtPhone(l.phone)) : "Prospecto"; }
+function leadLabel(id){ const l = findContact(id); return l ? (l.full_name || fmtPhone(l.phone)) + (l.owner ? " (propietario)" : "") : "Prospecto"; }
 function calVisibleTasks(){
   const who = $("calWho").value, showDone = $("calDone").checked;
   return S.tasks.filter(t => t.due_at && (showDone || !t.done_at) && (!who || t.assigned_to === who) &&
-    (() => { const l = S.leads.find(x => x.id === t.lead_id); return l && (!l.is_test || $("fTest").checked) && inSelCampaigns(l); })());
+    (() => { const l = findContact(t.lead_id); return l && (!l.is_test || $("fTest").checked) && inSelCampaigns(l); })());
 }
 function evClass(t){ return t.done_at ? "done" : (new Date(t.due_at) < new Date() ? "late" : taskType(t)); }
 function openCal(){
@@ -2457,7 +2471,7 @@ function openNewAppt(when, leadId){
 
 /* ---------- Tareas ---------- */
 function taskHTML(t, withLead){
-  const lead = S.leads.find(l=>l.id===t.lead_id);
+  const lead = findContact(t.lead_id);
   const overdue = !t.done_at && t.due_at && new Date(t.due_at) < new Date();
   const who = (S.users.find(u=>u.id===t.assigned_to)||{}).full_name || "Sin responsable";
   return `<div class="task ${overdue?"overdue":""} ${t.done_at?"done":""}">
@@ -2546,8 +2560,8 @@ function taskBuckets(){
 const T_EMPTY = { late:"No hay tareas vencidas.", today:"No hay tareas para hoy.", tomorrow:"No hay tareas para mañana.", week:"No hay tareas próximas esta semana.", open:"No tienes tareas pendientes.", done:"No hay tareas hechas.", range:"No hay tareas en ese rango de fechas." };
 function renderTasks(){
   const who = $("tWho").value;
-  const visibleLead = id => { const l = S.leads.find(x=>x.id===id); return l && !l.is_test && inSelCampaigns(l); };
-  const campOk = id => inSelCampaigns(S.leads.find(x=>x.id===id));
+  const visibleLead = id => { const l = findContact(id); return l && !l.is_test && inSelCampaigns(l); };
+  const campOk = id => inSelCampaigns(findContact(id));
   const base = S.tasks.filter(t => (!who || t.assigned_to === S.me.id) && (visibleLead(t.lead_id) || ($("fTest").checked && campOk(t.lead_id))));
   const B = taskBuckets(); if (!B[T_FILTER]) T_FILTER = "open";
   $("tFilter").querySelectorAll("[data-tf]").forEach(b => {
@@ -2819,13 +2833,230 @@ async function reviewShadow(id, rev){
 $("shGo").onclick = loadShadow;
 $("shFilter").onchange = loadShadow;
 
+/* ---------- Propietarios (sql/crm_propietarios.sql) ----------
+   Embudo aparte para dueños que quieren vender. No comparte datos con el embudo de compradores: solo los cruza para mostrar
+   a quién le podría calzar el inmueble. En S.tasks, la tarea de un propietario lleva lead_id = "own:<id>" (solo en pantalla)
+   para que Tareas y Calendario la abran y la nombren igual que a las demás. */
+const OWN_SRC = [["anuncio","Anuncio de dueño"],["cartel","Cartel"],["referido","Referido"],["comprador","Comprador que vende"],["entrante","Escribió primero"],["otro","Otro"]];
+const OWN_PERM = [["sin_pedir","Sin pedir"],["pedido","Pedido, sin respuesta"],["si","Sí, acepta contacto"],["no","No contactar"]];
+const FIT_L = { calza:["Calza","qok"], casi:["Casi","gold"], confirmar:["Por confirmar",""] };
+const ownKey = id => String(id).replace(/^own:/, "");
+const ownName = o => o.full_name || (o.phone ? fmtPhone(o.phone) : "Propietario" + (o.district ? " de " + o.district : ""));
+const ownStage = c => S.ownStages.find(s => s.code === c) || { name: c, position: 0 };
+// Comprador o propietario de una tarea, con lo que usan Tareas y Calendario.
+function findContact(id){
+  if (!id) return undefined;
+  if (!String(id).startsWith("own:")) return S.leads.find(x => x.id === id);
+  const o = S.owners.find(x => x.id === ownKey(id));
+  return o && { id: "own:" + o.id, owner: true, full_name: ownName(o), phone: o.phone, is_test: o.is_test, assigned_to: o.assigned_to };
+}
+async function loadOwners(){
+  if (!S.ownStages.length) { const s = await sb.from("crm_owner_stages").select("*").order("position"); if (!s.error) S.ownStages = s.data || []; }
+  const r = await sb.rpc("crm_owner_board");
+  if (r.error) { console.warn(r.error); return; }                 // el embudo de compradores sigue funcionando
+  S.owners = r.data || [];
+}
+function ownCrit(o){ return [o.bedrooms != null ? o.bedrooms + " dorm." : null, o.parking === true ? "con cochera" : o.parking === false ? "sin cochera" : null, o.district, o.asking_price != null ? money(o.asking_price, o.currency) : null].filter(Boolean).map(esc).join(" · ") || "Faltan los datos del inmueble"; }
+function ownCard(o){
+  const st = ownStage(o.stage_code), tags = [], next = nextHTML({ id: "own:" + o.id });
+  if (o.fits) tags.push(`<span class="tag qok">${o.fits} comprador${o.fits === 1 ? "" : "es"} calza${o.fits === 1 ? "" : "n"}</span>`);
+  if (o.near) tags.push(`<span class="tag">${o.near} por revisar</span>`);
+  if (o.permission !== "si" && st.position >= 3 && !st.is_closed) tags.push(`<span class="tag warn">Falta registrar el permiso</span>`);
+  if (o.stage_code === "visita_agendada" && !next) tags.push(`<span class="tag warn">Falta la fecha de la visita</span>`);
+  return `<button class="card" data-own="${o.id}"><div class="ph">${esc(ownName(o))}</div><div class="crit">${ownCrit(o)}</div>
+    ${next || (st.is_closed || o.stage_code === "permiso_pedido" ? "" : '<div class="nxt none"><span class="t">Sin próxima acción</span></div>')}
+    ${tags.length ? `<div class="meta">${tags.join("")}</div>` : ""}
+    <div class="foot">${esc((OWN_SRC.find(x => x[0] === o.source) || [])[1] || "")} · en esta etapa ${esc(ago(o.stage_changed_at))}</div></button>`;
+}
+function renderOwners(){
+  if (!$("ownBoard")) return;
+  const q = $("ownQ").value.trim().toLowerCase(), test = $("ownTest").checked;
+  const real = S.owners.filter(o => !o.is_test), list = S.owners.filter(o => (test || !o.is_test) && (!q || [o.full_name, o.phone, o.district, o.address].join(" ").toLowerCase().includes(q)));
+  $("ownFunnel").innerHTML = `<div class="f-step total" style="cursor:default"><b>${real.length}</b><span>Total</span></div>` + S.ownStages.map(s => `<button class="f-step" type="button" data-go="${s.code}"><b>${real.filter(o => o.stage_code === s.code).length}</b><span>${esc(s.name)}</span></button>`).join("");
+  $("ownFunnel").querySelectorAll("[data-go]").forEach(b => b.onclick = () => { const c = $("ownBoard").querySelector(`[data-stage="${b.dataset.go}"]`); if (c) $("ownBoard").scrollLeft = c.offsetLeft - $("ownBoard").offsetLeft - 20; });
+  // Cada paso con su medida: de los que llegaron a una etapa, cuántos llegaron a la siguiente.
+  const reach = n => real.filter(o => (o.max_position || 0) >= n).length;
+  $("ownRates").innerHTML = [["Responden", 3, 2], ["Aceptan visita", 4, 3], ["Visita cumplida", 5, 4], ["Informe entregado", 6, 5], ["Firman encargo", 7, 6]].map(([n, a, b]) => {
+    const x = reach(a), y = reach(b); return `<span class="tag" title="${esc(ownStage((S.ownStages.find(s => s.position === a) || {}).code).name)} / ${esc(ownStage((S.ownStages.find(s => s.position === b) || {}).code).name)}">${n}: <b>${y ? Math.round(100 * x / y) + " %" : "—"}</b> (${x} de ${y})</span>`; }).join(" ");
+  const left = $("ownBoard").scrollLeft;
+  $("ownBoard").innerHTML = S.ownStages.map(s => { const items = list.filter(o => o.stage_code === s.code);
+    return `<div class="col human" data-stage="${s.code}"><h3><span>${esc(s.name)}</span><span>${items.filter(o => !o.is_test).length}</span></h3><div class="who-moves">${esc(s.hint)}</div>${items.map(ownCard).join("") || '<div class="empty">Sin propietarios en esta etapa.</div>'}</div>`; }).join("");
+  $("ownBoard").scrollLeft = left;
+  $("ownBoard").querySelectorAll("[data-own]").forEach(c => {
+    c.onclick = () => openLead("own:" + c.dataset.own);
+    c.draggable = true;
+    c.ondragstart = e => { S.dragOwn = c.dataset.own; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", c.dataset.own); };
+    c.ondragend = () => { S.dragOwn = null; $("ownBoard").querySelectorAll(".drop-ok").forEach(x => x.classList.remove("drop-ok")); };
+  });
+  $("ownBoard").querySelectorAll(".col").forEach(col => {
+    col.ondragover = e => { if (S.dragOwn) { e.preventDefault(); col.classList.add("drop-ok"); } };
+    col.ondragleave = e => { if (!col.contains(e.relatedTarget)) col.classList.remove("drop-ok"); };
+    col.ondrop = e => { e.preventDefault(); const id = S.dragOwn; S.dragOwn = null; if (id) moveOwner(id, col.dataset.stage); };
+  });
+}
+async function saveOwner(id, upd, msg){
+  const { data, error } = await sb.from("crm_owners").update(upd).eq("id", id).select("id");
+  if (error || !data || !data.length) { toast("No se guardó: " + (error ? error.message : "no tienes permiso.")); return false; }
+  toast(msg); await refresh(false); return true;
+}
+async function moveOwner(id, stage){
+  const o = S.owners.find(x => x.id === id); if (!o || o.stage_code === stage) return;
+  if (stage === "no_contactar" && !confirmTwice("ownNo" + id, "«No contactar» es definitivo. Repite el movimiento para confirmar.")) return renderOwners();
+  if (await saveOwner(id, { stage_code: stage }, `${ownName(o)} → ${ownStage(stage).name}`) && S.openId === "own:" + id) openOwner(id);
+}
+function confirmTwice(key, text){ const ok = S.twice && S.twice.key === key && Date.now() - S.twice.at < 8000; S.twice = ok ? null : { key, at: Date.now() }; if (!ok) toast(text); return ok; }
+const digits = p => String(p || "").replace(/\D/g, "").slice(-9);
+function samePhone(phone, exceptId){
+  const d = digits(phone); if (d.length < 9) return "";
+  const o = S.owners.find(x => x.id !== exceptId && digits(x.phone) === d), l = S.leads.find(x => digits(x.phone) === d);
+  return [o ? `Ya hay un propietario con este número: ${ownName(o)}.` : "", l ? `Este número ya está como comprador: ${l.full_name || fmtPhone(l.phone)}.` : ""].filter(Boolean).join(" ");
+}
+/* Campos en el orden de siempre: QUÉ, DÓNDE, CUÁNTO, CÓMO y CUÁNDO. */
+const OWN_FIELDS = [
+  ["QUÉ", [["property_type","Tipo","sel",[["departamento","Departamento"],["casa","Casa"],["terreno","Terreno"],["oficina","Oficina"],["local","Local comercial"]]],["bedrooms","Dormitorios","num"],["area_m2","Área (m²)","num"],["floor","Piso","txt"],["parking","Cochera","sel",[["","Por confirmar"],["true","Sí"],["false","No"]]],["building_age","Antigüedad (años)","num"]]],
+  ["DÓNDE", [["district","Distrito","txt"],["address","Dirección o condominio","txt","w2"]]],
+  ["CUÁNTO", [["currency","Moneda","sel",[["PEN","Soles (S/)"],["USD","Dólares (US$)"]]],["asking_price","Precio que pide","num"],["price_reason","De dónde sale ese precio","txt","w2"]]],
+  ["CÓMO", [["registry_number","N.° de partida","txt"],["titleholders","Titulares que firman","txt"],["encumbrances","Hipoteca o cargas","txt"],["occupancy","Quién lo ocupa","txt"]]],
+  ["CUÁNDO", [["timeline","Para cuándo quiere vender","txt","w2"],["motive","Por qué vende","txt","w2"]]],
+];
+const OWN_NUM = ["bedrooms","area_m2","building_age","asking_price"], OWN_INT = ["bedrooms","building_age"];
+function ownInput(o, [k, label, kind, opt]){
+  const v = o[k] == null ? "" : String(o[k]), id = "o_" + k;
+  const f = kind === "sel" ? `<select id="${id}">${opt.map(([a, b]) => `<option value="${a}" ${a === v ? "selected" : ""}>${esc(b)}</option>`).join("")}</select>`
+    : `<input id="${id}" type="${kind === "num" ? "number" : "text"}" ${kind === "num" ? 'min="0" step="any"' : ""} value="${esc(v)}">`;
+  return `<div ${opt === "w2" ? 'style="grid-column:span 2"' : ""}><label for="${id}">${label}</label>${f}</div>`;
+}
+function readOwn(keys){
+  const out = {};
+  for (const k of keys) { const el = $("o_" + k); if (!el) continue; let v = el.value.trim();
+    if (k === "phone") { const d = v.replace(/\D/g, ""); if (/^9\d{8}$/.test(d)) v = "51" + d; }      // con código de país, para el enlace de WhatsApp
+    out[k] = k === "parking" ? (v === "" ? null : v === "true") : OWN_NUM.includes(k) ? (v === "" ? null : OWN_INT.includes(k) ? Math.round(Number(v)) : Number(v)) : (v || (k === "property_type" ? "departamento" : k === "currency" ? "PEN" : null)); }
+  return out;
+}
+function newOwner(){
+  showDlg("Nuevo propietario", `
+    <div class="two"><div><label for="o_full_name">Nombre</label><input id="o_full_name" type="text" placeholder="Si aún no lo sabes, déjalo vacío"></div>
+    <div><label for="o_phone">Teléfono</label><input id="o_phone" type="text" inputmode="tel" placeholder="Opcional"></div></div>
+    <div id="oDup" class="hist" style="color:var(--warn)"></div>
+    <div class="two"><div><label for="o_source">De dónde salió</label><select id="o_source">${OWN_SRC.map(([a, b]) => `<option value="${a}">${b}</option>`).join("")}</select></div>
+    <div><label for="o_source_url">Enlace del anuncio</label><input id="o_source_url" type="text" placeholder="https://…"></div></div>
+    <div class="two">${[OWN_FIELDS[1][1][0], OWN_FIELDS[1][1][1].slice(0, 3), OWN_FIELDS[0][1][1], OWN_FIELDS[0][1][4], OWN_FIELDS[2][1][0], OWN_FIELDS[2][1][1]].map(f => ownInput({ currency: "PEN" }, f)).join("")}</div>
+    <div class="actions"><button class="btn btn-ghost" type="button" id="oCancel">Cancelar</button><button class="btn btn-gold" type="button" id="oSave">Guardar</button></div>`);
+  $("dlgX").onclick = $("oCancel").onclick = closeDlg;
+  $("dlg").onclick = null;                                        // un clic afuera no borra lo escrito
+  $("o_phone").oninput = () => { $("oDup").textContent = samePhone($("o_phone").value); };
+  $("oSave").onclick = async () => {
+    const row = readOwn(["full_name","phone","source","source_url","district","address","bedrooms","parking","currency","asking_price"]);
+    if (!row.district) return toast("Escribe al menos el distrito.");
+    const lead = S.leads.find(x => digits(row.phone).length === 9 && digits(x.phone) === digits(row.phone));
+    if (lead) row.lead_id = lead.id;
+    $("oSave").disabled = true;
+    const { data, error } = await sb.from("crm_owners").insert({ ...row, created_by: S.me.id }).select("id").single();
+    if (error) { $("oSave").disabled = false; return toast("No se guardó: " + error.message); }
+    closeDlg(); toast("Propietario guardado, con su primera tarea"); await refresh(false); openLead("own:" + data.id);
+  };
+}
+/* Mensaje sugerido según la etapa. Se copia y lo envía la persona: el CRM no le escribe a ningún propietario. */
+const OWN_MSG = {
+  identificado: (o, me) => `Hola, buenas tardes. Soy ${me}, de CREENZIA Inversiones. Vi su anuncio del departamento${o.bedrooms ? " de " + o.bedrooms + " dormitorios" : ""}${o.district ? " en " + o.district : ""}. ${o.fits ? "Tengo clientes que buscan algo parecido en esa zona." : "Me dedico a la venta de departamentos en esa zona."} ¿Me autoriza a escribirle o llamarlo para hacerle dos preguntas? Si prefiere que no, no lo vuelvo a contactar.`,
+  conversacion: o => `Gracias por responder. Para ayudarlo bien me falta ver el departamento. Son 30 minutos y después le entrego un informe con lo que piden por inmuebles parecidos y lo que buscan mis clientes. No tiene que firmar nada. ¿Qué día y a qué hora le queda bien?`,
+  visita_agendada: o => `Hola${o.full_name ? ", " + o.full_name.split(" ")[0] : ""}. Le confirmo nuestra visita de [día] a las [hora]. Si puede, tenga a la mano el número de partida y el último recibo de mantenimiento. ¿Todo bien con el horario?`,
+  informe_entregado: o => `Hola${o.full_name ? ", " + o.full_name.split(" ")[0] : ""}. ¿Pudo revisar el informe? Si algún número no le cuadra, dígame cuál y le muestro de dónde salió.`,
+  publicado: o => `Hola${o.full_name ? ", " + o.full_name.split(" ")[0] : ""}. Este es el resumen de la semana de su inmueble:\n\nConsultas: [n]\nVisitas: [n]\nLo que más gustó: [dato]\nLo que más frenó: [motivo]\nLo que haré esta semana: [acción]`,
+};
+async function openOwner(rawId, opts){
+  const id = ownKey(rawId), key = "own:" + id, keepEdits = !!(opts && opts.keepEdits), sh = $("sheet");
+  if (!S.owners.some(x => x.id === id)) return;
+  const reopen = !sh.classList.contains("hidden") && S.openId === key, y = reopen ? ((sh.querySelector(".sheet-body") || {}).scrollTop || 0) : 0;
+  if (!keepEdits || !reopen) S.edits = {};
+  clearInterval(S.live); S.live = null; S.openId = key;
+  $("scrim").classList.remove("hidden"); sh.classList.remove("hidden");
+  const [m, n, h] = await Promise.all([ sb.rpc("crm_owner_matches", { p_owner_id: id }),
+    sb.from("crm_owner_notes").select("*").eq("owner_id", id).order("created_at", { ascending: false }),
+    sb.from("crm_owner_history").select("*").eq("owner_id", id).order("changed_at", { ascending: false }) ]);
+  if (S.openId !== key) return;
+  if (keepEdits && typingIn(sh)) { S.fichaPending = true; return; }
+  const o = S.owners.find(x => x.id === id); if (!o) return closeLead();
+  const snap = keepEdits ? snapshotEdits() : {};
+  renderOwner(o, m.data || [], n.data || [], h.data || [], m.error);
+  restoreEdits(snap);
+  if (reopen) sh.querySelector(".sheet-body").scrollTop = y;
+}
+function renderOwner(o, matches, notes, hist, matchErr){
+  const sh = $("sheet"), wa = o.permission === "no" ? null : waLink(o.phone), key = "own:" + o.id, tasks = S.tasks.filter(t => t.lead_id === key);
+  const user = id => (S.users.find(u => u.id === id) || {}).full_name || "Sistema";
+  const make = OWN_MSG[o.stage_code], msg = make && o.permission !== "no" ? make(o, String(S.me.full_name || "").split(" ")[0]) : "";
+  const link = /^https?:\/\//i.test(o.source_url || "") ? o.source_url : null;
+  sh.innerHTML = `<div class="sheet-head"><div><h2 id="sheetTitle">${esc(ownName(o))}</h2><div class="sub">Propietario · ${esc(o.phone ? fmtPhone(o.phone) : "Sin teléfono")} · Ingresó ${fmtDate(o.created_at, false)}</div></div>
+      ${wa ? `<a class="wa" href="${wa}" target="_blank" rel="noopener">Escribir por WhatsApp</a>` : ""}<button class="close" aria-label="Cerrar">×</button></div>
+  <div class="sheet-body">
+    ${o.permission === "no" ? `<div class="msg err" style="margin-top:0">Pidió que no lo contacten. No le escribas ni lo llames.</div>` : ""}
+    <div class="controls">
+      <div><label for="oStage">Etapa</label><select id="oStage">${S.ownStages.map(s => `<option value="${s.code}" ${s.code === o.stage_code ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></div>
+      <div><label for="oPerm">Permiso para contactarlo</label><select id="oPerm">${OWN_PERM.map(([a, b]) => `<option value="${a}" ${a === o.permission ? "selected" : ""}>${b}</option>`).join("")}</select></div>
+      <div><label for="oWho">Responsable</label><select id="oWho">${S.users.map(u => `<option value="${u.id}" ${u.id === o.assigned_to ? "selected" : ""}>${esc(u.full_name)}</option>`).join("")}</select></div>
+      <div><label for="o_full_name">Nombre</label><input id="o_full_name" type="text" value="${esc(o.full_name || "")}"></div>
+      <div><label for="o_phone">Teléfono</label><input id="o_phone" type="text" inputmode="tel" value="${esc(o.phone || "")}"></div>
+      <div><label for="o_source">De dónde salió</label><select id="o_source">${OWN_SRC.map(([a, b]) => `<option value="${a}" ${a === o.source ? "selected" : ""}>${b}</option>`).join("")}</select></div>
+      <div style="grid-column:span 2"><label for="o_source_url">Enlace del anuncio${link ? ` · <a href="${esc(link)}" target="_blank" rel="noopener">abrir</a>` : ""}</label><input id="o_source_url" type="text" value="${esc(o.source_url || "")}"></div>
+      <div><label>&nbsp;</label><label class="chk" style="margin:10px 0 0"><input type="checkbox" id="oTest" ${o.is_test ? "checked" : ""}> Es una prueba</label></div>
+    </div>
+    <p class="hist">${esc(ownStage(o.stage_code).hint || "")}${o.permission_at ? " · Permiso registrado " + fmtDate(o.permission_at) : ""}${o.last_contact_at ? " · Último contacto " + fmtDate(o.last_contact_at) : ""}</p>
+    ${samePhone(o.phone, o.id) ? `<p class="hist" style="color:var(--warn)">${esc(samePhone(o.phone, o.id))}</p>` : ""}
+    <div class="section"><h4>Lo que vende</h4>${OWN_FIELDS.map(([g, fs]) => `<p style="margin:10px 0 0"><b>${g}</b></p><div class="form-row" style="margin:0">${fs.map(f => ownInput(o, f)).join("")}</div>`).join("")}
+      <div class="row" style="margin-top:14px"><button class="btn btn-primary" type="button" id="oSaveAll">Guardar cambios</button></div></div>
+    <div class="section"><h4>Compradores a los que les puede calzar (${matches.length})</h4>
+      <p class="hist">Según sus búsquedas activas. Confirma que sigan buscando antes de mencionarlos. «Casi» es hasta 10 % sobre su tope.</p>
+      ${matchErr ? `<div class="empty">No se pudo leer el cruce.</div>` : matches.map(x => `<div class="task"><div><div class="t"><span class="tag ${FIT_L[x.fit][1]}">${FIT_L[x.fit][0]}</span> <button class="linky" type="button" data-buyer="${x.lead_id}">${esc(x.full_name || fmtPhone(x.phone))}</button></div>
+        <div class="d">Tope ${money(x.budget_max, x.currency)}${x.payment_method ? " · " + esc(PAY_SHORT[x.payment_method] || x.payment_method) : ""} · ${esc((S.stages.find(s => s.code === x.stage_code) || {}).name || "")}${(x.reasons || []).length ? " · " + x.reasons.map(esc).join(", ") : ""}</div></div></div>`).join("") || `<div class="empty">${o.district ? "Por ahora ninguno." : "Falta el distrito para buscar."}</div>`}</div>
+    ${msg ? `<div class="section"><h4>Mensaje sugerido</h4><textarea id="oMsg" rows="6">${esc(msg)}</textarea><div class="row" style="margin-top:8px"><button class="btn btn-gold" type="button" id="oCopy">Copiar</button><span class="hist">Lo envías tú. El CRM no le escribe.</span></div></div>` : ""}
+    <div class="section"><h4>Tareas</h4>${tasks.map(t => taskHTML(t, false)).join("") || '<div class="empty">Sin tareas.</div>'}
+      <div class="form-row" style="grid-template-columns:2fr 1fr auto"><div><label for="otTitle">Nueva tarea</label><input id="otTitle" type="text" placeholder="Visita con ${esc(ownName(o))} (cliente)"></div>
+        <div><label for="otDue">Para</label><input id="otDue" type="datetime-local" step="900"></div><div><button class="btn btn-gold" type="button" id="otAdd">Agregar</button></div></div>
+      <p class="hist">Si el título empieza con «Visita», pasa a «Visita agendada».</p></div>
+    <div class="section"><h4>Notas</h4><textarea id="onText" placeholder="Qué conversaron, acuerdos, objeciones…"></textarea>
+      <div class="row" style="margin:8px 0 12px"><button class="btn btn-gold" type="button" id="onAdd">Guardar nota</button><label class="chk" style="margin:0"><input type="checkbox" id="onContact"> Hubo contacto (llamada, WhatsApp o visita)</label></div>
+      ${notes.map(x => `<div class="note"><div class="nb">${esc(x.body)}</div><small>${esc(user(x.author_id))} · ${fmtDate(x.created_at)}</small></div>`).join("") || '<div class="empty">Sin notas.</div>'}</div>
+    <div class="section"><h4>Historial</h4>${hist.map(x => `<p class="hist">${fmtDate(x.changed_at)} · ${x.from_stage ? esc(ownStage(x.from_stage).name) + " → " : ""}<b>${esc(ownStage(x.to_stage).name)}</b> · ${esc(user(x.changed_by))}</p>`).join("")}</div>
+  </div>`;
+  sh.querySelector(".close").onclick = closeLead;
+  sh.querySelectorAll("[data-buyer]").forEach(b => b.onclick = () => openLead(b.dataset.buyer));
+  $("oSaveAll").onclick = async () => {
+    const upd = { ...readOwn(["full_name","phone","source","source_url", ...OWN_FIELDS.flatMap(([, fs]) => fs.map(f => f[0]))]), stage_code: $("oStage").value, permission: $("oPerm").value, assigned_to: $("oWho").value, is_test: $("oTest").checked };
+    if (upd.permission === "no" && o.permission !== "no" || upd.stage_code === "no_contactar" && o.stage_code !== "no_contactar") { if (!confirmTwice("ownNo" + o.id, "«No contactar» es definitivo. Pulsa otra vez para confirmar.")) return; }
+    // Si volvió a dar permiso, sale de «No contactar».
+    if (o.permission === "no" && upd.permission !== "no" && upd.stage_code === "no_contactar") upd.stage_code = "identificado";
+    if (await saveOwner(o.id, upd, "Cambios guardados")) openOwner(o.id);
+  };
+  if ($("oCopy")) $("oCopy").onclick = async () => { try { await navigator.clipboard.writeText($("oMsg").value); toast("Mensaje copiado"); } catch (e) { $("oMsg").select(); toast("Selecciona y copia el texto"); } };
+  $("otAdd").onclick = async () => {
+    const title = $("otTitle").value.trim(), dv = $("otDue").value; if (!title || !dv) return toast("Escribe la tarea y su fecha y hora.");
+    const at = fromLimaInput(dv), cl = clashes(at, o.assigned_to || S.me.id);
+    if (cl.length && !confirmTwice("ownTask" + o.id + dv, `Ya hay ${cl.length} tarea${cl.length === 1 ? "" : "s"} a esa hora. Pulsa otra vez para guardar igual.`)) return;
+    const { error } = await sb.from("crm_tasks").insert({ owner_id: o.id, title, due_at: at.toISOString(), assigned_to: o.assigned_to || S.me.id, created_by: S.me.id });
+    if (error) return toast("No se guardó la tarea: " + error.message);
+    toast("Tarea agregada"); await refresh(false); openOwner(o.id);
+  };
+  $("onAdd").onclick = async () => {
+    const body = $("onText").value.trim(); if (!body) return toast("Escribe la nota.");
+    const { error } = await sb.from("crm_owner_notes").insert({ owner_id: o.id, author_id: S.me.id, body });
+    if (error) return toast("No se guardó la nota: " + error.message);
+    if ($("onContact").checked) await saveOwner(o.id, { last_contact_at: new Date().toISOString() }, "Nota y contacto guardados"); else toast("Nota guardada");
+    openOwner(o.id);
+  };
+  bindTaskChecks(sh, () => openOwner(o.id));
+}
+$("ownNew").onclick = newOwner;
+["ownQ", "ownTest"].forEach(id => $(id).addEventListener("input", renderOwners));
+
 /* ---------- Pestañas ---------- */
 document.querySelectorAll("nav.tabs button").forEach(b => b.onclick = () => {
   document.querySelectorAll("nav.tabs button").forEach(x => x.setAttribute("aria-selected", x===b));
-  ["board","tasks","cal","cadence","clients","inventory","shadow","campaigns","results"].forEach(v => $("view-"+v).classList.toggle("hidden", v !== b.dataset.view));
+  ["board","owners","tasks","cal","cadence","clients","inventory","shadow","campaigns","results"].forEach(v => $("view-"+v).classList.toggle("hidden", v !== b.dataset.view));
   if (b.dataset.view === "inventory" && !S.invLoaded) loadInventory();
   if (b.dataset.view === "shadow") loadShadow();
   if (b.dataset.view === "board") syncBoardBar();
+  if (b.dataset.view === "owners") renderOwners();
   if (b.dataset.view === "cal") openCal();
   if (b.dataset.view === "clients") loadClients();
   if (b.dataset.view === "results") loadResults();
