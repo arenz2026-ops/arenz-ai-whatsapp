@@ -2977,18 +2977,28 @@ async function openOwner(rawId, opts){
   if (!keepEdits || !reopen) S.edits = {};
   clearInterval(S.live); S.live = null; S.openId = key;
   $("scrim").classList.remove("hidden"); sh.classList.remove("hidden");
-  const [m, n, h] = await Promise.all([ sb.rpc("crm_owner_matches", { p_owner_id: id }),
+  const [m, n, h, c] = await Promise.all([ sb.rpc("crm_owner_matches", { p_owner_id: id }),
     sb.from("crm_owner_notes").select("*").eq("owner_id", id).order("created_at", { ascending: false }),
-    sb.from("crm_owner_history").select("*").eq("owner_id", id).order("changed_at", { ascending: false }) ]);
+    sb.from("crm_owner_history").select("*").eq("owner_id", id).order("changed_at", { ascending: false }),
+    sb.from("crm_owner_messages").select("author,body,delivery_state,created_at").eq("owner_id", id).order("created_at", { ascending: false }).limit(80) ]);
   if (S.openId !== key) return;
   if (keepEdits && typingIn(sh)) { S.fichaPending = true; return; }
   const o = S.owners.find(x => x.id === id); if (!o) return closeLead();
   const snap = keepEdits ? snapshotEdits() : {};
-  renderOwner(o, m.data || [], n.data || [], h.data || [], m.error);
+  renderOwner(o, m.data || [], n.data || [], h.data || [], m.error, c.error ? null : c.data || []);
   restoreEdits(snap);
   if (reopen) sh.querySelector(".sheet-body").scrollTop = y;
 }
-function renderOwner(o, matches, notes, hist, matchErr){
+/* Conversación por WhatsApp con el agente de propietarios. Pausado, el agente no contesta y sigue una persona. */
+const OWN_AUTHOR = { propietario: "Propietario", agente: "Agente", persona: "Asesor" };
+function ownChat(o, chat){
+  if (!chat || (!chat.length && !o.agent_paused)) return "";
+  return `<div class="section"><h4>Conversación por WhatsApp</h4>
+    <div class="row" style="margin-bottom:10px"><span class="tag ${o.agent_paused ? "warn" : "qok"}">${o.agent_paused ? "Agente en pausa: responde una persona" : "Atiende el agente"}</span>
+      <button class="btn btn-ghost" type="button" id="oAgent">${o.agent_paused ? "Que siga el agente" : "Pausar agente"}</button></div>
+    ${chat.slice().reverse().map(x => `<div class="note"><div class="nb">${esc(x.body)}</div><small>${OWN_AUTHOR[x.author] || ""} · ${fmtDate(x.created_at)}${x.delivery_state === "fallido" ? " · no se envió" : ""}</small></div>`).join("")}</div>`;
+}
+function renderOwner(o, matches, notes, hist, matchErr, chat){
   const sh = $("sheet"), wa = o.permission === "no" ? null : waLink(o.phone), key = "own:" + o.id, tasks = S.tasks.filter(t => t.lead_id === key);
   const user = id => (S.users.find(u => u.id === id) || {}).full_name || "Sistema";
   const make = OWN_MSG[o.stage_code], msg = make && o.permission !== "no" ? make(o, String(S.me.full_name || "").split(" ")[0]) : "";
@@ -3016,7 +3026,8 @@ function renderOwner(o, matches, notes, hist, matchErr){
       <p class="hist">Según sus búsquedas activas. Confirma que sigan buscando antes de mencionarlos. «Casi» es hasta 10 % sobre su tope.</p>
       ${matchErr ? `<div class="empty">No se pudo leer el cruce.</div>` : matches.map(x => `<div class="task"><div><div class="t"><span class="tag ${FIT_L[x.fit][1]}">${FIT_L[x.fit][0]}</span> <button class="linky" type="button" data-buyer="${x.lead_id}">${esc(x.full_name || fmtPhone(x.phone))}</button></div>
         <div class="d">Tope ${money(x.budget_max, x.currency)}${x.payment_method ? " · " + esc(PAY_SHORT[x.payment_method] || x.payment_method) : ""} · ${esc((S.stages.find(s => s.code === x.stage_code) || {}).name || "")}${(x.reasons || []).length ? " · " + x.reasons.map(esc).join(", ") : ""}</div></div></div>`).join("") || `<div class="empty">${o.district ? "Por ahora ninguno." : "Falta el distrito para buscar."}</div>`}</div>
-    ${msg ? `<div class="section"><h4>Mensaje sugerido</h4><textarea id="oMsg" rows="6">${esc(msg)}</textarea><div class="row" style="margin-top:8px"><button class="btn btn-gold" type="button" id="oCopy">Copiar</button><span class="hist">Lo envías tú. El CRM no le escribe.</span></div></div>` : ""}
+    ${msg ? `<div class="section"><h4>Mensaje sugerido</h4><textarea id="oMsg" rows="6">${esc(msg)}</textarea><div class="row" style="margin-top:8px"><button class="btn btn-gold" type="button" id="oCopy">Copiar</button>${wa ? '<button class="btn btn-ghost" type="button" id="oOpen">Abrir en WhatsApp con el mensaje</button>' : ""}<span class="hist">Lo envías tú. El CRM no le escribe.</span></div></div>` : ""}
+    ${ownChat(o, chat)}
     <div class="section"><h4>Tareas</h4>${tasks.map(t => taskHTML(t, false)).join("") || '<div class="empty">Sin tareas.</div>'}
       <div class="form-row" style="grid-template-columns:2fr 1fr auto"><div><label for="otTitle">Nueva tarea</label><input id="otTitle" type="text" placeholder="Visita con ${esc(ownName(o))} (cliente)"></div>
         <div><label for="otDue">Para</label><input id="otDue" type="datetime-local" step="900"></div><div><button class="btn btn-gold" type="button" id="otAdd">Agregar</button></div></div>
@@ -3036,6 +3047,8 @@ function renderOwner(o, matches, notes, hist, matchErr){
     if (await saveOwner(o.id, upd, "Cambios guardados")) openOwner(o.id);
   };
   if ($("oCopy")) $("oCopy").onclick = async () => { try { await navigator.clipboard.writeText($("oMsg").value); toast("Mensaje copiado"); } catch (e) { $("oMsg").select(); toast("Selecciona y copia el texto"); } };
+  if ($("oOpen")) $("oOpen").onclick = () => window.open(wa + "?text=" + encodeURIComponent($("oMsg").value), "_blank", "noopener");
+  if ($("oAgent")) $("oAgent").onclick = async () => { if (await saveOwner(o.id, { agent_paused: !o.agent_paused }, o.agent_paused ? "El agente vuelve a responder" : "Agente en pausa")) openOwner(o.id); };
   $("otAdd").onclick = async () => {
     const title = $("otTitle").value.trim(), dv = $("otDue").value; if (!title || !dv) return toast("Escribe la tarea y su fecha y hora.");
     const at = fromLimaInput(dv), cl = clashes(at, o.assigned_to || S.me.id);

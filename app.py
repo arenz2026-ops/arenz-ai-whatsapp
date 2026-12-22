@@ -5400,6 +5400,120 @@ UNREADABLE_KINDS = {"audio": "un audio", "image": "una imagen", "video": "un vid
 UNREADABLE_REPLY = "Por ahora solo puedo leer mensajes de texto 🙏 ¿Me lo escribes, por favor?"
 
 
+# ---------------------------------------------------------------- AGENTE_PROPIETARIOS (agente/propietarios.py)
+def owner_credentials(channel):
+    """(token, phone_number_id) del número por el que escribió el propietario."""
+    if channel == "propietarios":
+        row = embedded_signup.owner_connection()
+        return (row["access_token"], row["phone_number_id"]) if row else ("", "")
+    return embedded_signup.active_credentials(WHATSAPP_TOKEN, PHONE_NUMBER_ID)
+
+
+def send_owner_message(channel, to, message):
+    token, number = owner_credentials(channel)
+    if not token or not number:
+        raise RuntimeError("Owner WhatsApp credentials are not configured")
+    response = requests.post(f"https://graph.facebook.com/{GRAPH_API_VERSION}/{number}/messages", timeout=20,
+                             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                             json={"messaging_product": "whatsapp", "recipient_type": "individual", "to": to, "type": "text",
+                                   "text": {"body": message, "preview_url": False}})
+    response.raise_for_status()
+    return response
+
+
+def owner_store():
+    from agente import propietarios
+    memory = get_conversation_memory_store()
+    return propietarios.Almacen(memory) if memory else None
+
+
+def handle_owner_event(event, store):
+    """Guarda el mensaje del propietario y, si toca, lanza la respuesta en un hilo aparte."""
+    from agente import agenda, propietarios
+
+    def transcribe(message):
+        if not audios.activos():
+            return None
+        return audios.texto_del_audio(message, owner_credentials(event["canal"])[0], GRAPH_API_VERSION, OPENAI_API_KEY)[0]
+
+    key = propietarios.registrar(event, store, transcribe)
+    if not key:
+        return False
+    attention = propietarios.Atencion(store, propietarios.modelos_del_entorno(), agenda.Agenda(store.memoria),
+                                      lambda to, text: send_owner_message(event["canal"], to, text))
+    propietarios.lanzar(attention, event["telefono"], key)
+    return True
+
+
+def is_listing_photo(message):
+    """La foto de un aviso que manda un asesor al número del agente (agente/captacion.py)."""
+    from agente import propietarios
+    return (message.get("type") == "image" and propietarios.modo() != "off"
+            and message.get("from") in advisor_notify.advisor_phones())
+
+
+def handle_listing_photo(memory, message):
+    """Lee la foto, abre la ficha del propietario y contesta con el enlace del primer mensaje. Corre en un hilo."""
+    from agente import captacion, propietarios
+    sender, caption = message["from"], media_caption(message)
+    try:
+        store = propietarios.Almacen(memory)
+        content, mime = captacion.descargar((message.get("image") or {}).get("id"), owner_credentials("compradores")[0])
+        rows = requests.get(f"{memory.url}/rest/v1/crm_users", headers=memory.headers, timeout=10,
+                            params={"select": "full_name", "active": "is.true", "role": "eq.admin", "limit": "1"}).json()
+        name = (str(rows[0].get("full_name") or "").split() or [ASSISTANT_NAME])[0] if rows else ASSISTANT_NAME
+
+        def lead(phone):
+            found = requests.get(f"{memory.url}/rest/v1/crm_leads", headers=memory.headers, timeout=10,
+                                 params={"select": "id", "phone": f"eq.{phone}"}).json()
+            return found[0]["id"] if found else None
+
+        reply = captacion.procesar(captacion.leer(content, mime, caption), caption, store, name, advisor_notify.advisor_phones(), lead)
+    except Exception as error:  # noqa: BLE001 — la persona siempre recibe una respuesta
+        logger.warning("Listing photo failed: category=%s", type(error).__name__)
+        reply = "No pude leer la foto. Mándala otra vez o registra al propietario en el CRM."
+    try:
+        send_owner_message("compradores", sender, reply)
+    except (requests.RequestException, RuntimeError) as error:
+        logger.warning("Listing photo reply failed: category=%s", type(error).__name__)
+
+
+def split_owner_events(data):
+    """(datos para los compradores, eventos de propietarios, fotos de avisos). Con AGENTE_PROPIETARIOS apagado y sin
+    número de captación conectado, los datos vuelven tal cual."""
+    from agente import propietarios
+    active, store = propietarios.modo() != "off", None
+
+    def attended(phone):
+        """En el número de compradores solo se desvía a un propietario que el agente atiende y que no es comprador."""
+        nonlocal store
+        if not active:
+            return False
+        try:
+            store = store or owner_store()
+            owner = store.dueno(phone) if store else None
+        except requests.RequestException as error:
+            logger.warning("Owner lookup unavailable: category=%s", type(error).__name__)
+            return False
+        return bool(owner) and (bool(owner.get("is_test")) or propietarios.modo() == "on" and not owner.get("lead_id"))
+
+    buyers_number = ""
+    if any(change.get("value", {}).get("metadata") for entry in (data or {}).get("entry") or [] for change in entry.get("changes") or []
+           ) if isinstance(data, dict) else False:
+        buyers_number = embedded_signup.active_credentials(WHATSAPP_TOKEN, PHONE_NUMBER_ID)[1]
+    data, events = propietarios.separar(data, buyers_number, lambda: (embedded_signup.owner_connection() or {}).get("phone_number_id"), attended)
+    photos = [m for m in webhook_messages(data) if is_listing_photo(m)] if active else []
+    if photos:
+        ids = {m["id"] for m in photos}
+        data = copy.deepcopy(data)
+        for entry in data.get("entry", []):
+            for change in entry.get("changes", []):
+                value = change.get("value", {})
+                if value.get("messages"):
+                    value["messages"] = [m for m in value["messages"] if m.get("id") not in ids]
+    return data, events, photos
+
+
 def webhook_messages(data):
     if not isinstance(data, dict) or data.get("object") != "whatsapp_business_account":
         return []
@@ -5943,6 +6057,20 @@ def receive_webhook():
     if not valid_meta_signature(raw, request.headers.get("X-Hub-Signature-256", "")):
         logger.warning("Rejected webhook with invalid signature"); return jsonify({"status":"invalid_signature"}), 401
     data = request.get_json(silent=True)
+    try:
+        data, owner_events, listing_photos = split_owner_events(data)
+        if owner_events:
+            store = owner_store()
+            for event in owner_events if store else []:
+                handle_owner_event(event, store)
+        for message in listing_photos:
+            memory = get_conversation_memory_store()
+            if memory and memory.claim_work(message["id"])[0] in ("claimed", "reclaimed"):
+                threading.Thread(target=handle_listing_photo, args=(memory, message), daemon=True).start()
+    except requests.RequestException as error:
+        # Sin saber de qué número es, no se atiende como comprador: Meta lo reintenta.
+        logger.warning("Owner routing unavailable: category=%s", type(error).__name__)
+        return jsonify({"status": "error"}), 500
     record_whatsapp_profiles(get_conversation_memory_store(), data)
     consent_replies = iter_consent_replies(data)
     if consent_replies:

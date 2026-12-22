@@ -58,6 +58,41 @@ def stored_connection():
     return row
 
 
+# Número propio de captación (agente/propietarios.py): otra fila en otra tabla, para que conectarlo nunca reemplace el
+# número con el que se atiende a los compradores.
+TABLE_PROPIETARIOS = "whatsapp_owner_connection"
+_CACHE_PROPIETARIOS = {"at": None, "row": None}
+
+
+def owner_connection():
+    """La conexión del número de captación, o None si no hay (o si la tabla todavía no existe).
+
+    Si Supabase falla se usa la última conocida; sin ninguna, el error sube: tratar ese número como el de compradores
+    haría que el bot les conteste a los clientes que escriben ahí."""
+    cache = _CACHE_PROPIETARIOS
+    if cache["at"] is not None and time.monotonic() - cache["at"] < CACHE_SECONDS:
+        return cache["row"]
+    url, headers = _supabase()
+    if not url:
+        return None
+    try:
+        response = requests.get(f"{url}/rest/v1/{TABLE_PROPIETARIOS}", headers=headers,
+                                params={"id": "eq.1", "select": "phone_number_id,access_token,waba_id"}, timeout=10)
+        if response.status_code == 404:
+            row = None
+        else:
+            response.raise_for_status()
+            rows = response.json()
+            row = rows[0] if rows and rows[0].get("access_token") and rows[0].get("phone_number_id") else None
+    except (requests.RequestException, ValueError) as error:
+        if cache["at"] is None:
+            raise requests.ConnectionError("owner connection unavailable") from error
+        logger.warning("Owner connection unavailable; using the last known one")
+        return cache["row"]
+    cache.update(at=time.monotonic(), row=row)
+    return row
+
+
 def active_credentials(env_token, env_phone_id):
     """Credentials from Embedded Signup win; environment variables are the fallback."""
     row = stored_connection()
@@ -84,8 +119,10 @@ def _granted_waba(token, app_secret):
     return ""
 
 
-def complete_signup(code, waba_id, phone_number_id, app_secret):
-    """Run the server half of Embedded Signup. Returns (ok, message)."""
+def complete_signup(code, waba_id, phone_number_id, app_secret, para_propietarios=False):
+    """Run the server half of Embedded Signup. Returns (ok, message).
+
+    para_propietarios: guarda el número de captación aparte; el de compradores no se toca."""
     if not code:
         return False, "Meta no devolvió el código de autorización."
     if not app_secret:
@@ -111,21 +148,27 @@ def complete_signup(code, waba_id, phone_number_id, app_secret):
     if str(owner_id) != str(ALLOWED_BUSINESS_ID):
         logger.warning("Embedded Signup refused: WABA %s owned by %s", waba_id, owner_id)
         return False, "Esta cuenta de WhatsApp no pertenece al portafolio autorizado (Arenz)."
+    if para_propietarios:
+        actual = stored_connection()
+        if str(phone_number_id) == str((actual or {}).get("phone_number_id") or os.getenv("PHONE_NUMBER_ID", "")):
+            return False, "Ese es el número de los compradores. Elige el número con el que escribes a los propietarios."
     subscribe = requests.post(f"{GRAPH}/{waba_id}/subscribed_apps", headers=auth, timeout=20)
     if not subscribe.ok:
         return False, f"No se pudo suscribir la app a los webhooks: {_graph_error(subscribe)}"
     url, headers = _supabase()
     if not url:
         return False, "Supabase no está configurado; no hay dónde guardar la conexión."
-    saved = requests.post(f"{url}/rest/v1/{TABLE}?on_conflict=id",
+    saved = requests.post(f"{url}/rest/v1/{TABLE_PROPIETARIOS if para_propietarios else TABLE}?on_conflict=id",
                           headers={**headers, "Prefer": "resolution=merge-duplicates,return=minimal"},
                           json={"id": 1, "waba_id": waba_id, "phone_number_id": phone_number_id,
                                 "access_token": token, "business_id": ALLOWED_BUSINESS_ID,
                                 "connected_at": datetime.now(timezone.utc).isoformat()}, timeout=10)
     if not saved.ok:
         return False, "No se pudo guardar la conexión en Supabase."
-    _CACHE.update(at=None, row=None)
+    (_CACHE_PROPIETARIOS if para_propietarios else _CACHE).update(at=None, row=None)
     logger.info("Embedded Signup completed: waba=%s phone_number_id=%s", waba_id, phone_number_id)
+    if para_propietarios:
+        return True, "Número conectado para propietarios. A quien no esté en la pestaña Propietarios no se le responde."
     return True, "Número conectado. El bot ya responde desde este número."
 
 
@@ -159,7 +202,7 @@ function conectar() {
     if (!code) { estado("No se completó el inicio de sesión."); return; }
     estado("Registrando la conexión…");
     setTimeout(() => fetch("/conectar-whatsapp/callback", {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({code, waba_id: sesion.waba_id, phone_number_id: sesion.phone_number_id})})
+      body: JSON.stringify({code, numero: "__NUMERO__", waba_id: sesion.waba_id, phone_number_id: sesion.phone_number_id})})
       .then(x => x.json()).then(j => estado(j.message)).catch(() => estado("No se pudo contactar al servidor.")), 1500);
   }, {config_id: "__CONFIG_ID__", response_type: "code", override_default_response_type: true,
       extras: {version: "v5"}});
@@ -170,7 +213,11 @@ function conectar() {
 
 @bp.route("/conectar-whatsapp", methods=["GET"])
 def connect_page():
-    page = PAGE.replace("__APP_ID__", html.escape(META_APP_ID)).replace("__CONFIG_ID__", html.escape(ES_CONFIG_ID))
+    numero = "propietarios" if request.args.get("numero") == "propietarios" else ""
+    page = PAGE.replace("__NUMERO__", numero)
+    if numero:
+        page = page.replace("Conectar el WhatsApp de Arenz", "Conectar el número con el que escribes a los propietarios")
+    page = page.replace("__APP_ID__", html.escape(META_APP_ID)).replace("__CONFIG_ID__", html.escape(ES_CONFIG_ID))
     return page, 200, {"Content-Type": "text/html; charset=utf-8"}
 
 
@@ -179,7 +226,8 @@ def connect_callback():
     data = request.get_json(silent=True) or {}
     try:
         ok, message = complete_signup(str(data.get("code") or ""), str(data.get("waba_id") or ""),
-                                      str(data.get("phone_number_id") or ""), os.getenv("APP_SECRET", ""))
+                                      str(data.get("phone_number_id") or ""), os.getenv("APP_SECRET", ""),
+                                      para_propietarios=data.get("numero") == "propietarios")
     except requests.RequestException:
         logger.exception("Embedded Signup network failure")
         ok, message = False, "Fallo de red al hablar con Meta o Supabase. Intenta de nuevo."
