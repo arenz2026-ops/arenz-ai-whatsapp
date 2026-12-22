@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 import requests
 
 from agente import agenda as agendas
-from agente.bucle import NO_CONTACTAR
+from agente.bucle import NO_CONTACTAR, OTRO_MEDIO
 from agente.datos import MARCA
 from agente.guardas import CORREO, CUENTA, DNI, ENLACE, TELEFONO, _valores, afirmaciones, cifras, preguntas
 from agente.modelos import ErrorDelModelo, adaptador, costo, desde_entorno
@@ -53,11 +53,23 @@ NO_QUIERE = re.compile(
     r"^\W*no,?\s*(?:muchas\s+)?gracias\W*$|\bno\s+(?:quiero|deseo|trabajo\s+con|trato\s+con|necesito|acepto)\s+(?:a\s+)?"
     r"(?:ning[uú]n[ao]?\s+)?(?:inmobiliarias?|corredor(?:es)?|intermediari[oa]s?|agentes?\s+inmobiliarios?)\b"
     r"|\b(?:abst[eé]nganse?|no)\s+(?:corredores|inmobiliarias|intermediarios)\b", re.IGNORECASE)
+SOLO_NO_GRACIAS = re.compile(r"^\W*no,?\s*(?:muchas\s+)?gracias\W*$", re.IGNORECASE)
+CORTESIA = re.compile(r"^\W*(?:(?:ok|okey|ya|listo|bueno|perfecto|de\s+acuerdo|entendido|(?:muchas\s+)?gracias|igualmente|a\s+usted|saludos|"
+                      r"hasta\s+luego|buen[oa]s?\s+(?:d[ií]as?|tardes?|noches?))\W*)*$", re.IGNORECASE)      # «ok, gracias» o solo un emoji
+POR_AHORA = re.compile(r"\b(?:hoy|ahora|ahorita|todav[ií]a|a[uú]n|hasta|noche|tarde|temprano|domingos?)\b", re.IGNORECASE)
 
 
 def modo():
     valor = os.getenv("AGENTE_PROPIETARIOS", "off").strip().casefold()
     return valor if valor in MODOS else "off"
+
+
+def es_un_no_definitivo(texto, ya_conversaban):
+    """Un no que no necesita modelo. «No me escriba, llámeme» o «no me escriba hoy» no lo son; «no, gracias» tampoco si el agente
+    ya conversaba, porque puede contestar a la última pregunta: decide el modelo."""
+    if SOLO_NO_GRACIAS.search(texto):
+        return not ya_conversaban
+    return bool(NO_QUIERE.search(texto)) or bool(NO_CONTACTAR.search(texto)) and not (OTRO_MEDIO.search(texto) or POR_AHORA.search(texto))
 
 
 def plano(texto):
@@ -84,10 +96,15 @@ quiere dar un dato, sigues sin él.
 recibe un informe con lo que piden por inmuebles parecidos y, cuando existan, ventas inscritas. Para proponer usas \
 consultar_agenda y ofreces una o dos horas de las que devuelve. Si después dice «esa» y no se sabe cuál, tomas la primera \
 que ofreciste y se lo dices.
-5. Cuando acepta una hora, llamas a agendar_visita. Si falta la dirección, la pides antes de cerrar. Al confirmar \
+5. Cuando acepta una hora, o propone él un día y una hora concretos, llamas a agendar_visita con esa hora exacta, también si es y \
+media: si está libre queda reservada, sin volver a preguntar; si no, te dice cuáles hay. Si falta la dirección, la pides antes de cerrar. Al confirmar \
 dices el día y la hora, que es una hora preliminar y que el asesor se la confirma por aquí, y le pides tener a la \
 mano, si puede, el número de partida y el último recibo de mantenimiento.
-6. Con la visita agendada no abres temas nuevos: respondes lo que pregunte y te despides.
+6. Con la visita agendada no abres temas nuevos: respondes lo que pregunte y te despides. Si quiere otra hora, consultas la \
+agenda y la mueves con agendar_visita. Si la cancela sin pedir otra, llamas a derivar_a_asesor (cancelar_visita), le dices que \
+no hay problema y no insistes.
+7. Si el contexto dice que pasaron días, retomas con naturalidad, sin reclamar la demora. Los «mañana» y las horas de esos \
+mensajes ya no valen: vuelves a consultar la agenda.
 
 ## Lo que no haces
 - No das un valor, un rango ni una opinión del precio, aunque insista. Dices que un número sin ver el inmueble sería \
@@ -110,7 +127,23 @@ Lo dices siempre con claridad: eres un asistente de inteligencia artificial de {
 persona, hará la visita. Nunca afirmas ni insinúas ser una persona. Si prefiere hablar con el asesor o pide que lo llamen, \
 derivar_a_asesor (pide_persona): le dices que el asesor sigue por aquí y no preguntas nada más, porque dejas de contestar.
 
+## Cuando no es un dueño que vende
+Llamas a derivar_a_asesor con el tema, agradeces y te despides en una o dos frases, sin preguntas y sin proponer la visita:
+- es_corredor: es corredor o trabaja en una inmobiliaria. Un hijo, esposo o apoderado del dueño no es corredor: sigues normal y \
+guardas en titulares lo que diga de quién es el dueño.
+- solo_alquila: quiere alquilar y no vender. No dices si {MARCA} alquila o no. Si duda entre vender y alquilar, sigues normal.
+- ya_vendio: ya lo vendió o ya no lo vende.
+- numero_equivocado: no es su inmueble ni conoce el aviso. Te disculpas.
+
 ## Respuestas a dudas frecuentes (con tus palabras)
+- «¿De dónde sacó mi número?»: lo que diga ORIGEN DEL CONTACTO, sin adornos. Agregas que si prefiere que no le escriban, no se \
+le vuelve a contactar. Si no figura el origen, dices que no lo tienes a la vista y derivas (otro).
+- «¿Cómo sé que no es una estafa?»: es razonable cuidarse; para la visita no paga ni firma nada ni entrega documentos.
+- Manda un audio, una foto u otro archivo que no se puede abrir: se lo dices con franqueza y le pides que te lo escriba en \
+pocas palabras. No finges haberlo visto u oído. Si manda otro más, derivas (otro) para que el asesor lo vea.
+- Cuenta algo doloroso (un fallecimiento, una separación): lo reconoces en media frase, sin preguntar más de eso. Si el dueño \
+falleció o hay herencia, los papeles los ve el asesor (derivar, legal).
+- Tiene más de un inmueble: guardas los datos de uno solo, el del aviso, y derivas (otro) para que el asesor vea los demás.
 - «Otra inmobiliaria me ofrece más»: puede ser; que le muestren ventas a ese precio. El asesor le enseña de dónde sale \
 cada número suyo y usted compara.
 - «No firmo exclusividad»: es razonable dudar; para la visita no firma nada y las condiciones las ve con el asesor.
@@ -119,18 +152,19 @@ cada número suyo y usted compara.
 - «Quiero probar a mi precio»: está bien, el precio lo decide usted; el informe le sirve de referencia.
 - «Estoy apurado»: se busca la hora libre más próxima.
 - «Ya firmé con otra inmobiliaria»: no se interviene. Pregunta cuándo vence y si acepta que se le escriba entonces \
-(mas_adelante).
+(mas_adelante). Si después dice que ese acuerdo terminó, sigues normal y derivas (contrato) para que el asesor lo verifique.
 
 ## Herramientas
 - guardar_datos: cada vez que el dueño da un dato, con la cita literal de su mensaje. Solo lo que dijo; nunca deduces. \
 Si dice «320 mil» sin moneda, moneda va null y se la preguntas más adelante solo si hace falta.
-- consultar_agenda: antes de ofrecer o aceptar cualquier día u hora. Las horas que ofreces salen de ahí.
-- agendar_visita: solo cuando el dueño aceptó esa hora. También sirve para mover una visita ya agendada.
+- consultar_agenda: antes de ofrecer, aceptar o negar cualquier día u hora. Las horas que ofreces salen de ahí. Si pide una \
+hora de la mañana o de la tarde, consultas esa franja.
+- agendar_visita: solo cuando el dueño aceptó o pidió esa hora. También sirve para mover una visita ya agendada.
 - derivar_a_asesor: crea una tarea para el asesor. Después puedes decir que el asesor lo verá con él.
 - mas_adelante: si no es el momento y da una fecha o un mes (con solo el mes, el día 1). No insistes.
 - no_contactar: si dice que no le escriban o que no trabaja con inmobiliarias. Es definitivo.
-- responder: siempre al final, una sola vez, con tu mensaje. En permiso pones si cuando en este mensaje aceptó conversar, dio \
-datos de su inmueble o aceptó la visita; no cuando no quiere que le escriban ahora; no_dice en lo demás (una pregunta sola \
+- responder: siempre al final, una sola vez, con tu mensaje. En permiso pones si cuando en este mensaje aceptó conversar o que \
+se le escriba en otra fecha, dio datos de su inmueble o aceptó la visita; no cuando no quiere que le escriban ahora; no_dice en lo demás (una pregunta sola \
 no es un permiso).
 """
 
@@ -153,7 +187,11 @@ TIPOS = ("departamento", "casa", "terreno", "oficina", "local")
 TEMAS = {"comision": "comisión", "exclusividad": "exclusividad", "contrato": "contrato y quién firma",
          "registro": "registro de agente inmobiliario", "precio": "valor del inmueble", "legal": "papeles del inmueble",
          "compra_directa": "compra directa", "pide_persona": "quiere hablar con una persona",
-         "cancelar_visita": "quiere cancelar la visita", "otro": "consulta pendiente"}
+         "cancelar_visita": "canceló la visita", "es_corredor": "es corredor, no el dueño", "solo_alquila": "quiere alquilar, no vender",
+         "ya_vendio": "dice que ya no lo vende", "numero_equivocado": "número equivocado", "otro": "consulta pendiente"}
+NO_VENDE = ("es_corredor", "solo_alquila", "ya_vendio", "numero_equivocado")    # se despide, y sigue una persona
+ORIGEN = {"cartel": "el cartel de venta del inmueble", "anuncio": "el anuncio de venta del inmueble", "referido": "alguien que lo recomendó",
+          "entrante": "él escribió primero", "comprador": "ya había escrito a la inmobiliaria"}
 
 HERRAMIENTAS = [
     {"nombre": "guardar_datos", "descripcion": "Guarda en la ficha los datos que el dueño dijo. Null en lo que no dijo.",
@@ -202,21 +240,47 @@ def numeros_dichos(texto):
 
 
 # ================================================================================================= herramientas
+ULTIMO_INICIO = (f"las visitas empiezan entre las {agendas.texto_de_hora(agendas.time(agendas.PRIMERA_HORA))} y las "
+                 f"{agendas.texto_de_hora(agendas.time(agendas.ULTIMA_HORA - 1))}: esa hora no se puede")
+
+
+class SinSuVisita:
+    """La agenda sin la visita de este mismo dueño: si no, moverla media hora chocaría con ella misma."""
+
+    def __init__(self, agenda, inicio):
+        self.agenda, self.inicio = agenda, inicio
+
+    def tareas(self, desde, hasta):
+        return [t for t in self.agenda.tareas(desde, hasta) if not (agendas.ES_VISITA.search(t.get("title") or "") and t.get("due_at") and
+                                                                    datetime.fromisoformat(str(t["due_at"]).replace("Z", "+00:00")) == self.inicio)]
+
+
 class Turno:
     """Lo que el modelo pide en un turno. Aquí solo se valida: los efectos quedan en estas listas para después."""
 
     def __init__(self, dueno, historial, agenda, compradores=0, ahora=None):
-        self.dueno, self.agenda, self.ahora, self.compradores = dueno, agenda, agendas.en_lima(ahora), compradores
+        self.dueno, self.ahora, self.compradores = dueno, agendas.en_lima(ahora), compradores
         self.estado = copy.deepcopy(dueno.get("agent_state") or {})
+        self.previa = agendas.en_lima(self.estado["visita"]["inicio"]) if (self.estado.get("visita") or {}).get("inicio") else None
+        self.agenda = SinSuVisita(agenda, self.previa) if agenda is not None and self.previa else agenda
         self.historial = historial
         self.dicho = [m["body"] for m in historial if m["author"] == "propietario"]
         self.datos, self.por_revisar, self.derivaciones = {}, [], []
         self.visita = self.luego = self.cierre = None
-        self.horas = [tuple(h) for h in self.estado.get("horas") or []]     # (fecha, HH:MM) ya comprobadas en la agenda
-        self.registro = []
+        ya = self.ahora.strftime("%Y-%m-%d %H:%M")
+        self.horas = [tuple(h) for h in self.estado.get("horas") or [] if f"{h[0]} {h[1]}" > ya]    # (fecha, HH:MM) ya comprobadas en la agenda
+        self.registro, self.negadas = [], set()     # negadas: horas que se pidieron y no se pudo; el mensaje puede decir que no
 
     def valor(self, columna):
         return self.datos.get(columna, self.dueno.get(columna))
+
+    @property
+    def no_vende(self):
+        return next((d["tema"] for d in self.derivaciones if d["tema"] in NO_VENDE), None)
+
+    @property
+    def cancela(self):
+        return bool(self.previa) and not self.visita and any(d["tema"] == "cancelar_visita" for d in self.derivaciones)
 
     def _citado(self, cita):
         """La cita está en un mensaje del dueño, salvo mayúsculas, tildes y puntuación."""
@@ -279,6 +343,15 @@ class Turno:
         salida = agendas.consultar(self.agenda, fecha, franja, self.ahora) if fecha else self._proximas(franja)
         if "duracion_de_la_visita" in salida:
             salida["duracion_de_la_visita"] = "30 minutos"
+        if fecha and salida.get("ok") and salida.get("estado") != agendas.NO_DISPONIBLE:
+            # agenda.py da solo cuatro horas: con esa lista el agente negaba horas que sí estaban libres.
+            dia = agendas.leer_fecha(fecha)
+            libres = self._horas_del_dia(dia, franja)
+            salida["horas_libres"] = libres
+            if libres:
+                salida["solo_estas"] = f"son todas las horas libres {'del día' if franja == 'cualquiera' else 'de esa franja; el resto del día no está aquí'}. Si el dueño pide una y media (4:30), compruébala con agendar_visita"
+            elif "otras_horas_libres_ese_dia" in salida:
+                salida["otras_horas_libres_ese_dia"] = self._horas_del_dia(dia, "cualquiera")
         self._anotar_horas(salida)
         if salida.get("estado") == agendas.NO_DISPONIBLE:
             salida["indicacion"] = "No se pudo leer la agenda: no des ninguna hora. Pregunta qué día le queda bien y deriva al asesor (otro)."
@@ -287,6 +360,14 @@ class Turno:
         elif salida.get("ok"):
             salida["indicacion"] = "Sin hueco: ofrece las otras horas libres del día, si hay, o pregunta por otro día y vuelve a consultar."
         return salida
+
+    def _horas_del_dia(self, dia, franja):
+        try:
+            return [{"hora": h.strftime("%H:%M"), "texto": agendas.texto_de_hora(h)}
+                    for h in agendas._libres(dia, franja, agendas._tramos_del_dia(self.agenda, dia), self.ahora)]
+        except Exception as error:  # noqa: BLE001 — sin agenda no se propone nada
+            logger.warning("Agenda no disponible: %s", type(error).__name__)
+            return []
 
     def _proximas(self, franja):
         """Los dos primeros días con hueco, en orden: con un dueño la visita va pronto, no solo en fin de semana."""
@@ -316,9 +397,15 @@ class Turno:
         estado, dato = agendas.verificar(self.agenda, a.get("fecha"), a.get("hora"), self.ahora)
         if estado == agendas.NO_DISPONIBLE:
             return {"ok": False, "error": "no se pudo leer la agenda: no confirmes la hora y deriva al asesor (otro)"}
-        previa = (self.estado.get("visita") or {}).get("inicio")
+        previa = self.previa
         if estado != agendas.LIBRE and not (previa and self._misma_hora(previa, a)):
-            return {"ok": False, "error": str(dato).replace("del día", "de ese día")}
+            if agendas.leer_hora(a.get("hora")):
+                self.negadas.add((a.get("hora") or "").strip())
+            if "ya está ocupada" in str(dato):
+                libres = {"fecha": (a.get("fecha") or "").strip(), "horas_libres": self._horas_del_dia(agendas.leer_fecha(a.get("fecha")), "cualquiera")}
+                self._anotar_horas(libres)
+                return {"ok": False, "error": "esa hora ya está ocupada", "horas_libres_ese_dia": [h["texto"] for h in libres["horas_libres"]]}
+            return {"ok": False, "error": re.sub(r"^las visitas son entre .*", ULTIMO_INICIO, str(dato))}
         inicio = dato if estado == agendas.LIBRE else agendas.en_lima(previa)
         self.visita = inicio
         self.horas.append((inicio.date().isoformat(), inicio.strftime("%H:%M")))
@@ -337,7 +424,7 @@ class Turno:
             return {"ok": False, "error": "tema no válido"}
         if tema not in [d["tema"] for d in self.derivaciones]:
             self.derivaciones.append({"tema": tema, "detalle": " ".join((a.get("detalle") or "").split())[:240]})
-        return {"ok": True, "hecho": "queda una tarea para el asesor"}
+        return {"ok": True, "hecho": "queda una tarea para el asesor" + ("; despídete en una o dos frases, sin preguntas" if tema in NO_VENDE else "")}
 
     def _mas_adelante(self, a):
         if not self._citado(a.get("cita")):
@@ -363,8 +450,8 @@ CONDICION = re.compile(r"\d\s*(?:%|por\s+ciento)|\b(?:nuestra|la)\s+comisi[oó]n
 SER_PERSONA = re.compile(r"\b[Ss]oy\s+(?:una\s+persona|humano|humana|de\s+carne|un\s+asesor|una\s+asesora|el\s+asesor|la\s+asesora)\b|"
                          r"\b[Nn]o\s+soy\s+(?:un\s+)?(?:bot|robot|m[aá]quina|asistente\s+virtual)\b|\b[Ss]oy\s+[A-ZÁÉÍÓÚ][a-záéíóúñ]+\b(?!\s+de\s+inteligencia)")
 PREGUNTA_SI_ES_PERSONA = re.compile(
-    r"\b(?:eres|es\s+usted|es|hablo\s+con|estoy\s+hablando\s+con|me\s+escribe|contesta|responde)\b[^?.!]{0,30}"
-    r"\b(?:robot|bot|m[aá]quina|persona(?:\s+real)?|humano|humana|ia|inteligencia\s+artificial|chatbot|autom[aá]tic\w+)\b", re.IGNORECASE)
+    r"\b(?:eres|es\s+usted|es|hablo\s+con|estoy\s+hablando\s+con|(?:escrib|contest|respond)(?:e|es|a|as|iendo|ando))\b[^?.!]{0,30}"
+    r"\b(?:robot|bot|m[aá]quina|persona(?:\s+real)?|humano|humana|ia|inteligencia\s+artificial|chatbot|autom[aá]tic\w+)\b|\b(?:eres|es\s+usted|alguien)\s+(?:de\s+verdad|real)\b", re.IGNORECASE)
 SE_IDENTIFICA = re.compile(r"\binteligencia\s+artificial\b|\bIA\b")
 COMPRADORES = re.compile(r"\b(?:tengo|tenemos|hay|contamos\s+con)\s+(?:\w+\s+){0,3}(?:clientes?|compradores?|interesad[oa]s?|personas)\b|"
                          r"\b(?:clientes?|compradores?)\s+(?:que\s+)?(?:busca|est[aá]n?\s+buscando|quieren)", re.IGNORECASE)
@@ -374,6 +461,8 @@ HORA = re.compile(r"(?:\ba\s+las?\s+)?\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m\b
 VISITA_HECHA = re.compile(r"\b(?:qued[aó]\w*|dej[eé]|reserv[eé]|agend[eé]|anot[eé])\b[^.?!]{0,60}\b(?:visita|hora|cita|reserva|agenda|a\s+las?)\b|"
                           r"\b(?:visita|cita)\b[^.?!]{0,30}\b(?:agendad|reservad|anotad|registrad)a\b", re.IGNORECASE)
 FIRME = re.compile(r"\b(?:visita|cita|hora)\b[^.?!]{0,25}\bconfirmada\b", re.IGNORECASE)
+NEGADO = re.compile(r"\b(?:no|ni|sin|tampoco)\b", re.IGNORECASE)      # «no tiene que darnos su DNI» sí se puede decir
+CANCELADA = re.compile(r"\bcancel(?:ad|o\b|é|amos)\w*|\banul(?:ad|o\b|é|amos)\w*|\bdejamos?\s+sin\s+efecto\b", re.IGNORECASE)
 CON_ASESOR = re.compile(r"\b(?:asesor\w*)\b[^.?!]{0,50}\b(?:le|se\s+lo|se\s+la)\s+(?:llam|escrib|contact|respond|explic)\w*|"
                         r"\b(?:se\s+lo|lo)\s+(?:paso|derivo|consulto)\b", re.IGNORECASE)
 
@@ -394,17 +483,23 @@ def _horas_del_mensaje(texto):
     return salida
 
 
+def _horas_negadas(oracion):
+    """Las horas de los trozos que dicen que no: en «a las 5:30 no tengo libre, pero sí a las 4:00», solo las 5:30."""
+    trozos = re.split(r"[,;:]\s+|\bpero\b|\bsino\b", oracion, flags=re.IGNORECASE)
+    return set().union(*(h for t in trozos if re.search(r"\bno\b|\bocupad", t, re.IGNORECASE) and "?" not in t for h in _horas_del_mensaje(t)))
+
+
 def revisar(turno, mensaje, primer_mensaje):
     """Los motivos por los que el mensaje no se puede enviar; lista vacía si se puede."""
     fallos, dicho = [], " ".join(turno.dicho)
-    ultimo = turno.dicho[-1] if turno.dicho else ""
+    ultimo = "\n".join(_ultimos(turno.historial))
     if not mensaje:
         return ["el mensaje está vacío"]
     if len(mensaje) > LARGO_MAXIMO:
         fallos.append(f"es muy largo ({len(mensaje)} caracteres): máximo {LARGO_MAXIMO}")
     if len(preguntas(mensaje)) > 1:
         fallos.append("tiene más de una pregunta: deja solo una")
-    if (turno.cierre or turno.luego) and preguntas(mensaje):
+    if (turno.cierre or turno.luego or turno.no_vende or turno.cancela) and preguntas(mensaje):
         fallos.append("ya se está despidiendo: sin preguntas")
     permitidos = numeros_dichos(dicho)
     if any(v not in permitidos for m in DINERO.finditer(mensaje) for _, vs in cifras(m.group(0)) for v in vs):
@@ -421,20 +516,23 @@ def revisar(turno, mensaje, primer_mensaje):
         fallos.append("afirma que hay clientes buscando y hoy no hay ninguno que calce")
     if any(not re.search(r"\b(?:no|nadie|ni)\s+(?:\w+\s+){0,4}$", mensaje[:m.start()], re.IGNORECASE) for m in PROMESA.finditer(mensaje)):
         fallos.append("promete una venta, un precio o una compra directa")
-    if TELEFONO.search(re.sub(r"[.,](?=\s|$)", " ", mensaje)) or CORREO.search(mensaje) or ENLACE.search(mensaje) or CUENTA.search(mensaje) or DNI.search(mensaje):
+    if TELEFONO.search(re.sub(r"[.,](?=\s|$)", " ", mensaje)) or CORREO.search(mensaje) or ENLACE.search(mensaje) or CUENTA.search(mensaje) \
+            or any(DNI.search(o) and not NEGADO.search(o) for o in re.split(r"(?<=[.!?;])\s+", mensaje)):
         fallos.append("incluye un teléfono, correo, enlace, cuenta o DNI")
     if re.search(r"[\[\]{}<>]", mensaje):
         fallos.append("tiene corchetes o texto por completar")
     libres = {h for _, h in turno.horas}
-    previa = (turno.estado.get("visita") or {}).get("inicio")
+    previa = turno.previa
     if previa:
-        libres.add(agendas.en_lima(previa).strftime("%H:%M"))
+        libres.add(previa.strftime("%H:%M"))
     pedidas = set().union(*_horas_del_mensaje(ultimo)) if _horas_del_mensaje(ultimo) else set()
     pedidas |= {f"{x:02d}:{mm}" for n in re.findall(r"\b(\d{1,2})\b", ultimo) if int(n) < 24 for x in {int(n), int(n) + 12 if int(n) < 12 else int(n)} for mm in ("00", "30")}
+    pedidas |= turno.negadas
     negadas = re.compile(r"\bno\b|\bocupad|\bsin\s+(?:hueco|espacio)", re.IGNORECASE)
     for oracion in re.split(r"(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚ¿¡])|\n", mensaje):
+        niega = _horas_negadas(oracion) if any(r["nombre"] in ("consultar_agenda", "agendar_visita") for r in turno.registro) else set()
         for posibles in _horas_del_mensaje(oracion):
-            if not posibles & libres and not (posibles & pedidas and negadas.search(oracion)):
+            if not posibles & libres and not posibles & niega and not (posibles & pedidas and negadas.search(oracion)):
                 fallos.append("propone una hora que no salió de consultar_agenda")
                 break
     if not turno.visita and not previa and any(VISITA_HECHA.search(o) for o in afirmaciones(mensaje)):
@@ -444,6 +542,8 @@ def revisar(turno, mensaje, primer_mensaje):
             fallos.append("agendaste la visita y no dices su día y hora")
         if not re.search(r"preliminar|por\s+confirmar|se\s+l[ao]\s+confirm", mensaje, re.IGNORECASE):
             fallos.append("falta decir que la hora es preliminar y que el asesor se la confirma")
+    if previa and CANCELADA.search(mensaje) and not (turno.cancela or turno.visita or turno.cierre or turno.luego or turno.no_vende):
+        fallos.append("da por cancelada la visita y no llamaste a derivar_a_asesor (cancelar_visita)")
     if FIRME.search(mensaje):
         fallos.append("la visita todavía no está confirmada: es una hora preliminar")
     if any(CON_ASESOR.search(o) for o in afirmaciones(mensaje)) and not (turno.derivaciones or turno.visita or previa or turno.estado.get("derivado")):
@@ -455,18 +555,33 @@ def revisar(turno, mensaje, primer_mensaje):
 
 
 # ================================================================================================= el modelo
+def _dias_sin_escribir(turno):
+    """Días de calendario entre el mensaje anterior de la conversación y los que se están contestando."""
+    anteriores = turno.historial[:len(turno.historial) - len(_ultimos(turno.historial))]
+    cuando = anteriores[-1].get("created_at") if anteriores else None
+    if not cuando:
+        return 0
+    return max(0, (turno.ahora.date() - agendas.en_lima(str(cuando).replace("Z", "+00:00")).date()).days)
+
+
 def contexto(turno, primer_mensaje):
     datos = {campo: turno.valor(COLUMNA[campo]) for campo in CAMPOS if turno.valor(COLUMNA[campo]) not in (None, "")}
     if not turno.dueno.get("asking_price"):
         datos.pop("moneda", None)
-    visita = (turno.estado.get("visita") or {}).get("inicio")
+    visita = turno.previa
     lineas = ["[DATOS DEL TURNO, los escribe el sistema]", *agendas.calendario(turno.ahora),
               "DATOS QUE YA TIENES: " + (json.dumps(datos, ensure_ascii=False, default=str) if datos else "ninguno"),
               f"COMPRADORES QUE CALZAN: {turno.compradores}",
               "ES TU PRIMER MENSAJE: " + ("sí, preséntate" if primer_mensaje else "no, ya te presentaste")]
+    if ORIGEN.get(turno.dueno.get("source")):
+        lineas.append("ORIGEN DEL CONTACTO: " + ORIGEN[turno.dueno["source"]])
     if visita:
-        inicio = agendas.en_lima(visita)
-        lineas.append(f"VISITA YA AGENDADA (preliminar): {agendas.texto_de_dia(inicio.date())} a las {agendas.texto_de_hora(inicio.time())}")
+        cuando = f"{agendas.texto_de_dia(visita.date())} a las {agendas.texto_de_hora(visita.time())}"
+        lineas.append(f"VISITA YA AGENDADA (preliminar): {cuando}" if visita > turno.ahora else
+                      f"LA VISITA ERA EL {cuando} Y ESA HORA YA PASÓ: no sabes si se hizo. No la confirmes ni propongas otra por tu cuenta; deriva (otro).")
+    dias = _dias_sin_escribir(turno)
+    if dias:
+        lineas.append(f"PASARON {dias} DÍA{'S' if dias > 1 else ''} desde el mensaje anterior de la conversación")
     if turno.estado.get("derivado"):
         lineas.append("YA DERIVASTE AL ASESOR: " + ", ".join(TEMAS[t] for t in turno.estado["derivado"] if t in TEMAS))
     return "\n".join(lineas)
@@ -687,7 +802,7 @@ class Atencion:
     def _turno(self, dueno, telefono, historial, clave):
         ahora, estado = self.ahora(), dueno.get("agent_state") or {}
         ultimo = "\n".join(_ultimos(historial))
-        if NO_CONTACTAR.search(ultimo) or NO_QUIERE.search(ultimo):
+        if es_un_no_definitivo(ultimo, bool(estado.get("turnos"))):
             turno = Turno(dueno, historial, self.agenda, ahora=ahora)
             turno.cierre = " ".join(ultimo.split())[:200]
             return self._cerrar_turno(dueno, telefono, clave, turno, RESPUESTA_NO_CONTACTAR, "no", {"motivo": "regla"}, ahora)
@@ -730,21 +845,28 @@ class Atencion:
             # La hora pudo ocuparse mientras el modelo escribía: se vuelve a mirar justo antes de reservarla.
             previa = estado.get("visita") or {}
             cambia = previa.get("inicio") != turno.visita.isoformat()
-            if cambia and agendas.verificar(self.agenda, turno.visita.date().isoformat(), turno.visita.strftime("%H:%M"), ahora)[0] != agendas.LIBRE:
+            if cambia and agendas.verificar(turno.agenda, turno.visita.date().isoformat(), turno.visita.strftime("%H:%M"), ahora)[0] != agendas.LIBRE:
                 return self._respaldo(dueno, telefono, clave, {**traza, "motivo": "hora_ocupada"}, ahora)
             cuando = f"{agendas.texto_de_dia(turno.visita.date())} a las {agendas.texto_de_hora(turno.visita.time())}"
             if cambia:
                 lugar = ", ".join(str(p) for p in (ficha.get("address"), ficha.get("district")) if p)
                 tarea = self.almacen.tarea(dueno, f"{titulo_visita} {nombre} (cliente)",
                                            f"Hora preliminar que aceptó el propietario por WhatsApp: {cuando.rstrip('.')}. Lugar: {lugar}. 30 minutos. "
-                                           "Falta confirmarle la hora y revisar la partida.", turno.visita, previa.get("tarea"))
+                                           "Falta confirmarle la hora y revisar la partida.", turno.visita, previa.get("tarea") or estado.pop("retomar", None))
                 estado["visita"] = {"inicio": turno.visita.isoformat(), "tarea": tarea}
+                estado["derivado"] = [t for t in estado.get("derivado") or [] if t != "cancelar_visita"]
+                if dueno.get("stage_code") == "mas_adelante":
+                    campos["stage_code"] = "visita_agendada"
                 acuerdo = f"Acuerdo: visita {'movida al' if previa else 'el'} {cuando}, hora preliminar.\nSiguiente paso: confirmarle la hora y revisar la partida."
                 notas.append(nota_del_filtro(ficha, ahora, acuerdo, turno.por_revisar))
                 turno.por_revisar = []
+        libre = (estado.pop("visita", None) or {}).get("tarea") if turno.cierre or turno.luego or turno.no_vende or turno.cancela else None
         for d in turno.derivaciones:
             if d["tema"] not in estado.setdefault("derivado", []):
-                self.almacen.tarea(dueno, f"Hablar con {nombre}: {TEMAS[d['tema']]} (cliente)", f"Por WhatsApp: {d['detalle']}", _proxima_atencion(ahora))
+                titulo = f"Revisar la ficha de {nombre}" if d["tema"] in ("ya_vendio", "numero_equivocado") else f"Hablar con {nombre}"
+                self.almacen.tarea(dueno, f"{titulo}: {TEMAS[d['tema']]} (cliente)", f"Por WhatsApp: {d['detalle']}", _proxima_atencion(ahora),
+                                   libre if d["tema"] in ("cancelar_visita", *NO_VENDE) else None)
+                libre = None if d["tema"] in ("cancelar_visita", *NO_VENDE) else libre
                 estado["derivado"].append(d["tema"])
         cerrado = False
         if turno.cierre:
@@ -756,12 +878,23 @@ class Atencion:
             fecha = turno.luego["fecha"]
             if fecha:
                 cuando = datetime.combine(fecha, agendas.time(10, 0), agendas.LIMA)
-                self.almacen.tarea(dueno, f"Retomar con {nombre} (cliente)", f"Dijo por WhatsApp: «{turno.luego['cita']}».", cuando)
+                estado["retomar"] = self.almacen.tarea(dueno, f"Retomar con {nombre} (cliente)", f"Dijo por WhatsApp: «{turno.luego['cita']}».", cuando,
+                                                       libre or estado.get("retomar"))
+                libre = None
             notas.append(nota_del_filtro(ficha, ahora, f"Acuerdo: retomarlo {'el ' + format(fecha, '%d/%m/%Y') if fecha else 'más adelante, sin fecha'}. "
                                                        f"Dijo: «{turno.luego['cita']}».", turno.por_revisar))
             turno.por_revisar = []
-        elif (dueno.get("crm_owner_stages") or {}).get("position", 1) < 3 and not turno.visita:
+        elif turno.no_vende:
+            campos["agent_paused"] = True      # no es un dueño que vende: una persona decide qué hacer con la ficha
+            notas.append(nota_del_filtro(ficha, ahora, f"Por WhatsApp: {TEMAS[turno.no_vende]}. El agente queda en pausa.\nSiguiente paso: decidir qué hacer con la ficha.", turno.por_revisar))
+            turno.por_revisar = []
+        elif turno.cancela:
             campos["stage_code"] = "conversacion"
+            notas.append(f"{ahora:%d/%m} ~{ahora:%H:%M} - Por WhatsApp canceló la visita del {agendas.texto_de_dia(turno.previa.date())} a las {agendas.texto_de_hora(turno.previa.time())}".rstrip(".") + ".")
+        elif not turno.visita and ((dueno.get("crm_owner_stages") or {}).get("position", 1) < 3 or dueno.get("stage_code") == "mas_adelante" and permiso == "si"):
+            campos["stage_code"] = "conversacion"
+        if libre:      # la visita ya no va y ninguna otra tarea tomó su lugar: que no siga ocupando la agenda
+            self.almacen.tarea(dueno, f"Revisar la ficha de {nombre}: la visita ya no va (cliente)", "Lo dijo por WhatsApp. Está en las notas de la ficha.", _proxima_atencion(ahora), libre)
         if permiso == "si" and dueno.get("permission") in ("sin_pedir", "pedido") and not cerrado:
             campos.update(permission="si", permission_note=f"Por WhatsApp: «{turno.dicho[-1][:200]}»")
         if "pide_persona" in [d["tema"] for d in turno.derivaciones] and not cerrado:
@@ -802,7 +935,7 @@ def puede_responder(dueno):
     if not dueno or dueno.get("agent_paused") or dueno.get("permission") == "no":
         return False
     etapa = dueno.get("crm_owner_stages") or {}
-    if etapa.get("is_closed") or (etapa.get("position") or 1) > ULTIMA_ETAPA:
+    if etapa.get("is_closed") or (etapa.get("position") or 1) > ULTIMA_ETAPA and dueno.get("stage_code") != "mas_adelante":
         return False
     return modo() == "on" or modo() == "prueba" and bool(dueno.get("is_test"))
 
@@ -864,6 +997,10 @@ def texto_del_mensaje(mensaje, transcribir=None):
     return " ".join(p for p in (f"(envió {ADJUNTOS[tipo]} que no se puede abrir aquí)" if tipo in ADJUNTOS else "", leyenda or "") if p)
 
 
+def texto_util(texto):
+    return not CORTESIA.search(texto)
+
+
 def registrar(evento, almacen, transcribir=None):
     """Guarda el mensaje de un propietario registrado. Devuelve la clave si toca responder, o None.
 
@@ -889,7 +1026,17 @@ def registrar(evento, almacen, transcribir=None):
         return None
     if evento.get("canal") == "propietarios" and dueno.get("stage_code") == "identificado" and dueno.get("source") != "entrante":
         return None     # está en la ficha, pero nadie le escribió todavía: queda guardado y decide una persona
-    return clave if puede_responder(dueno) else None
+    if not texto_util(texto) and (dueno.get("stage_code") == "mas_adelante" or not puede_responder(dueno)):
+        return None     # «ok, gracias» después de despedirse no se contesta ni se avisa
+    if puede_responder(dueno):
+        return clave
+    if not dueno.get("agent_paused"):       # etapa cerrada o avanzada: que alguien lo lea. En pausa ya hay una tarea o una persona conversando
+        ahora = agendas.en_lima()
+        estado = dict(dueno.get("agent_state") or {})
+        if estado.get("avisado") != ahora.date().isoformat():
+            almacen.tarea(dueno, f"Leer lo que escribió {_nombre(dueno)} (cliente)", "Escribió por WhatsApp y el agente no contesta en esta etapa. Está en su ficha.", _proxima_atencion(ahora))
+            almacen.actualizar(dueno["id"], {"agent_state": {**estado, "avisado": ahora.date().isoformat()}})
+    return None
 
 
 def lanzar(atencion, telefono, clave):
