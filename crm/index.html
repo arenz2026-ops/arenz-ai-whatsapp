@@ -2855,10 +2855,16 @@ async function loadOwners(){
   const r = await sb.rpc("crm_owner_board");
   if (r.error) { console.warn(r.error); return; }                 // el embudo de compradores sigue funcionando
   S.owners = r.data || [];
+  // Flipping de MI MINA (sql/crm_flipping.sql): sólo el código y el estado. Si falla, el embudo sigue igual.
+  const fl = await sb.from("crm_owner_flips").select("owner_id,flip_code,status");
+  if (!fl.error) { const m = new Map((fl.data || []).map(x => [x.owner_id, x])); S.owners.forEach(o => { o.flip = m.get(o.id) || null; }); }
 }
+const FLIP_ST = { en_estudio: "en estudio", oferta: "oferta hecha", comprada: "comprada", no_compra: "no se compra" };
+function flipTag(o){ return o.flip ? `<span class="tag ${o.flip.status === "no_compra" ? "" : "qok"}" title="Ficha de flipping en MI MINA">${esc(o.flip.flip_code)} · ${esc(FLIP_ST[o.flip.status] || o.flip.status)}</span>` : ""; }
 function ownCrit(o){ return [o.bedrooms != null ? o.bedrooms + " dorm." : null, o.parking === true ? "con cochera" : o.parking === false ? "sin cochera" : null, o.district, o.asking_price != null ? money(o.asking_price, o.currency) : null].filter(Boolean).map(esc).join(" · ") || "Faltan los datos del inmueble"; }
 function ownCard(o){
   const st = ownStage(o.stage_code), tags = [], next = nextHTML({ id: "own:" + o.id });
+  if (o.flip) tags.push(flipTag(o));
   if (o.fits) tags.push(`<span class="tag qok">${o.fits} comprador${o.fits === 1 ? "" : "es"} calza${o.fits === 1 ? "" : "n"}</span>`);
   if (o.near) tags.push(`<span class="tag">${o.near} por revisar</span>`);
   if (o.permission !== "si" && st.position >= 3 && !st.is_closed) tags.push(`<span class="tag warn">Falta registrar el permiso</span>`);
@@ -3001,6 +3007,7 @@ function renderOwner(o, matches, notes, hist, matchErr){
       <div style="grid-column:span 2"><label for="o_source_url">Enlace del anuncio${link ? ` · <a href="${esc(link)}" target="_blank" rel="noopener">abrir</a>` : ""}</label><input id="o_source_url" type="text" value="${esc(o.source_url || "")}"></div>
       <div><label>&nbsp;</label><label class="chk" style="margin:10px 0 0"><input type="checkbox" id="oTest" ${o.is_test ? "checked" : ""}> Es una prueba</label></div>
     </div>
+    ${o.flip ? `<p class="hist">${flipTag(o)} Ficha de flipping en MI MINA: los números se quedan allá.</p>` : ""}
     <p class="hist">${esc(ownStage(o.stage_code).hint || "")}${o.permission_at ? " · Permiso registrado " + fmtDate(o.permission_at) : ""}${o.last_contact_at ? " · Último contacto " + fmtDate(o.last_contact_at) : ""}</p>
     ${samePhone(o.phone, o.id) ? `<p class="hist" style="color:var(--warn)">${esc(samePhone(o.phone, o.id))}</p>` : ""}
     <div class="section"><h4>Lo que vende</h4>${OWN_FIELDS.map(([g, fs]) => `<p style="margin:10px 0 0"><b>${g}</b></p><div class="form-row" style="margin:0">${fs.map(f => ownInput(o, f)).join("")}</div>`).join("")}
