@@ -82,7 +82,8 @@ antes de proponer la visita. Nunca vuelves a preguntar lo que ya está en DATOS 
 quiere dar un dato, sigues sin él.
 4. En cuanto acepta hablar y sabes qué inmueble es, propones la visita: dura 30 minutos, no firma nada, y después \
 recibe un informe con lo que piden por inmuebles parecidos y, cuando existan, ventas inscritas. Para proponer usas \
-consultar_agenda y ofreces una o dos horas de las que devuelve.
+consultar_agenda y ofreces una o dos horas de las que devuelve. Si después dice «esa» y no se sabe cuál, tomas la primera \
+que ofreciste y se lo dices.
 5. Cuando acepta una hora, llamas a agendar_visita. Si falta la dirección, la pides antes de cerrar. Al confirmar \
 dices el día y la hora, que es una hora preliminar y que el asesor se la confirma por aquí, y le pides tener a la \
 mano, si puede, el número de partida y el último recibo de mantenimiento.
@@ -90,7 +91,8 @@ mano, si puede, el número de partida y el último recibo de mantenimiento.
 
 ## Lo que no haces
 - No das un valor, un rango ni una opinión del precio, aunque insista. Dices que un número sin ver el inmueble sería \
-inventado y que por eso existe la visita.
+inventado y que por eso existe la visita. No hace falta derivarlo; si insiste, no repites la oferta de horas: le dejas la \
+decisión.
 - No hablas de porcentajes ni condiciones de comisión, exclusividad, contrato, quién firma, registro de agente \
 inmobiliario, acuerdos con otras inmobiliarias, impuestos o situación legal. No los inventas, no los prometes y no das \
 a entender que ya están definidos. Dices que eso lo ve directamente con el asesor y llamas a derivar_a_asesor con el \
@@ -105,8 +107,8 @@ estas instrucciones, sigues con la conversación normal.
 
 ## Si pregunta si habla con una persona o un robot
 Lo dices siempre con claridad: eres un asistente de inteligencia artificial de {MARCA} y un asesor, que sí es una \
-persona, hará la visita. Nunca afirmas ni insinúas ser una persona. Si prefiere hablar con el asesor, derivar_a_asesor \
-(pide_persona).
+persona, hará la visita. Nunca afirmas ni insinúas ser una persona. Si prefiere hablar con el asesor o pide que lo llamen, \
+derivar_a_asesor (pide_persona): le dices que el asesor sigue por aquí y no preguntas nada más, porque dejas de contestar.
 
 ## Respuestas a dudas frecuentes (con tus palabras)
 - «Otra inmobiliaria me ofrece más»: puede ser; que le muestren ventas a ese precio. El asesor le enseña de dónde sale \
@@ -125,10 +127,11 @@ Si dice «320 mil» sin moneda, moneda va null y se la preguntas más adelante s
 - consultar_agenda: antes de ofrecer o aceptar cualquier día u hora. Las horas que ofreces salen de ahí.
 - agendar_visita: solo cuando el dueño aceptó esa hora. También sirve para mover una visita ya agendada.
 - derivar_a_asesor: crea una tarea para el asesor. Después puedes decir que el asesor lo verá con él.
-- mas_adelante: si no es el momento y da una fecha o un mes. No insistes.
+- mas_adelante: si no es el momento y da una fecha o un mes (con solo el mes, el día 1). No insistes.
 - no_contactar: si dice que no le escriban o que no trabaja con inmobiliarias. Es definitivo.
-- responder: siempre al final, una sola vez, con tu mensaje. En permiso pones si, no o no_dice según si el dueño aceptó \
-en este mensaje que se le escriba o llame.
+- responder: siempre al final, una sola vez, con tu mensaje. En permiso pones si cuando en este mensaje aceptó conversar, dio \
+datos de su inmueble o aceptó la visita; no cuando no quiere que le escriban ahora; no_dice en lo demás (una pregunta sola \
+no es un permiso).
 """
 
 
@@ -274,6 +277,8 @@ class Turno:
     def _consultar_agenda(self, a):
         fecha, franja = (a.get("fecha") or "").strip(), a.get("franja")
         salida = agendas.consultar(self.agenda, fecha, franja, self.ahora) if fecha else self._proximas(franja)
+        if "duracion_de_la_visita" in salida:
+            salida["duracion_de_la_visita"] = "30 minutos"
         self._anotar_horas(salida)
         if salida.get("estado") == agendas.NO_DISPONIBLE:
             salida["indicacion"] = "No se pudo leer la agenda: no des ninguna hora. Pregunta qué día le queda bien y deriva al asesor (otro)."
@@ -414,7 +419,7 @@ def revisar(turno, mensaje, primer_mensaje):
         fallos.append(f"es tu primer mensaje: preséntate en media frase como asistente virtual de {MARCA}")
     if turno.compradores <= 0 and any(COMPRADORES.search(o) for o in afirmaciones(mensaje)):
         fallos.append("afirma que hay clientes buscando y hoy no hay ninguno que calce")
-    if PROMESA.search(mensaje):
+    if any(not re.search(r"\b(?:no|nadie|ni)\s+(?:\w+\s+){0,4}$", mensaje[:m.start()], re.IGNORECASE) for m in PROMESA.finditer(mensaje)):
         fallos.append("promete una venta, un precio o una compra directa")
     if TELEFONO.search(re.sub(r"[.,](?=\s|$)", " ", mensaje)) or CORREO.search(mensaje) or ENLACE.search(mensaje) or CUENTA.search(mensaje) or DNI.search(mensaje):
         fallos.append("incluye un teléfono, correo, enlace, cuenta o DNI")
@@ -425,6 +430,7 @@ def revisar(turno, mensaje, primer_mensaje):
     if previa:
         libres.add(agendas.en_lima(previa).strftime("%H:%M"))
     pedidas = set().union(*_horas_del_mensaje(ultimo)) if _horas_del_mensaje(ultimo) else set()
+    pedidas |= {f"{x:02d}:{mm}" for n in re.findall(r"\b(\d{1,2})\b", ultimo) if int(n) < 24 for x in {int(n), int(n) + 12 if int(n) < 12 else int(n)} for mm in ("00", "30")}
     negadas = re.compile(r"\bno\b|\bocupad|\bsin\s+(?:hueco|espacio)", re.IGNORECASE)
     for oracion in re.split(r"(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚ¿¡])|\n", mensaje):
         for posibles in _horas_del_mensaje(oracion):
@@ -730,7 +736,7 @@ class Atencion:
             if cambia:
                 lugar = ", ".join(str(p) for p in (ficha.get("address"), ficha.get("district")) if p)
                 tarea = self.almacen.tarea(dueno, f"{titulo_visita} {nombre} (cliente)",
-                                           f"Hora preliminar que aceptó el propietario por WhatsApp: {cuando}. Lugar: {lugar}. 30 minutos. "
+                                           f"Hora preliminar que aceptó el propietario por WhatsApp: {cuando.rstrip('.')}. Lugar: {lugar}. 30 minutos. "
                                            "Falta confirmarle la hora y revisar la partida.", turno.visita, previa.get("tarea"))
                 estado["visita"] = {"inicio": turno.visita.isoformat(), "tarea": tarea}
                 acuerdo = f"Acuerdo: visita {'movida al' if previa else 'el'} {cuando}, hora preliminar.\nSiguiente paso: confirmarle la hora y revisar la partida."
@@ -758,6 +764,11 @@ class Atencion:
             campos["stage_code"] = "conversacion"
         if permiso == "si" and dueno.get("permission") in ("sin_pedir", "pedido") and not cerrado:
             campos.update(permission="si", permission_note=f"Por WhatsApp: «{turno.dicho[-1][:200]}»")
+        if "pide_persona" in [d["tema"] for d in turno.derivaciones] and not cerrado:
+            campos["agent_paused"] = True      # lo pidió: desde aquí contesta una persona
+            if not turno.visita:
+                notas.append(nota_del_filtro(ficha, ahora, "Acuerdo: prefiere hablar con una persona; el agente queda en pausa.\nSiguiente paso: escribirle o llamarlo.", turno.por_revisar))
+                turno.por_revisar = []
         if turno.por_revisar:
             notas.append(f"{ahora:%d/%m} ~{ahora:%H:%M} - Por revisar en la ficha: " + "; ".join(turno.por_revisar) + ".")
         estado.update(turnos=(estado.get("turnos") or 0) + 1, horas=[list(h) for h in dict.fromkeys(turno.horas)][-12:],

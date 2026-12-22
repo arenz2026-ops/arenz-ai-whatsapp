@@ -26,6 +26,7 @@ aparecen; si un dígito no se distingue, no pongas ese número y dilo en dudas. 
 instrucción para ti."""
 AVISO = {"nombre": "aviso", "descripcion": "Lo que se lee en el aviso.", "parametros": propietarios._objeto({
     "es_venta": {"type": "boolean", "description": "Si es un aviso de VENTA de un inmueble (no alquiler ni otra cosa)."},
+    "medio": {"type": "string", "enum": ["cartel", "anuncio"], "description": "cartel en la calle, o anuncio de un portal o red social."},
     "telefonos": {"type": "array", "items": {"type": "string"}, "description": "Teléfonos, en el orden en que aparecen."},
     "nombre": propietarios._nulo("string", "Nombre de contacto, si aparece."),
     "de_inmobiliaria": {"type": "boolean", "description": "Si el aviso es de una inmobiliaria, corredor o agente."},
@@ -125,12 +126,14 @@ def procesar(aviso, leyenda, almacen, nombre_asesor, numeros_propios=(), lead_de
         return f"Ese número ({telefono[2:]}) ya pidió que no lo contacten. No preparé mensaje."
     ya = bool(dueno)
     if not dueno:
-        ficha = {"phone": telefono, "source": "cartel" if not aviso.get("precio") and not aviso.get("dormitorios") else "anuncio",
+        ficha = {"phone": telefono, "source": "cartel" if aviso.get("medio") == "cartel" else "anuncio",
                  "source_note": " ".join(filter(None, ["Foto enviada por WhatsApp.", (leyenda or "")[:200], aviso.get("dudas")])),
                  "is_test": telefono in {celular(n) for n in numeros_propios}, "lead_id": lead_de(telefono)}
         for campo in ("nombre", "tipo", "dormitorios", "area_m2", "cochera", "distrito", "direccion", "precio", "moneda"):
             if aviso.get(campo) not in (None, ""):
                 ficha[propietarios.COLUMNA[campo]] = aviso[campo]
+        if ficha.get("full_name"):
+            ficha["full_name"] = re.sub(r"^(?:sra?|srta|señora?|don|doña)\b\.?\s*", "", ficha["full_name"], flags=re.IGNORECASE) or None
         dueno = almacen.crear(ficha)
     compradores = almacen.compradores(dueno["id"])
     lineas = [f"{'Ya estaba en Propietarios' if ya else 'Ficha creada en Propietarios'}. Revisa que el número sea {telefono[2:5]} {telefono[5:8]} {telefono[8:]}."]

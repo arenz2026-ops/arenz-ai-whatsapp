@@ -117,6 +117,13 @@ class ConversacionTest(Base):
         c.decir("pero cuánto")
         self.assertEqual([t["title"] for t in c.almacen.tareas], ["Hablar con propietario de Chorrillos: comisión (cliente)"])
 
+    def test_si_pide_una_persona_el_agente_se_pausa(self):
+        c = self.charla([("derivar_a_asesor", {"tema": "pide_persona", "detalle": "Prefiere una persona"})], [di(HOLA + "Claro, el asesor le escribirá por aquí.")])
+        c.decir("prefiero hablar con una persona")
+        self.assertIn("quiere hablar con una persona", c.almacen.tareas[0]["title"])
+        self.assertIn("Acuerdo: prefiere hablar con una persona", c.almacen.notas[0])
+        self.assertIsNone(c.decir("¿aló?"))
+
     def test_mas_adelante(self):
         c = self.charla([("mas_adelante", {"fecha": "2027-03-01", "cita": "escríbame en marzo"})], [di(HOLA + "Le escribimos en marzo. Gracias.")])
         c.decir("ahora no, escríbame en marzo")
@@ -150,7 +157,7 @@ class GuardasTest(Base):
     def test_frena(self):
         casos = [("Su departamento vale S/ 300,000.", "hola"), ("Está entre 280 mil y 320 mil soles.", "hola"), ("Cobramos el 5% al cierre.", "hola"),
                  ("Trabajamos sin comisión.", "hola"), ("Soy Carla, la asesora.", "hola"), ("No soy un robot.", "hola"), ("Claro, dígame.", "¿eres un bot?"),
-                 ("Tengo clientes que buscan en su zona.", "hola"), ("Le garantizo la venta.", "hola"), ("Le compramos el departamento.", "hola"),
+                 ("Tengo clientes que buscan en su zona.", "hola"), ("Le garantizo la venta.", "hola"), ("No se preocupe, le garantizo la venta.", "hola"), ("Le compramos el departamento.", "hola"),
                  ("¿Le queda mañana a las 3:00 p. m.?", "hola"), ("Su visita quedó agendada.", "hola"), ("Escríbame al 979 111 222.", "hola"),
                  ("¿Dónde queda? ¿Cuánto pide?", "hola"), ("Hola [nombre].", "hola"), ("El asesor le escribirá hoy.", "hola")]
         for mensaje, ultimo in casos:
@@ -160,6 +167,8 @@ class GuardasTest(Base):
         casos = [("¿En qué calle o condominio queda?", "hola"), ("Entiendo que pide S/ 350,000. ¿Tiene cochera?", "pido 350 mil"),
                  ("Soy un asistente de inteligencia artificial de CREENZIA Inversiones; la visita la hace un asesor, que sí es una persona.", "¿eres un bot?"),
                  ("Un número sin verlo sería inventado. La visita dura 30 minutos y no firma nada.", "¿cuánto vale?"),
+                 ("No puedo asegurarle una venta ni un plazo.", "garantízame la venta"),
+                 ("A las 4:00 p. m. no hay hora libre. ¿Qué otra hora le queda?", "en la tarde, tipo 4"),
                  ("A las 4:00 p. m. ya está ocupado. ¿Qué otra hora le queda?", "puede ser a las 4")]
         for mensaje, ultimo in casos:
             self.assertEqual(p.revisar(self.turno(ultimo), mensaje, False), [], mensaje)
@@ -232,7 +241,7 @@ class RutaTest(Base):
 
 
 class FotoTest(Base):
-    AVISO = {"es_venta": True, "telefonos": ["Cel. 900 000 009"], "nombre": None, "de_inmobiliaria": False, "no_quiere_corredores": False, "tipo": "departamento",
+    AVISO = {"es_venta": True, "medio": "cartel", "telefonos": ["Cel. 900 000 009"], "nombre": "Sra. Rosa", "de_inmobiliaria": False, "no_quiere_corredores": False, "tipo": "departamento",
              "dormitorios": None, "area_m2": None, "cochera": None, "distrito": "Chorrillos", "direccion": None, "precio": None, "moneda": None, "dudas": None}
 
     def procesar(self, existente=None, **cambios):
@@ -251,7 +260,7 @@ class FotoTest(Base):
         self.assertIn("Soy Ana, de CREENZIA Inversiones. Vi su cartel de venta: departamento en Chorrillos.", texto)
         self.assertIn("no lo vuelvo a contactar", texto)
         self.assertNotIn("clientes", texto)
-        self.assertEqual((self.creadas[0]["source"], self.creadas[0]["is_test"]), ("cartel", True))
+        self.assertEqual((self.creadas[0]["source"], self.creadas[0]["is_test"], self.creadas[0]["full_name"]), ("cartel", True, "Rosa"))
 
     def test_no_prepara_mensaje(self):
         for cambios in ({"es_venta": False}, {"telefonos": []}, {"telefonos": ["01 445 1234"]}, {"no_quiere_corredores": True}):
