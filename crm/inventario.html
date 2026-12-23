@@ -536,8 +536,8 @@ let fichaText = null, fichaRef = null, fichaSeq = 0;
 async function openFicha(ref){
   const seq = ++fichaSeq;
   fichaRef = ref; fichaText = null; setImgBtn(null);
-  $("ficha-ref").textContent = "Ref. " + ref; $("ficha-text").textContent = ""; $("ficha-warn").hidden = true;
-  $("ficha-status").textContent = "Armando la ficha con el bot… (unos segundos)";
+  $("ficha-ref").textContent = ""; $("ficha-text").textContent = ""; $("ficha-warn").hidden = true;
+  $("ficha-status").textContent = "Armando la ficha… (unos segundos)";
   if(!$("ficha").open) $("ficha").showModal();
   try{
     const j = await bot("/crm/ficha", {ref});
@@ -547,7 +547,7 @@ async function openFicha(ref){
       $("ficha-warn").textContent = (j.lifecycle_state === "sold_rented" ? "Unidad VENDIDA" : "Unidad no disponible / reservada") + ": el bot no la ofrece. No envíes esta ficha a clientes.";
       $("ficha-warn").hidden = false;
     }
-    $("ficha-status").textContent = "Es la misma ficha que el bot envía por WhatsApp.";
+    $("ficha-status").textContent = "Lista para copiar y enviar por WhatsApp.";
   }catch(err){
     if(seq !== fichaSeq) return;
     if(err && err.code === "login"){ $("ficha").close(); await sb.auth.signOut(); return showLogin(err.message || "Tu sesión venció. Vuelve a ingresar."); }

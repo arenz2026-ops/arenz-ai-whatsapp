@@ -2430,15 +2430,28 @@ def ad_for_ficha(item):
             "cercanías y financiamiento):\n" + "\n".join(lines)) if lines else ""
 
 
-def full_unit_reply(item):
+# 23/12: la ficha debe llevar siempre la ubicación. La IA a veces omite el enlace, así que lo garantiza el código.
+CARD_MAP_LINK = re.compile(r"https?://(?:maps\.app\.goo\.gl|goo\.gl/maps|(?:www\.)?google\.[a-z.]+/maps|maps\.google\.[a-z.]+|"
+                           r"share\.google)[^\s)\]\"<>]*", re.IGNORECASE)
+
+
+def card_map_link(card):
+    """El enlace de Google Maps de la tarjeta de Trello, o ''."""
+    found = CARD_MAP_LINK.search(card or "")
+    return found.group(0).rstrip(".,;") if found else ""
+
+
+def full_unit_reply(item, for_advisor=False):
     """The complete ficha, sent once the client picks a unit.
 
     The title, price, parking, unit features and closing question come from the inventory record; the AI only writes
     the summary and the descriptive sections from the project card. Without the AI the ficha still goes out, with
-    every inventory fact.
+    every inventory fact. `for_advisor` (el botón Ficha comercial del inventario) deja solo las características y la
+    ubicación: sin la referencia interna ni la pregunta final, que son del flujo del agente en el chat (pedido 23/12).
     """
     reference = item["public"]["public_reference"]
-    card = clean_card_text(project_card_text(item))
+    raw_card = project_card_text(item)
+    card = clean_card_text(raw_card)
     ad = ad_for_ficha(item)
     text = ai_text(FICHA_RULES.format(brand=COMMERCIAL_BRAND),
                    f"Proyecto y distrito: {unit_project_name(item) or ''}, {item['public']['district']}\n"
@@ -2452,6 +2465,11 @@ def full_unit_reply(item):
              "\n".join(["🏡 CARACTERÍSTICAS DEL DEPARTAMENTO"] + facts)]
     if sections:
         parts.append(sections)
+    map_link = card_map_link(raw_card)
+    if map_link and map_link not in (sections or ""):
+        parts.append(f"🗺️ GOOGLE MAPS\n{map_link}")
+    if for_advisor:
+        return with_notice("\n\n".join(parts), item)
     parts.append(ficha_closing_question(item))
     # The general notice goes last, after the closing question, as the operator asked.
     return with_notice("\n\n".join(parts) + f"\n\nRef. {reference}", item)
@@ -5205,7 +5223,7 @@ def crm_inventory():
 
 @app.route("/crm/ficha", methods=["POST", "OPTIONS"])
 def crm_unit_ficha():
-    """La ficha comercial de una unidad, exactamente la que el bot envía por WhatsApp (full_unit_reply)."""
+    """La ficha comercial de una unidad para copiar: características y ubicación, sin referencia ni pregunta final."""
     if request.method == "OPTIONS":
         return "", 204
     memory, store = get_conversation_memory_store(), get_inventory_store()
@@ -5227,7 +5245,7 @@ def crm_unit_ficha():
         return jsonify({"status": "not_found", "error": "No se encontró la unidad."}), 404
     row = rows[0]
     item = {"public": public_property_snapshot(row, []), "delivery": property_delivery(row)}
-    return jsonify({"status": "ok", "text": full_unit_reply(item), "lifecycle_state": row.get("lifecycle_state"),
+    return jsonify({"status": "ok", "text": full_unit_reply(item, for_advisor=True), "lifecycle_state": row.get("lifecycle_state"),
                     "photos": len(ficha_photo_urls(store, row))})
 
 
