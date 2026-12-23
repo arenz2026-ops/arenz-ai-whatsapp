@@ -60,6 +60,24 @@ class InventarioCrmTest(unittest.TestCase):
         self.assertEqual(get.call_args_list[1].kwargs["params"]["offset"], app.INVENTARIO_PAGE)
         self.assertEqual(r.headers.get("Access-Control-Allow-Origin"), app.CRM_ORIGIN)
 
+    def inventario_tale(self, resumen):
+        filas = [{"ref": "C2-A", "proyecto": "LAS PRADERAS", "fuente": "power_bi_tale", "estacionamiento": "Por confirmar"},
+                 {"ref": "C2-B", "proyecto": "LAS PRADERAS", "fuente": "lista_precios", "estacionamiento": "Por confirmar"},
+                 {"ref": "C2-C", "proyecto": "OTRO", "fuente": "power_bi_tale", "estacionamiento": "Por confirmar"}]
+        with mock.patch.object(app, "get_conversation_memory_store", return_value=self.memory), \
+             mock.patch.object(app, "crm_user_from_token", return_value={"id": "u"}), \
+             mock.patch.object(app.requests, "get", side_effect=[respuesta(filas), resumen]):
+            r = self.post("/crm/inventario")
+        self.assertEqual(r.status_code, 200)
+        return [fila["estacionamiento"] for fila in r.get_json()["rows"]]
+
+    def test_cochera_aparte_solo_en_los_proyectos_de_tale(self):
+        resumen = respuesta([{"proyecto": "LAS PRADERAS", "moneda": "PEN", "desde": 45700}])
+        self.assertEqual(self.inventario_tale(resumen), ["Aparte, desde S/ 45,700", "Por confirmar", "Por confirmar"])
+
+    def test_si_falla_el_resumen_de_cocheras_el_inventario_sale_igual(self):
+        self.assertEqual(self.inventario_tale(respuesta(status=500)), ["Por confirmar"] * 3)
+
     def test_ficha_es_la_del_bot(self):
         with mock.patch.object(app, "get_conversation_memory_store", return_value=self.memory), \
              mock.patch.object(app, "get_inventory_store", return_value=self.store), \

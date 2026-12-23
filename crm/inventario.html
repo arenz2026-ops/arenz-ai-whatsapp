@@ -351,7 +351,7 @@ const norm = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLow
 const MS = {};
 const dormKey = r => r.dormitorios == null ? "s/d" : r.dormitorios >= 4 ? "4+" : String(r.dormitorios);
 const entKey = r => r.entrega === "Inmediata" ? "Inmediata" : /^20\d\d$/.test(r.entrega || "") ? "Futura" : "Por confirmar";
-const estKey = r => String(r.estacionamiento).startsWith("Sí") ? "Incluido" : r.estacionamiento === "No" ? "No incluido" : "Por confirmar";
+const estKey = r => String(r.estacionamiento).startsWith("Sí") ? "Incluido" : String(r.estacionamiento).startsWith("Aparte") ? "Se vende aparte" : r.estacionamiento === "No" ? "No incluido" : "Por confirmar";
 const vistaKey = r => { const v = norm(r.vista); return /ext/.test(v) ? "Exterior" : /int/.test(v) ? "Interior" : v ? "Otra" : "Sin dato"; };
 const estadoKey = r => r.flagged_state && r.flagged_state !== "active_confirmed" ? "Vendido / reservado" : "Disponible";
 const condKey = r => r.condicion === "segundo_uso" ? "2do uso" : "Nuevo";
@@ -359,7 +359,7 @@ const KEYS = {"ms-distrito": r => r.distrito, "ms-inmob": r => r.inmobiliaria, "
   "ms-entrega": entKey, "ms-anio": r => /^20\d\d$/.test(r.entrega || "") ? r.entrega : null, "ms-cond": condKey,
   "ms-estac": estKey, "ms-vista": vistaKey, "ms-estado": estadoKey};
 const ORDER_FIXED = {"ms-dorm": ["1", "2", "3", "4+", "s/d"], "ms-entrega": ["Inmediata", "Futura", "Por confirmar"],
-  "ms-estac": ["Incluido", "No incluido", "Por confirmar"], "ms-vista": ["Exterior", "Interior", "Otra", "Sin dato"],
+  "ms-estac": ["Incluido", "Se vende aparte", "No incluido", "Por confirmar"], "ms-vista": ["Exterior", "Interior", "Otra", "Sin dato"],
   "ms-cond": ["Nuevo", "2do uso"], "ms-estado": ["Disponible", "Vendido / reservado"]};
 
 function msLabel(st){
@@ -487,7 +487,7 @@ function features(r){
   if(r.vista) f.push("vista " + String(r.vista).toLowerCase());
   return f.join(" · ");
 }
-const estacPill = v => String(v).startsWith("Sí") ? `<span class="pill p-ok">${esc(v)}</span>` : v === "No" ? `<span class="pill p-info">No</span>` : `<span class="pill p-warn">Por confirmar</span>`;
+const estacPill = v => String(v).startsWith("Sí") ? `<span class="pill p-ok">${esc(v)}</span>` : v === "No" ? `<span class="pill p-info">No</span>` : String(v).startsWith("Aparte") ? `<span class="pill p-info">${esc(v)}</span>` : `<span class="pill p-warn">Por confirmar</span>`;
 const condPill = v => v === "segundo_uso" ? `<span class="pill p-acc">2do uso</span>` : `<span class="pill p-info">Nuevo</span>`;
 const entPill = (v, label) => v === "Inmediata" ? `<span class="pill p-ok">Inmediata</span>` : v === "Por confirmar" ? `<span class="pill p-warn" title="${esc(label)}">Por confirmar</span>` : `<span class="pill p-info" title="${esc(label)}">${esc(v)}</span>${label ? `<span class="alt">${esc(label)}</span>` : ""}`;
 const priceCell = r => `${esc(money(r.moneda, r.precio))}<span class="alt">≈ ${esc(r.moneda === "USD" ? money("PEN", r.precio_pen) : money("USD", r.precio_usd))}</span>`;

@@ -1594,6 +1594,15 @@ class InventoryStore:
     def unit_notice(self, reference):
         return self.card_row(reference).get("client_notice") or ""
 
+    def unit_extras(self, reference):
+        """Lo que la ficha del equipo toma del catálogo: cochera en venta aparte y observaciones (solo para el ascensor)."""
+        response = requests.get(f"{self.url}/rest/v1/inventory_catalog_cochera", headers=self.headers, timeout=10,
+                                params={"select": "observaciones,cochera_desde,cochera_moneda,cochera_leido_at",
+                                        "ref": f"eq.{reference}"})
+        response.raise_for_status()
+        rows = response.json()
+        return rows[0] if rows else {}
+
     def _approved_media(self, property_ids):
         if not property_ids:
             return {}
@@ -2441,6 +2450,56 @@ def card_map_link(card):
     return found.group(0).rstrip(".,;") if found else ""
 
 
+# 23/12: la ficha del equipo dice la cochera que se vende aparte (inventory_parking) y si el edificio tiene ascensor.
+# Antes el ascensor dependía de que la IA lo copiara de la tarjeta, y a veces lo omitía (Paseo Sol 404).
+ELEVATOR_NO = re.compile(r"\b(?:sin|no (?:tiene|cuenta con|hay|posee|incluye))\s+(?:\w+\s+)?ascensor|ascensor(?:es)?\W+no\b",
+                         re.IGNORECASE)
+ELEVATOR_YES = re.compile(r"\b(?:con|tiene|cuenta con|posee|hay)\s+(?:\w+\s+)?ascensor|\b\d+\W+ascensor|"
+                          r"\bascensor(?:es)?\W+(?:s[ií]\b|\d)", re.IGNORECASE)
+ELEVATOR_AI_LINE = re.compile(r"^\W*(?:edificio )?(?:sin|con|no tiene|cuenta con|tiene)?\W*(?:\d+\W+)?ascensor(?:es)?\W*$",
+                              re.IGNORECASE)
+
+
+def ficha_elevator_line(*sources):
+    """'Edificio con/sin ascensor' según la primera fuente que lo diga, o '' si ninguna lo dice o se contradice.
+
+    Solo sale esta frase fija: el resto de las observaciones es interno (cargas, titulares, notas del asesor)."""
+    for text in sources:
+        no = bool(ELEVATOR_NO.search(text or ""))
+        yes = bool(ELEVATOR_YES.search(ELEVATOR_NO.sub(" ", text or "")))
+        if no != yes:
+            return "🛗 Edificio sin ascensor" if no else "🛗 Edificio con ascensor"
+        if no and yes:
+            return ""
+    return ""
+
+
+def lima_day(stamp):
+    """'2026-12-23T20:51:00+00:00' -> '23/12/2026' en hora de Lima, o ''."""
+    try:
+        moment = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    return (moment.astimezone(timezone.utc) - timedelta(hours=5)).strftime("%d/%m/%Y")
+
+
+def separate_parking_price(row, prefix="cochera_"):
+    """'S/ 45,700' de la cochera más barata que se vende aparte, o ''."""
+    amount = row.get(f"{prefix}desde")
+    return format_price(amount, row.get(f"{prefix}moneda")) if amount else ""
+
+
+def unit_extras(item):
+    store = get_inventory_store()
+    if not store:
+        return {}
+    try:
+        return store.unit_extras(item["public"]["public_reference"])
+    except (requests.RequestException, ValueError):
+        logger.warning("Unit extras unavailable")
+        return {}
+
+
 def full_unit_reply(item, for_advisor=False):
     """The complete ficha, sent once the client picks a unit.
 
@@ -2448,6 +2507,7 @@ def full_unit_reply(item, for_advisor=False):
     the summary and the descriptive sections from the project card. Without the AI the ficha still goes out, with
     every inventory fact. `for_advisor` (el botón Ficha comercial del inventario) deja solo las características y la
     ubicación: sin la referencia interna ni la pregunta final, que son del flujo del agente en el chat (pedido 23/12).
+    También agrega la cochera que se vende aparte y el ascensor; el texto del agente en el chat no cambia.
     """
     reference = item["public"]["public_reference"]
     raw_card = project_card_text(item)
@@ -2461,6 +2521,17 @@ def full_unit_reply(item, for_advisor=False):
     logger.info("Ficha AI: ref=%s card_chars=%d ai_chars=%d ai_lines=%d kept_chars=%d", reference, len(card or ""),
                 len(text or ""), len((text or "").splitlines()), len(sections or ""))
     title, price, facts = ficha_unit_facts(item)
+    if for_advisor:
+        extras = unit_extras(item)
+        parking = separate_parking_price(extras)
+        if parking and item["public"].get("parking_spaces") is None:
+            day = lima_day(extras.get("cochera_leido_at"))
+            price[-1] = f"🚗 Estacionamiento: se vende aparte, desde {parking}" + (f" (precio al {day})" if day else "")
+        elevator = ficha_elevator_line(extras.get("observaciones"), raw_card)
+        if elevator:
+            facts.insert(next((i + 1 for i, fact in enumerate(facts) if fact.startswith("🏢")), len(facts)), elevator)
+            summary, sections = ficha_ai_sections("\n".join(
+                line for line in (text or "").splitlines() if not ELEVATOR_AI_LINE.match(line)))
     parts = ["\n".join(title + ([summary] if summary else []) + price),
              "\n".join(["🏡 CARACTERÍSTICAS DEL DEPARTAMENTO"] + facts)]
     if sections:
@@ -5184,8 +5255,26 @@ def crm_send_message():
 # usuarios activos del CRM. Las columnas son las de la vista inventory_catalog, que ya excluye datos de contacto.
 INVENTARIO_COLUMNS = ("ref,inmobiliaria,proyecto,unidad,piso,vista,distrito,direccion,moneda,precio,precio_usd,precio_pen,"
                       "dormitorios,banos,area_total,area_techada,area_libre,estacionamiento,condicion,entrega,"
-                      "entrega_label,antiguedad,observaciones,trello_url,flagged_state,confirmado")
+                      "entrega_label,antiguedad,observaciones,trello_url,flagged_state,confirmado,fuente")
 INVENTARIO_PAGE = 1000
+
+
+def add_separate_parking(memory, rows):
+    """En las unidades de Tale sin cochera confirmada, dice que se vende aparte y desde cuánto. Si falla, queda igual."""
+    pending = [row for row in rows if row.get("fuente") == "power_bi_tale" and row.get("estacionamiento") == "Por confirmar"]
+    if not pending:
+        return
+    try:
+        response = requests.get(f"{memory.url}/rest/v1/inventory_parking_summary", headers=memory.headers, timeout=10,
+                                params={"select": "proyecto,moneda,desde"})
+        response.raise_for_status()
+        prices = {row["proyecto"]: separate_parking_price(row, "") for row in response.json()}
+    except (requests.RequestException, ValueError, KeyError):
+        logger.warning("Parking summary unavailable")
+        return
+    for row in pending:
+        if prices.get(row.get("proyecto")):
+            row["estacionamiento"] = f"Aparte, desde {prices[row['proyecto']]}"
 
 
 def crm_request_user(memory):
@@ -5215,6 +5304,7 @@ def crm_inventory():
             if len(page) < INVENTARIO_PAGE:
                 break
             offset += INVENTARIO_PAGE
+        add_separate_parking(memory, rows)
     except (requests.RequestException, ValueError):
         logger.warning("CRM inventory unavailable")
         return jsonify({"status": "error", "error": "No se pudo leer el inventario. Intenta de nuevo."}), 502
