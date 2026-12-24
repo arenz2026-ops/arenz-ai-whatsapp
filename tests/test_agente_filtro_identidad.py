@@ -77,7 +77,7 @@ class EnsayoDeDiciembreTest(unittest.TestCase):
         self.assertEqual(e.revisar("Entendido, buscas con cochera y en un piso bajo 😊"), [])
         self.assertIn("G2", codigos(e.revisar("Este departamento tiene cochera 😊")))
         antes = Escenario("Que haya bus a la universidad", historial=[{"rol": "cliente", "texto": "350 con cochera"}])
-        self.assertEqual(antes.revisar("Anoté lo que buscas: con cochera y con transporte 😊"), [])
+        self.assertEqual(antes.revisar("Entendido, buscas con cochera y con transporte 😊"), [])
 
     def test_marzo_del_ano_que_viene(self):
         e = Escenario("Para marzo. 2027")

@@ -349,7 +349,7 @@ class ConversacionCompletaTest(unittest.TestCase):
 
 
 # =============================================================================== quién atiende
-SALUDO = "¡Hola! 😊 Soy Cecilia, de CREENZIA Inversiones. ¿Me dices tu nombre?"
+SALUDO = "¡Hola! 😊 Soy Cecilia, asistente virtual de CREENZIA Inversiones. ¿Me dices tu nombre?"
 class EnrutamientoTest(unittest.TestCase):
     def primer_mensaje(self, modo="campana", porcentaje=None, inventario=None, referral=ANUNCIO,
                        texto="Hola, vi el anuncio, soy Ana"):
