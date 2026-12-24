@@ -280,14 +280,14 @@ class WebhookTest(unittest.TestCase):
         self.assertEqual({m for m, _ in e.supabase.terminados}, {a, b})
 
     def test_el_agente_lee_la_rafaga_como_un_solo_mensaje(self):
-        modelo = ModeloFalso([responder("¡Hola! 😊 Soy Cecilia, de CREENZIA Inversiones. ¿En qué distrito buscas?")])
+        modelo = ModeloFalso([responder("¡Hola! 😊 Soy Cecilia, asistente virtual de CREENZIA Inversiones. ¿En qué distrito buscas?")])
         e = Escena(modo="on", modelo=modelo)
         e.escribir("Hola", "estoy buscando un depa")
         self.assertEqual(len(modelo.recibido), 1)
         ultimo = modelo.recibido[0][-1]
         self.assertEqual(ultimo["rol"], "usuario")
         self.assertTrue(ultimo["texto"].endswith("Hola\nestoy buscando un depa"), ultimo["texto"][-200:])
-        self.assertEqual(e.al_cliente(), ["¡Hola! 😊 Soy Cecilia, de CREENZIA Inversiones. ¿En qué distrito buscas?"])
+        self.assertEqual(e.al_cliente(), ["¡Hola! 😊 Soy Cecilia, asistente virtual de CREENZIA Inversiones. ¿En qué distrito buscas?"])
         self.assertEqual(len(e.supabase.commits), 1)
 
     def test_un_no_me_escriban_al_final_de_la_rafaga_cierra_sin_modelo(self):

@@ -235,9 +235,9 @@ class Escritura:
         if not montos:
             return self._error("el cliente no escribió un monto en esa cita")
         monto = max(montos)
-        if monto < 1000:
-            return self._error("ese monto no parece un presupuesto de compra: pregúntale si habla de miles, y en qué "
-                               "moneda, antes de guardarlo")
+        if monto < 10_000:
+            return self._error("ese monto no parece un presupuesto de compra (¿habla de miles, o de un alquiler?): "
+                               "pregúntaselo antes de guardarlo")
         moneda = "USD" if DOLARES.search(cita) else "PEN" if SOLES.search(cita) else None
         anterior = self.memoria["lead"].get("presupuesto") or {}
         if not moneda and anterior.get("monto") == monto:

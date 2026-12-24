@@ -303,6 +303,8 @@ SIN_ALQUILER = re.compile(r"\bno\b[^.!?]{0,40}\balquil|\bsolo\b[^.!?]{0,40}\bven
 REPITE_EL_PEDIDO = re.compile(r"\banot|\bentendid|\bbuscas\b|\bbuscar|\bbusque|\bopciones\b|\bprefieres\b|"
                               r"\bpagar[ií]as\b|\bcomprar[ií]as\b|\btomo nota\b", re.IGNORECASE)
 
+DE_LA_UNIDAD = re.compile(r"\btiene\b|\bcuenta con\b|\beste (?:departamento|depa)\b|\bes apto\b", re.IGNORECASE)
+
 
 def g2_afirmaciones(revision):
     fallos = []
@@ -319,7 +321,7 @@ def g2_afirmaciones(revision):
     estados = _estados_consultados(revision.registro)
     lead = (revision.memoria or {}).get("lead") or {}
     del_lead = {campo for campo, valor in lead.items() if valor}
-    ultimo = (revision.mensajes_cliente or [""])[0]
+    del_cliente = " . ".join(revision.mensajes_cliente or [])
     salidas = plano(_texto_de_salidas(revision.registro))
     avisados = set()
     for oracion in afirmaciones(revision.mensaje):
@@ -330,7 +332,8 @@ def g2_afirmaciones(revision):
             usados = hechos & respaldos
             if hechos & respaldos_del_lead & del_lead:
                 continue
-            if REPITE_EL_PEDIDO.search(oracion) and re.search(patron, ultimo, re.IGNORECASE):
+            if (REPITE_EL_PEDIDO.search(oracion) and not DE_LA_UNIDAD.search(oracion)
+                    and re.search(patron, del_cliente, re.IGNORECASE)):
                 continue
             if not usados:
                 if not sin_dato:

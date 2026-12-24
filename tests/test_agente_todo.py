@@ -46,7 +46,7 @@ def mostrar(*referencias):
     return llamada("mostrar_opciones", referencias=list(referencias))
 
 
-PREGUNTA_PRESUPUESTO = ("¡Hola! 😊 Soy Cecilia, de CREENZIA Inversiones. Te ayudo a buscar en Pueblo Libre. ¿Cuál es tu "
+PREGUNTA_PRESUPUESTO = ("¡Hola! 😊 Soy Cecilia, asistente virtual de CREENZIA Inversiones. Te ayudo a buscar en Pueblo Libre. ¿Cuál es tu "
                         "presupuesto máximo y es en soles o en dólares?")
 OPCIONES = "Estas son las opciones que tengo en Pueblo Libre 🏡"
 FICHA = "¡Excelente elección! Te comparto la información del departamento 😊"
@@ -354,7 +354,7 @@ class GuardasDeBusquedaTest(unittest.TestCase):
 class EnrutamientoTest(unittest.TestCase):
     def primer_mensaje(self, modo="on", porcentaje=None, texto="Hola, busco depa en Pueblo Libre", referral=None,
                        modelo=None):
-        modelo = modelo or ModeloFalso([responder("¡Hola! 😊 Soy Cecilia, de CREENZIA Inversiones. ¿Cuál es tu "
+        modelo = modelo or ModeloFalso([responder("¡Hola! 😊 Soy Cecilia, asistente virtual de CREENZIA Inversiones. ¿Cuál es tu "
                                                   "presupuesto máximo y es en soles o en dólares?")])
         c = Conversacion(modelo, modo=modo, porcentaje=porcentaje, inventario=InventarioDeBusqueda())
         cliente, _ = c.escribir(texto, ia=banco.ia("new_search", "", districts=["Pueblo Libre"]), referral=referral)
@@ -408,7 +408,7 @@ class EnrutamientoTest(unittest.TestCase):
                 self.assertFalse(bucle.NO_CONTACTAR.search(texto))
 
     def test_un_anuncio_sin_campana_deja_su_unidad_en_foco(self):
-        modelo = ModeloFalso([responder("¡Hola! 😊 Soy Cecilia, de CREENZIA Inversiones. ¿Me dices tu nombre?")])
+        modelo = ModeloFalso([responder("¡Hola! 😊 Soy Cecilia, asistente virtual de CREENZIA Inversiones. ¿Me dices tu nombre?")])
         c, modelo, _ = self.primer_mensaje("on", texto="Hola, me interesa", modelo=modelo,
                                            referral={"source_id": "ad-universo", "headline": "", "body": ""})
         self.assertEqual(c.estado["agente"]["unidad_en_foco"], UNIVERSO)
@@ -417,7 +417,7 @@ class EnrutamientoTest(unittest.TestCase):
         self.assertNotIn("campaign", c.estado)
 
     def test_con_campana_la_busqueda_no_se_ofrece(self):
-        c = Conversacion(ModeloFalso([responder("¡Hola! 😊 Soy Cecilia, de CREENZIA Inversiones. ¿Me dices tu nombre?")]),
+        c = Conversacion(ModeloFalso([responder("¡Hola! 😊 Soy Cecilia, asistente virtual de CREENZIA Inversiones. ¿Me dices tu nombre?")]),
                          modo="campana", inventario=InventarioDeBusqueda())
         c.inventario.campanas = frozenset({UNIVERSO})
         c.escribir("Hola", referral={"source_id": "ad-universo", "headline": "", "body": ""})
