@@ -33,6 +33,7 @@ LIMITE_POR_VUELTA = 4       # turnos por llamada de pg_cron (una por minuto)
 LIMITE_CON_JUEZ = 2         # con el juez: hasta 20 s del agente y 20 s del juez por turno
 PRESUPUESTO_SEGUNDOS = 150  # la vuelta no empieza un turno nuevo pasado este tiempo
 # Lo que no hace falta para el turno del agente y pesa en la foto: las búsquedas guardadas de la v1.
+CLAVE_ENSAYO = "ensayo_historial"
 CLAVES_PESADAS = ("searches", "legacy_searches")
 CAMPOS_DEL_REFERIDO = ("headline", "body", "source_id", "source_type", "source_url")
 
@@ -119,7 +120,11 @@ class Store:
 
 
 def turno(fila, inventario, principal, respaldo=None, nombre_valido=None, fichas=None, **opciones):
-    """El turno del agente para una fila de la cola: el estado de la v1 antes del turno con la memoria de la sombra."""
+    """El turno del agente para una fila de la cola: el estado de la v1 antes del turno con la memoria de la sombra.
+
+    Un ensayo (entrada.ensayo) repite una conversación completa: el historial no es el de la v1 sino el del propio agente,
+    que se lleva en la memoria de la sombra (CLAVE_ENSAYO). Su teléfono es inventado ("ensayo-…"), así que no toca la
+    memoria de ningún cliente."""
     entrada = fila.get("entrada") if isinstance(fila.get("entrada"), dict) else {}
     estado = copy.deepcopy(entrada.get("estado")) if isinstance(entrada.get("estado"), dict) else {}
     estado.pop("agente", None)
@@ -127,11 +132,26 @@ def turno(fila, inventario, principal, respaldo=None, nombre_valido=None, fichas
         estado["agente"] = copy.deepcopy(fila["memoria"])
     lead = fila.get("lead") if isinstance(fila.get("lead"), dict) else None
     historial = fila.get("historial") if isinstance(fila.get("historial"), list) else []
+    if entrada.get("ensayo"):
+        previa = fila.get("memoria") if isinstance(fila.get("memoria"), dict) else {}
+        historial = previa.get(CLAVE_ENSAYO) if isinstance(previa.get(CLAVE_ENSAYO), list) else []
     # recibido_at: el turno se atiende después (hasta 2 días, con los reintentos); la antigüedad de un adjunto del
     # historial se mide contra el momento en que llegó el mensaje.
     return bucle.atender(principal, inventario, estado, entrada.get("texto") or "", filas=historial, lead_crm=lead,
                          referido=entrada.get("referido"), modelo_de_respaldo=respaldo, nombre_valido=nombre_valido,
                          fichas=fichas or Fichas(inventario, _FICHAS), ahora=fila.get("recibido_at"), **opciones)
+
+
+def memoria_del_ensayo(fila, resultado):
+    """La memoria que sigue en un ensayo: la del agente (o la anterior, si ese turno cayó a la v1) con lo que se dijeron."""
+    entrada = fila.get("entrada") or {}
+    previa = fila.get("memoria") if isinstance(fila.get("memoria"), dict) else {}
+    nueva = (resultado.estado or {}).get("agente") if resultado.origen == "agente" else None
+    dichos = [{"direction": "inbound", "content": entrada.get("texto") or ""}]
+    if resultado.origen == "agente":
+        dichos.append({"direction": "outbound", "content": (resultado.plan or {}).get("stored") or resultado.mensaje})
+    anteriores = previa.get(CLAVE_ENSAYO) if isinstance(previa.get(CLAVE_ENSAYO), list) else []
+    return {**(nueva or previa), CLAVE_ENSAYO: (anteriores + dichos)[-14:]}
 
 
 def calificacion(juez, fila, propuesta):
@@ -163,6 +183,8 @@ def procesar(store, inventario, modelos, nombre_valido=None, limite=LIMITE_POR_V
         try:
             resultado = turno(fila, inventario, principal, respaldo, nombre_valido, **opciones)
             memoria = (resultado.estado or {}).get("agente") if resultado.origen == "agente" else None
+            if (fila.get("entrada") or {}).get("ensayo"):
+                memoria = memoria_del_ensayo(fila, resultado)
             propuesta = resumen(resultado)
             juzgada = calificacion(juez, fila, propuesta)
             if juzgada is not None:
@@ -192,7 +214,8 @@ def estado():
     return dict(_estado)
 
 
-def iniciar(store, inventario, modelos, nombre_valido=None, en_hilo=True, juez=None, agenda=None):
+def iniciar(store, inventario, modelos, nombre_valido=None, en_hilo=True, juez=None, agenda=None,
+            distrito_valido=None):
     """Corre procesar() en un hilo: un turno puede tardar hasta 20 s y gunicorn corta las peticiones a los 30 s. Una
     sola vuelta a la vez por proceso; False si ya hay una en curso."""
     if not _candado.acquire(blocking=False):
@@ -202,7 +225,8 @@ def iniciar(store, inventario, modelos, nombre_valido=None, en_hilo=True, juez=N
         _estado.update(status="running", inicio=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), fin=None,
                        resultado=None)
         try:
-            hechos = procesar(store, inventario, modelos, nombre_valido, juez=juez, agenda=agenda)
+            hechos = procesar(store, inventario, modelos, nombre_valido, juez=juez, agenda=agenda,
+                              distrito_valido=distrito_valido)
             _estado.update(status="done", resultado=[h for _, h in hechos])
         except Exception as error:  # noqa: BLE001 — p. ej. Supabase no responde al tomar la cola
             logger.warning("Agente sombra: vuelta fallida (%s)", type(error).__name__)

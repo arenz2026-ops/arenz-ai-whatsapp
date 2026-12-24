@@ -128,6 +128,12 @@ def criterios(memoria, actuales=None):
         cambios["payment_method"] = PAGO_V1[pago["valor"]]
         if cambios["payment_method"] in ("credito", "mixto") and not actuales.get("credit_status"):
             cambios["credit_status"] = "por_evaluar"
+    presupuesto = _del_cliente(lead, "presupuesto")
+    if presupuesto and presupuesto.get("monto") and presupuesto.get("moneda"):
+        cambios["budget_max"], cambios["currency"] = int(presupuesto["monto"]), presupuesto["moneda"]
+    zona = _del_cliente(lead, "zona")
+    if zona and zona.get("distritos"):
+        cambios["districts"] = list(zona["distritos"])[:3]
     credito = _del_cliente(lead, "estado_credito")
     if credito and CREDITO_V1.get(credito["valor"]):
         cambios["credit_status"] = CREDITO_V1[credito["valor"]]

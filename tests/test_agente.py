@@ -600,13 +600,13 @@ class MemoriaTest(unittest.TestCase):
     def test_paso_del_guion_v1(self):
         m = memoria.nueva()
         pasos = []
-        for campo in ("nombre", "se_adapta", "plazo", "forma_pago"):
+        for campo in ("se_adapta", "forma_pago", "plazo", "nombre"):
             pasos.append(memoria.paso_v1(m))
             m["lead"][campo] = {"valor": "x"}
         pasos.append(memoria.paso_v1(m))
         m["cerrada"] = "lo_pensara"
         pasos.append(memoria.paso_v1(m))
-        self.assertEqual(pasos, ["name", "fit", "timeline", "payment", "after", "done"])
+        self.assertEqual(pasos, ["fit", "payment", "timeline", "name", "after", "done"])
 
 
 # =============================================================================== ficha

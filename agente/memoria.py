@@ -10,7 +10,7 @@ import copy
 import re
 from datetime import datetime, timezone
 
-from agente.escritura import normalizar
+from agente.escritura import normalizar, plano
 
 VERSION = 1
 LIMITE_HISTORIAL = 12
@@ -30,9 +30,11 @@ def nueva():
         "unidad_en_foco": None,
         "campana": None,
         "lead": {"nombre": None, "plazo": None, "forma_pago": None, "estado_credito": None, "se_adapta": None,
-                 "requisitos": [], "objeciones": [], "preferencia_visita": None, "dni_visitantes": None},
+                 "zona": None, "presupuesto": None, "requisitos": [], "objeciones": [], "preferencia_visita": None, "dni_visitantes": None},
         "dicho": [],              # datos ya dados al cliente (p. ej. "precio", "estacionamiento"), para no repetirlos
         "ofrecido": [],           # ofertas hechas (fotos, visita, asesor), para no insistir
+        "preguntado": {},         # objetivo -> turnos en que el agente ya se lo preguntó, para no repetir la pregunta
+        "distrito_en_foco": None, # el distrito de la unidad en foco, para saber si el cliente busca en otra zona
         "fichas_enviadas": [],
         "fotos_enviadas": {},
         "visitas": [],
@@ -206,10 +208,35 @@ def historial(filas, limite=LIMITE_HISTORIAL, ahora=None):
     return turnos[-limite:]
 
 
+def busca_en_otra_zona(memoria):
+    """True si el cliente dijo en qué distrito busca y no es el de la unidad en foco."""
+    zona = memoria["lead"].get("zona")
+    distrito = memoria.get("distrito_en_foco")
+    if not isinstance(zona, dict) or not distrito:
+        return False
+    return plano(distrito) not in [plano(d) for d in zona.get("distritos") or [zona.get("valor") or ""]]
+
+
 def pendiente(memoria):
-    """Lo que falta saber del lead, en el orden del guion: nombre, encaje, plazo, forma de pago."""
+    """Lo que falta saber del lead, en el orden del filtro corto: dónde (si la zona le sirve o en cuál busca), cuánto
+    (cómo lo pagaría; su presupuesto si busca en otra zona), cuándo (plazo) y, al final, su nombre."""
     lead = memoria["lead"]
-    return [campo for campo in ("nombre", "se_adapta", "plazo", "forma_pago") if not lead.get(campo)]
+    falta = [] if lead.get("se_adapta") or lead.get("zona") else ["se_adapta"]
+    if busca_en_otra_zona(memoria):
+        falta += [] if lead.get("presupuesto") else ["presupuesto"]
+    elif not lead.get("forma_pago"):
+        falta.append("forma_pago")
+    return falta + [campo for campo in ("plazo", "nombre") if not lead.get(campo)]
+
+
+MAX_VECES_PREGUNTADO = {"nombre": 1}    # lo demás, dos veces como mucho y nunca en dos mensajes seguidos
+
+
+def se_puede_preguntar(memoria, campo):
+    """False si el agente ya le hizo esa pregunta y el cliente no la respondió: no se insiste."""
+    veces = (memoria.get("preguntado") or {}).get(campo) or []
+    turno = int(memoria.get("turnos") or 0)
+    return len(veces) < MAX_VECES_PREGUNTADO.get(campo, 2) and (not veces or turno - veces[-1] > 1)
 
 
 def paso_v1(memoria):
@@ -217,7 +244,8 @@ def paso_v1(memoria):
     if memoria.get("cerrada"):
         return "done"
     falta = pendiente(memoria)
-    return {"nombre": "name", "se_adapta": "fit", "plazo": "timeline", "forma_pago": "payment"}[falta[0]] if falta else "after"
+    return {"nombre": "name", "se_adapta": "fit", "plazo": "timeline", "forma_pago": "payment",
+            "presupuesto": "payment"}[falta[0]] if falta else "after"
 
 
 def a_estado_v1(memoria, estado, entrante, saliente):

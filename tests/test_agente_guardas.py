@@ -307,7 +307,7 @@ class RespuestasBuenasTest(unittest.TestCase):
         e = Escenario("Hola, me interesa el depa del anuncio, ¿cuánto cuesta y tiene cochera?")
         e.llamar("respuesta_aprobada", tema="bono", referencia=REF)
         casos = (
-            ("¡Hola! 😊 Soy Cecilia, de CREENZIA Inversiones. El precio es S/ 285,000 y no tiene estacionamiento 🚗 "
+            ("¡Hola! 😊 Soy Cecilia, asistente virtual de CREENZIA Inversiones. El precio es S/ 285,000 y no tiene estacionamiento 🚗 "
              "¿Me dices tu nombre?", ["precio", "estacionamiento"]),
             ("No te preocupes, el Bono MiVivienda es opcional, no es un requisito 😊", ["bono"]),
             ("Tiene 3 dormitorios y 2 baños, en el piso 4 😊", ["dormitorios", "banos", "piso"]),
@@ -399,7 +399,7 @@ class InstruccionesTest(unittest.TestCase):
         texto = instrucciones.contexto(mem, unidad, ficha, False, "¿Tiene cochera?")
         self.assertIn(f"Unidad en foco: {REF}", texto)
         self.assertIn("nombre: ya lo dijo (Ana)", texto)
-        self.assertIn("Siguiente objetivo pendiente: se adapta.", texto)
+        self.assertIn("Siguiente objetivo pendiente: si la zona del departamento le sirve", texto)
         self.assertIn("no tiene estacionamiento (pendiente)", texto)
         self.assertIn("no te presentes", texto)
         self.assertTrue(texto.endswith("[Mensaje del cliente]\n¿Tiene cochera?"))

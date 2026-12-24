@@ -42,7 +42,8 @@ ESPECIFICACIONES = [
                                            "description": "Referencia de la unidad en foco, o cadena vacía."}})},
     {"nombre": "guardar_dato_del_lead",
      "descripcion": "Guarda un dato que el cliente dio, con la cita literal de su mensaje. El nombre solo si el "
-                    "cliente lo dijo como su nombre.",
+                    "cliente lo dijo como su nombre. zona: el distrito o los distritos donde busca, separados por "
+                    "comas. presupuesto: el monto que escribió, con su moneda si la dijo.",
      "parametros": _objeto({"campo": {"type": "string", "enum": list(CAMPOS)},
                             "valor": {"type": "string", "description": "El dato, breve."},
                             "cita": {"type": "string",
@@ -162,7 +163,7 @@ class Herramientas:
     """
 
     def __init__(self, inventario, memoria, mensajes_cliente, referido=None, nombre_valido=None, buscador=None,
-                 agenda=None, ahora=None):
+                 agenda=None, ahora=None, distrito_valido=None):
         self.inventario = inventario
         self.agenda = agenda
         self.ahora = ahora
@@ -171,7 +172,7 @@ class Herramientas:
         self.buscador = buscador
         self.mensajes_cliente = [m for m in mensajes_cliente or [] if isinstance(m, str) and m.strip()]
         self.escritura = Escritura(inventario, memoria, mensajes_cliente, nombre_valido=nombre_valido, agenda=agenda,
-                                   ahora=ahora)
+                                   ahora=ahora, distrito_valido=distrito_valido)
         self.registro = []
         self.fallo = False
 

@@ -28,7 +28,7 @@ from agente import busqueda, guardas, instrucciones, memoria as memorias, tarjet
 from agente.datos import ANUNCIO, CAMPANA, CONFIRMADO, MARCA
 from agente.escritura import MAX_FOTOS
 from agente.ficha import Fichas, sin_pregunta_de_cierre
-from agente.herramientas import Herramientas, validar
+from agente.herramientas import DE_BUSQUEDA, ESPECIFICACIONES, Herramientas, validar
 from agente.modelos import ErrorDelModelo, costo
 
 logger = logging.getLogger("arenz.agente")
@@ -156,6 +156,7 @@ def _precargar(herramientas, memoria):
     ficha = herramientas.ejecutar("ficha_unidad", {"referencia": referencia["valor"]})
     if ficha.get("encontrada"):
         memoria["unidad_en_foco"] = referencia["valor"]
+        memoria["distrito_en_foco"] = (ficha.get("distrito") or {}).get("valor")
         if referencia.get("fuente") in (CAMPANA, ANUNCIO) and not memoria.get("campana"):
             memoria["campana"] = referencia["valor"]
     return unidad, ficha
@@ -234,6 +235,8 @@ def _resultado(turno, inventario, estado, texto, memoria, herramientas, argument
         clave = guardas.nombre_de_dato(hecho)
         if clave and clave not in dicho:
             dicho.append(clave)
+    for campo in guardas.objetivos_preguntados(mensaje):
+        memoria.setdefault("preguntado", {}).setdefault(campo, []).append(int(memoria.get("turnos") or 0))
     memoria.setdefault("ofrecido", []).extend(_ofertas(mensaje) + (_ofertas(ficha) if ficha else []))
     saliente = "\n\n".join(p for p in (mensaje, listado_guardado, ficha) if p)
     visible = "\n\n".join(p for p in (mensaje, listado, ficha) if p)
@@ -245,13 +248,21 @@ def _resultado(turno, inventario, estado, texto, memoria, herramientas, argument
         segundos=turno.segundos(), guardas=[str(f) for f in turno.guardas], registro=turno.registro)
 
 
+def pedido_fijo(con_busqueda=False):
+    """La parte del pedido que no cambia entre clientes ni turnos: (instrucciones, herramientas). La usa también la
+    llamada que mantiene listo el modelo (modelos.mantener_listo): tiene que ser idéntica a la de un turno."""
+    herramientas = ESPECIFICACIONES + (DE_BUSQUEDA if con_busqueda else [])
+    sistema = instrucciones.INSTRUCCIONES_CON_BUSQUEDA if con_busqueda else instrucciones.INSTRUCCIONES
+    return sistema, copy.deepcopy(herramientas) + [copy.deepcopy(RESPONDER)]
+
+
 def _intento(turno, adaptador, inventario, estado, texto, base, historial, mensajes_cliente, referido, nombre_valido,
-             fichas, buscador=None, agenda=None, ahora=None):
+             fichas, buscador=None, agenda=None, ahora=None, distrito_valido=None):
     """Un intento completo con un modelo. Devuelve el Resultado o lanza _Respaldo."""
     turno.modelo = getattr(adaptador, "modelo", "")
     memoria = copy.deepcopy(base)
     herramientas = Herramientas(inventario, memoria, mensajes_cliente, referido=referido, nombre_valido=nombre_valido,
-                                buscador=buscador, agenda=agenda, ahora=ahora)
+                                buscador=buscador, agenda=agenda, ahora=ahora, distrito_valido=distrito_valido)
     turno.registro = herramientas.registro
     unidad, ficha = _precargar(herramientas, memoria)
     if herramientas.fallo:
@@ -264,8 +275,7 @@ def _intento(turno, adaptador, inventario, estado, texto, base, historial, mensa
         conversacion[-1]["texto"] += "\n\n" + ultimo["texto"]
     else:
         conversacion.append(ultimo)
-    especificaciones = herramientas.ofrecidas() + [copy.deepcopy(RESPONDER)]
-    sistema = instrucciones.INSTRUCCIONES_CON_BUSQUEDA if buscador else instrucciones.INSTRUCCIONES
+    sistema, especificaciones = pedido_fijo(bool(buscador))
     internos_cache = {}
     reintentado = False
     while True:
@@ -335,7 +345,7 @@ def _intento(turno, adaptador, inventario, estado, texto, base, historial, mensa
 
 def atender(modelo, inventario, estado, texto, filas=None, lead_crm=None, referido=None, modelo_de_respaldo=None,
             nombre_valido=None, fichas=None, reloj=time.monotonic, limite=LIMITE_SEGUNDOS, buscador=None, foco=None,
-            ahora=None, agenda=None):
+            ahora=None, agenda=None, distrito_valido=None):
     """Un turno del agente.
 
     modelo, modelo_de_respaldo: adaptadores de agente/modelos.py (o cualquier objeto con responder()); None si falta
@@ -347,6 +357,7 @@ def atender(modelo, inventario, estado, texto, filas=None, lead_crm=None, referi
     del anuncio por el que escribe un lead sin campaña, si el agente aún no tiene una unidad en foco. ahora: cuándo llegó
     el mensaje (la sombra lo atiende después); con eso se sabe si un adjunto del historial es de recién o de hace días.
     agenda: agente.agenda.Agenda (las tareas pendientes del CRM); sin ella el agente no confirma ninguna hora de visita.
+    distrito_valido: app.canonical_district, para guardar la zona donde busca el cliente con el nombre del distrito.
     """
     turno = _Turno(reloj, limite)
     texto = (texto or "").strip()
@@ -371,7 +382,7 @@ def atender(modelo, inventario, estado, texto, filas=None, lead_crm=None, referi
     for adaptador in modelos:
         try:
             resultado = _intento(turno, adaptador, inventario, estado, texto, base, historial, mensajes_cliente,
-                                 referido, nombre_valido, fichas, buscador, agenda, ahora)
+                                 referido, nombre_valido, fichas, buscador, agenda, ahora, distrito_valido)
         except _Respaldo as motivo:
             respaldo = motivo
             if motivo.motivo != ERROR_MODELO:

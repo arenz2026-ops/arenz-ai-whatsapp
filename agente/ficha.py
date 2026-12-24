@@ -7,6 +7,7 @@ por unidad y se reutiliza mientras sus datos no cambien (Fichas), así que dos c
 """
 import hashlib
 import json
+import re
 
 from agente.datos import CONFIRMADO, POR_CONFIRMAR
 from agente.lectura import VISITA_FUTURA, VISITA_INMEDIATA, ficha_unidad
@@ -81,7 +82,8 @@ def armar_ficha(datos):
     ubicacion = []
     if _valor(datos["direccion"]):
         ubicacion.append(f"• {_valor(datos['direccion'])}")
-    ubicacion += [f"• Cerca de: {c}" for c in _textos(datos["cercanias"], MAX_CERCANIAS)]
+    ubicacion += [f"• Cerca de: {c}" for c in _textos(datos["cercanias"], MAX_CERCANIAS)
+                  if not DIRECCION_PROPIA.search(c)]
     if _valor(datos["mapa"]):
         ubicacion.append(f"• Mapa: {_valor(datos['mapa'])}")
     if ubicacion:
@@ -93,6 +95,10 @@ def armar_ficha(datos):
     if _valor(datos["aviso"]):
         texto += f"\n\n{_valor(datos['aviso'])}"
     return texto
+
+
+# En algunas tarjetas la dirección de la unidad aparece otra vez entre los lugares cercanos ("Dpto. C-407…").
+DIRECCION_PROPIA = re.compile(r"\b(?:dpto|depto|departamento)\b\.?", re.IGNORECASE)
 
 
 def sin_pregunta_de_cierre(texto):

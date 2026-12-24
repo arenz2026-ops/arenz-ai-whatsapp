@@ -467,6 +467,20 @@ def supabase_cron_token_valid(memory, given):
         return False
 
 
+def keep_agent_ready():
+    """Con el agente encendido (sombra, campana u on), una llamada corta al modelo si lleva horas sin uso, en un hilo:
+    así el primer cliente del día no espera (agente/modelos.py, mantener_listo). No envía nada a nadie."""
+    if agente_ia_modo() == "off":
+        return
+    try:
+        from agente import bucle, modelos as agent_models
+        fixed, tools = bucle.pedido_fijo(agente_atiende_todos())
+        threading.Thread(target=agent_models.mantener_listo, args=(agent_models.desde_entorno(), fixed, tools),
+                         name="agente-listo", daemon=True).start()
+    except Exception as error:  # noqa: BLE001 — es una preparación: nunca afecta a los seguimientos
+        logger.warning("Agent warm-up not started: category=%s", type(error).__name__)
+
+
 @app.route("/tareas/seguimientos", methods=["POST"])
 def run_followups_task():
     """Seguimiento automático, llamado cada 10 min por Supabase (pg_cron, sql/seguimiento_cron.sql) y como respaldo por
@@ -480,6 +494,7 @@ def run_followups_task():
     valid = bool(token and given and hmac.compare_digest(given, token)) or supabase_cron_token_valid(memory, given)
     if not valid:
         return (jsonify({"status": "not_configured"}), 503) if not token and not memory else (jsonify({"status": "forbidden"}), 403)
+    keep_agent_ready()
     if os.getenv("SEGUIMIENTO_AUTOMATICO", "off").strip().lower() != "on":
         return jsonify({"status": "off"}), 200
     if not memory:
@@ -554,7 +569,8 @@ def run_agent_shadow_task():
         return jsonify({"status": "no_model"}), 503
     from agente import agenda, juez
     started = sombra.iniciar(sombra.Store(memory), get_inventory_store(), (principal, respaldo), nombre_valido=bare_name,
-                             juez=juez.desde_entorno(), agenda=agenda.Agenda(memory))
+                             juez=juez.desde_entorno(), agenda=agenda.Agenda(memory),
+                             distrito_valido=canonical_district)
     return jsonify({"status": "started" if started else "already_running"}), 202
 
 
@@ -5983,7 +5999,7 @@ def agent_campaign_turn(memory, sender, previous, text, raw_text, referral, stor
     def work():
         return bucle.atender(principal, inventory, state, raw_text or text, history, lead, referral, backup,
                              nombre_valido=bare_name, fichas=Fichas(inventory, AGENT_FICHAS), buscador=finder,
-                             foco=focus, agenda=agenda.Agenda(memory))
+                             foco=focus, agenda=agenda.Agenda(memory), distrito_valido=canonical_district)
 
     result, observation = run_agent_with_hedge(work, hedge)
     if result is None:

@@ -12,10 +12,10 @@ import re
 import unicodedata
 
 from agente import agenda as agendas
-from agente.datos import MARCA
+from agente.datos import MARCA, precio
 
 CAMPOS = ("nombre", "plazo", "forma_pago", "estado_credito", "se_adapta", "requisito", "objecion",
-          "preferencia_visita", "dni_visitantes")
+          "preferencia_visita", "dni_visitantes", "zona", "presupuesto")
 DNI = re.compile(r"(?<!\d)\d{8}(?!\d)")
 TIPOS_DE_DERIVACION = ("llamada", "asesor", "dato_pendiente", "negociacion", "legal", "sin_resultados")
 MOTIVOS_DE_CIERRE = ("lo_pensara", "no_le_interesa", "solo_alquiler", "fuera_de_lima", "otro")
@@ -126,10 +126,13 @@ class Escritura:
     de visita tienen que estar ahí, literal.
     nombre_valido: validación adicional del nombre (en la fase 3, app.bare_name de la v1).
     agenda: la agenda del asesor (agente/agenda.py); registrar_visita solo acepta una hora que esté libre ahí.
+    distrito_valido: el distrito canónico de un nombre o None (app.canonical_district), para guardar la zona.
     """
 
-    def __init__(self, inventario, memoria, mensajes_cliente, nombre_valido=None, agenda=None, ahora=None):
+    def __init__(self, inventario, memoria, mensajes_cliente, nombre_valido=None, agenda=None, ahora=None,
+                 distrito_valido=None):
         self.inventario = inventario
+        self.distrito_valido = distrito_valido
         self.agenda = agenda      # agente.agenda.Agenda, o None: sin agenda no se confirma ninguna hora
         self.ahora = ahora        # cuándo llegó el mensaje (la sombra lo atiende después)
         self.memoria = memoria
@@ -167,6 +170,10 @@ class Escritura:
         normalizado = None
         if campo == "dni_visitantes":
             return self._guardar_dni(valor, cita)
+        if campo == "zona":
+            return self._guardar_zona(valor, cita)
+        if campo == "presupuesto":
+            return self._guardar_presupuesto(valor, cita)
         if campo == "nombre":
             actual = lead.get("nombre") or {}
             if actual.get("fuente") == "manual":
@@ -178,6 +185,8 @@ class Escritura:
                 return self._error("el nombre tiene que estar en la cita")
         else:
             normalizado = normalizar(campo, valor, cita)
+            if campo == "plazo":
+                valor, normalizado = self._plazo_con_ano(valor, cita, normalizado)
         registro = {"valor": normalizado or valor, "texto": valor, "cita": cita, "fuente": "cliente"}
         if campo in ("requisito", "objecion"):
             lista = lead.setdefault(campo + "s" if campo == "requisito" else "objeciones", [])
@@ -188,6 +197,60 @@ class Escritura:
         self.acciones.append({"tipo": "guardar_dato", "campo": campo, "valor": registro["valor"], "texto": valor,
                               "cita": cita})
         return {"ok": True, "campo": campo, "guardado": registro["valor"]}
+
+    def _plazo_con_ano(self, valor, cita, normalizado):
+        """"Marzo de 2027" dicho en diciembre de 2026 no es "en más de un año": si el año es este o el siguiente, queda lo
+        que dijo el cliente. Un año suelto completa el mes que ya había dado."""
+        ano = re.search(r"\b(20\d{2})\b", f"{valor} {cita}")
+        if not ano or int(ano.group(1)) > agendas.en_lima(self.ahora).year + 1:
+            return valor, normalizado
+        anterior = (self.memoria["lead"].get("plazo") or {}).get("texto") or ""
+        if re.fullmatch(r"\D{0,8}20\d{2}\D{0,3}", valor) and anterior and ano.group(1) not in anterior:
+            valor = f"{anterior} {ano.group(1)}"
+        return valor, None
+
+    def _guardar_zona(self, valor, cita):
+        """Los distritos o zonas donde busca el cliente. Se suman a los que ya dijo: el asesor necesita todos."""
+        nombres = [n.strip(" .") for n in re.split(r",|/|;|\s+[oyu]\s+", valor) if n.strip(" .")]
+        distritos = []
+        for nombre in nombres[:5]:
+            distrito = self.distrito_valido(nombre) if self.distrito_valido else None
+            distritos.append(distrito or nombre)
+        if not distritos:
+            return self._error("indica el distrito o la zona que dijo el cliente")
+        anteriores = (self.memoria["lead"].get("zona") or {}).get("distritos") or []
+        todos = list(dict.fromkeys([*anteriores, *distritos]))
+        registro = {"valor": ", ".join(todos), "distritos": todos, "texto": valor, "cita": cita, "fuente": "cliente"}
+        self.memoria["lead"]["zona"] = registro
+        self.acciones.append({"tipo": "guardar_dato", "campo": "zona", "valor": registro["valor"], "texto": valor,
+                              "cita": cita})
+        return {"ok": True, "campo": "zona", "guardado": registro["valor"]}
+
+    def _guardar_presupuesto(self, valor, cita):
+        """El monto que escribió el cliente, con su moneda si la dijo. Ni el monto ni la moneda se suponen."""
+        from agente.busqueda import DOLARES, SOLES
+        from agente.guardas import cifras  # aquí, para no importar las guardas al cargar el módulo
+        texto = re.sub(r"(?<=\d)[ \u00a0](?=\d{3}\b)", "", cita)
+        montos = [v for _, valores in cifras(texto) for v in valores]
+        if not montos:
+            return self._error("el cliente no escribió un monto en esa cita")
+        monto = max(montos)
+        if monto < 1000:
+            return self._error("ese monto no parece un presupuesto de compra: pregúntale si habla de miles, y en qué "
+                               "moneda, antes de guardarlo")
+        moneda = "USD" if DOLARES.search(cita) else "PEN" if SOLES.search(cita) else None
+        anterior = self.memoria["lead"].get("presupuesto") or {}
+        if not moneda and anterior.get("monto") == monto:
+            moneda = anterior.get("moneda")
+        limpio = precio(monto, moneda) if moneda else f"{int(monto):,}"
+        self.memoria["lead"]["presupuesto"] = {"valor": limpio, "monto": monto, "moneda": moneda, "texto": valor,
+                                               "cita": cita, "fuente": "cliente"}
+        self.acciones.append({"tipo": "guardar_dato", "campo": "presupuesto", "valor": limpio, "texto": valor,
+                              "cita": cita})
+        salida = {"ok": True, "campo": "presupuesto", "guardado": limpio}
+        if not moneda:
+            salida["falta"] = "no dijo la moneda: pregúntale si es en soles o en dólares y vuelve a guardarlo"
+        return salida
 
     def _guardar_dni(self, valor, cita):
         """El DNI de quienes irán a la visita, solo para el trámite de ingreso al inmueble. Se guarda en la memoria del
@@ -327,7 +390,8 @@ class Escritura:
         nombre = (lead.get("nombre") or {}).get("valor")
         filtro = [(etiqueta, (lead.get(campo) or {}).get("texto") or (lead.get(campo) or {}).get("valor"))
                   for campo, etiqueta in (("se_adapta", "se adapta"), ("plazo", "plazo"),
-                                          ("forma_pago", "forma de pago"), ("estado_credito", "crédito"))]
+                                          ("forma_pago", "forma de pago"), ("estado_credito", "crédito"),
+                                          ("zona", "zona"), ("presupuesto", "presupuesto"))]
         busqueda = self.memoria.get("busqueda") if isinstance(self.memoria.get("busqueda"), dict) else {}
         if busqueda:
             filtro.insert(0, ("busca", ", ".join(str(v) for v in (

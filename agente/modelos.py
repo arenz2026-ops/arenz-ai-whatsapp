@@ -20,6 +20,7 @@ Las claves se leen del entorno (OPENAI_API_KEY, ANTHROPIC_API_KEY, en Render) y 
 import json
 import logging
 import os
+import threading
 import time
 from dataclasses import dataclass, field
 
@@ -36,6 +37,11 @@ REINTENTABLES = {408, 409, 429, 500, 502, 503, 504, 529}
 INICIO_POR_EL_BOT = "[La conversación la inició el bot con el mensaje siguiente.]"
 # Segundos mínimos para que valga la pena llamar (o reintentar) dentro del tope del turno.
 MINIMO_POR_LLAMADA = 1.0
+PRIMER_INTENTO = 9.0        # segundos: con el modelo listo, una llamada tarda de 3 a 6
+CADA_CUANTO = 3 * 3600      # segundos sin uso tras los que se hace una llamada corta para mantenerlo listo
+ESPERA_AL_PREPARAR = 60     # segundos: la primera llamada del día puede tardar; aquí nadie está esperando
+_ultimo_uso = {}            # modelo -> time.monotonic() de su última respuesta en este proceso
+_preparando = threading.Lock()
 
 # US$ por millón de tokens, precios de lista a la fecha (a confirmar con la factura): entrada, entrada leída de caché,
 # entrada escrita en caché (5 minutos) y salida.
@@ -88,6 +94,7 @@ def costo(uso):
 
 
 class Adaptador:
+    LIMITE_DE_SALIDA = "max_tokens"
     proveedor = ""
     url = ""
 
@@ -125,6 +132,10 @@ class Adaptador:
     def leer(self, datos):
         raise NotImplementedError
 
+    def sin_compilar(self, cuerpo):
+        """El mismo pedido, sin lo que el proveedor tiene que compilar antes de responder (lo cambia Anthropic)."""
+        return cuerpo
+
     def _enviar(self, cuerpo, fin=None):
         post = self._post or requests.post
         for intento in range(self.reintentos + 1):
@@ -132,14 +143,19 @@ class Adaptador:
             timeout = self.timeout
             if fin is not None:
                 timeout = min(timeout, fin - time.monotonic())
+                if intento < self.reintentos:
+                    timeout = min(timeout, PRIMER_INTENTO)      # que quede tiempo para el reintento
                 if timeout < MINIMO_POR_LLAMADA:
                     raise ErrorDelModelo(f"{self.proveedor}: sin tiempo para llamar al modelo")
             try:
                 respuesta = post(self.url, headers=self.cabeceras(), json=cuerpo, timeout=timeout)
             except requests.RequestException as error:
                 fallo = ErrorDelModelo(f"{self.proveedor}: sin conexión ({type(error).__name__})", reintentable=True)
+                if isinstance(error, requests.Timeout):
+                    cuerpo = self.sin_compilar(cuerpo)
             else:
                 if respuesta.status_code < 400:
+                    _ultimo_uso[self.modelo] = time.monotonic()
                     try:
                         return respuesta.json()
                     except ValueError:
@@ -184,6 +200,13 @@ class Anthropic(Adaptador):
 
     proveedor = "anthropic"
     url = ANTHROPIC_URL
+
+    def sin_compilar(self, cuerpo):
+        """Sin `strict`, la API no compila los esquemas de las herramientas antes de responder. Los argumentos los valida
+        igual el código (herramientas.validar)."""
+        if not cuerpo.get("tools"):
+            return cuerpo
+        return {**cuerpo, "tools": [{k: v for k, v in h.items() if k != "strict"} for h in cuerpo["tools"]]}
 
     def __init__(self, modelo, clave, esfuerzo="low", **opciones):
         super().__init__(modelo, clave, **opciones)
@@ -262,6 +285,7 @@ class Anthropic(Adaptador):
 class OpenAI(Adaptador):
     """Responses API, sin guardar nada en OpenAI (store=false), con herramientas estrictas y tool_choice auto."""
 
+    LIMITE_DE_SALIDA = "max_output_tokens"
     proveedor = "openai"
     url = OPENAI_URL
 
@@ -323,6 +347,38 @@ class OpenAI(Adaptador):
         turno = {"rol": "asistente", "texto": texto, "llamadas": llamadas, "crudo": salida, "proveedor": self.proveedor}
         return Respuesta(texto=texto, llamadas=llamadas, uso=uso, turno=turno,
                          fin="herramientas" if llamadas else "fin")
+
+
+def mantener_listo(adaptadores, instrucciones, herramientas, cada=CADA_CUANTO, reloj=time.monotonic):
+    """Una llamada corta a cada modelo que lleva `cada` segundos sin uso, con las mismas instrucciones y herramientas de
+    un turno. Del 14 al 24/12, 6 de los 13 primeros mensajes tras varias horas sin uso agotaron los 20 s del turno; con
+    uso reciente, ninguno de 30: Anthropic compila los esquemas estrictos y guarda el resultado hasta 24 h desde el
+    último uso. Nunca lanza. Devuelve los modelos que respondieron."""
+    listos = []
+    if not _preparando.acquire(blocking=False):
+        return listos
+    try:
+        for modelo in [m for m in adaptadores if m is not None]:
+            ultimo = _ultimo_uso.get(modelo.modelo)
+            if ultimo is not None and reloj() - ultimo < cada:
+                continue
+            cuerpo = {**modelo.cuerpo(instrucciones, [{"rol": "usuario", "texto": "Hola"}], herramientas),
+                      modelo.LIMITE_DE_SALIDA: 16}
+            try:
+                respuesta = (modelo._post or requests.post)(modelo.url, headers=modelo.cabeceras(), json=cuerpo,
+                                                            timeout=ESPERA_AL_PREPARAR)
+                if respuesta.status_code >= 400:
+                    raise ErrorDelModelo(f"HTTP {respuesta.status_code}")
+            except Exception as error:  # noqa: BLE001 — es una preparación: el turno siguiente se atiende igual
+                logger.warning("Agente: no se pudo preparar %s (%s)", modelo.modelo, type(error).__name__)
+                continue
+            _ultimo_uso[modelo.modelo] = reloj()
+            listos.append(modelo.modelo)
+    finally:
+        _preparando.release()
+    if listos:
+        logger.info("Agente: modelos listos: %s", ", ".join(listos))
+    return listos
 
 
 def adaptador(modelo, **opciones):

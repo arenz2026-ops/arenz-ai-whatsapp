@@ -10,6 +10,7 @@ Si el reintento tampoco pasa, responde la v1.
     G3 Promesas          "registré tu visita", "un asesor te contactará", "te envío fotos" exigen la herramienta
     G4 Datos internos    teléfonos, correos, DNI, cuentas, nombres de la tarjeta, "negociable", enlaces ajenos
     G5 Legal             "libre de hipoteca", "sin cargas", "saneado", "en regla"…: nunca
+    G8 Identidad         se presenta como asistente virtual, lo aclara si le preguntan y nunca dice ser una persona
     G6 Forma             largo, una pregunta como máximo (ninguna al cerrar), sin repetir, sin volver a preguntar lo
                          que ya se sabe, sin volver a presentarse
     G7 Evidencia         citas literales del cliente; el nombre de pila guardado, nunca una palabra de consulta
@@ -21,6 +22,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
+from agente import memoria as memorias
 from agente.datos import ASISTENTE, CONFIRMADO, POR_CONFIRMAR, SIN_DATO
 from agente.escritura import NO_ES_NOMBRE, plano
 
@@ -172,10 +174,23 @@ def _permitidas(revision):
     return permitidas
 
 
+def _por_aclarar(revision):
+    """Lo que el cliente acaba de escribir, para preguntarle qué quiso decir ("350" -> "¿350 mil soles o dólares?")."""
+    valores = set()
+    for _, dichos in cifras((revision.mensajes_cliente or [""])[0]):
+        valores.update(dichos)
+        valores.update(v * 1000 for v in dichos if 30 <= v < 1000)
+    return valores
+
+
 def g1_cifras(revision):
     permitidas = _permitidas(revision)
+    en_preguntas = {escrito for pregunta in preguntas(revision.mensaje) for escrito, _ in cifras(pregunta)}
+    por_aclarar = _por_aclarar(revision) if en_preguntas else set()
     fallos = []
     for escrito, valores in cifras(revision.mensaje):
+        if escrito in en_preguntas and any(v in por_aclarar for v in valores):
+            continue
         if not any(v in permitidas for v in valores):
             fallos.append(Fallo("G1", f"tu respuesta dice «{escrito}» y esa cifra no está en los datos de las "
                                       "herramientas: usa solo cifras de ficha_unidad, datos_del_anuncio, "
@@ -282,12 +297,20 @@ DISPONIBILIDAD = re.compile(
 DE_HORARIO = re.compile(r"\bhor(?:a|ario)s?\b|\bvisita", re.IGNORECASE)
 
 
+# "No tenemos alquileres, solo departamentos en venta" es el texto aprobado, no una afirmación del inventario.
+SIN_ALQUILER = re.compile(r"\bno\b[^.!?]{0,40}\balquil|\bsolo\b[^.!?]{0,40}\bventa\b", re.IGNORECASE)
+# Repetirle al cliente lo que acaba de pedir ("Entendido, con cochera") no es dar un dato de la unidad.
+REPITE_EL_PEDIDO = re.compile(r"\banot|\bentendid|\bbuscas\b|\bbuscar|\bbusque|\bopciones\b|\bprefieres\b|"
+                              r"\bpagar[ií]as\b|\bcomprar[ií]as\b|\btomo nota\b", re.IGNORECASE)
+
+
 def g2_afirmaciones(revision):
     fallos = []
     buscado = _ok(revision.registro, "buscar_inventario") or bool((revision.memoria_antes or {}).get("resultados"))
     # "Tengo dos opciones de horario" habla de la agenda consultada, no del inventario.
     agenda = _ok(revision.registro, "consultar_agenda")
     if not buscado and any(DISPONIBILIDAD.search(o) and not (agenda and DE_HORARIO.search(o))
+                           and not SIN_ALQUILER.search(o)
                            for o in afirmaciones(revision.mensaje)):
         fallos.append(Fallo("G2", "dices qué opciones hay sin haber buscado: si tienes buscar_inventario, úsala con lo "
                                   "que pidió el cliente o pregúntale lo que falta; si no, no lo afirmes y ofrece un "
@@ -296,6 +319,7 @@ def g2_afirmaciones(revision):
     estados = _estados_consultados(revision.registro)
     lead = (revision.memoria or {}).get("lead") or {}
     del_lead = {campo for campo, valor in lead.items() if valor}
+    ultimo = (revision.mensajes_cliente or [""])[0]
     salidas = plano(_texto_de_salidas(revision.registro))
     avisados = set()
     for oracion in afirmaciones(revision.mensaje):
@@ -305,6 +329,8 @@ def g2_afirmaciones(revision):
                 continue
             usados = hechos & respaldos
             if hechos & respaldos_del_lead & del_lead:
+                continue
+            if REPITE_EL_PEDIDO.search(oracion) and re.search(patron, ultimo, re.IGNORECASE):
                 continue
             if not usados:
                 if not sin_dato:
@@ -577,14 +603,23 @@ def g5_legal(revision):
 PRESENTACION = re.compile(rf"\bsoy {re.escape(ASISTENTE)}\b|\bmi nombre es {re.escape(ASISTENTE)}\b|"
                           rf"\bte saluda {re.escape(ASISTENTE)}\b|\basistente virtual de\b", re.IGNORECASE)
 OBJETIVOS_PREGUNTADOS = (
+    ("presupuesto", r"\btu presupuesto\b|\bqu[eé] presupuesto\b|\bcu[aá]nto (?:piensas|planeas|quieres|podr[ií]as) "
+                    r"(?:invertir|gastar|pagar)"),
     ("nombre", r"\btu nombre\b|\bc[oó]mo te llamas\b|\bcon qui[eé]n tengo el gusto\b"),
     ("plazo", r"\bpara cu[aá]ndo\b|\ben qu[eé] (?:plazo|tiempo|fecha)\b|\bcu[aá]ndo (?:piensas|planeas|quieres|"
               r"te gustar[ií]a|necesitas) (?:comprar|mudarte|el departamento)"),
     ("forma_pago", r"\bc[oó]mo (?:piensas|planeas|vas a|te gustar[ií]a|lo) (?:pagar|comprar|financiar|pagar[ií]as)|"
                    r"\bcontado o (?:con )?(?:un )?cr[eé]dito\b|\bcr[eé]dito o (?:al )?contado\b|\bforma de pago\b"),
     ("se_adapta", r"\bse adapta\b|\bte (?:gusta|convence|interesa|acomoda) (?:el|este) (?:departamento|depa)\b|"
-                  r"\blo que (?:buscas|necesitas)\b"),
+                  r"\blo que (?:buscas|necesitas)\b|\bzona\b|\bdistritos?\b|"
+                  r"\ben (?:chorrillos|otr[oa]s? (?:distrito|zona))\b"),
 )
+
+
+def objetivos_preguntados(mensaje):
+    """Los objetivos (nombre, plazo, presupuesto…) por los que pregunta el mensaje."""
+    return [campo for campo, patron in OBJETIVOS_PREGUNTADOS
+            if any(re.search(patron, pregunta, re.IGNORECASE) for pregunta in preguntas(mensaje))]
 
 
 def _numero_de_preguntas(mensaje):
@@ -635,6 +670,10 @@ def g6_forma(revision):
             if lead.get(campo) and re.search(patron, pregunta, re.IGNORECASE):
                 fallos.append(Fallo("G6", f"preguntas por {campo.replace('_', ' ')}, pero el cliente ya lo dijo: no "
                                           "lo vuelvas a preguntar"))
+            elif (re.search(patron, pregunta, re.IGNORECASE)
+                  and not memorias.se_puede_preguntar(revision.memoria_antes or memorias.nueva(), campo)):
+                fallos.append(Fallo("G6", f"ya le preguntaste por {campo.replace('_', ' ')} y no respondió: no insistas; "
+                                          "responde lo que dijo y sigue con otro objetivo, o no preguntes nada"))
         foco = (revision.memoria or {}).get("unidad_en_foco")
         if (re.search(r"\bvisita", pregunta, re.IGNORECASE) and not _con_hora_pendiente(revision, foco)
                 and foco in ((revision.memoria_antes or {}).get("visitas") or [])):
@@ -642,6 +681,33 @@ def g6_forma(revision):
     if PRESENTACION.search(mensaje) and any(t.get("rol") == "bot" for t in revision.historial or []):
         fallos.append(Fallo("G6", "no te vuelvas a presentar: ya conversaste con el cliente"))
     return fallos
+
+
+# =============================================================================== G8 identidad
+# El cliente siempre sabe que habla con un asistente virtual: si el agente dice su nombre, lo dice con esas palabras; y
+# si le preguntan si es una persona, lo aclara. Nunca afirma ser una persona.
+ES_VIRTUAL = re.compile(r"\basistente virtual\b|\binteligencia artificial\b", re.IGNORECASE)
+DICE_SU_NOMBRE = re.compile(rf"\b(?:soy|mi nombre es|me llamo|te saluda) {re.escape(ASISTENTE)}\b", re.IGNORECASE)
+SE_HACE_PERSONA = re.compile(r"\bsoy (?:una persona|human[oa]|de carne|un asesor|una asesora|el asesor|la asesora)\b|"
+                             r"\bno soy (?:un |una )?(?:bot|robot|m[aá]quina|asistente virtual|inteligencia artificial)\b",
+                             re.IGNORECASE)
+PREGUNTA_SI_ES_PERSONA = re.compile(
+    r"\b(?:eres|es usted|hablo con|estoy hablando con|me escribe|contesta|responde|atiende)\b[^?.!]{0,30}"
+    r"\b(?:robot|bot|m[aá]quina|persona(?: real)?|human[oa]|ia|inteligencia artificial|chatbot|autom[aá]tic\w+)\b",
+    re.IGNORECASE)
+
+
+def g8_identidad(revision):
+    mensaje = revision.mensaje or ""
+    if SE_HACE_PERSONA.search(mensaje):
+        return [Fallo("G8", "dices que eres una persona: eres un asistente virtual, dilo con claridad")]
+    if DICE_SU_NOMBRE.search(mensaje) and not ES_VIRTUAL.search(mensaje):
+        return [Fallo("G8", f"te presentas sin decir que eres virtual: di \"soy {ASISTENTE}, asistente virtual de …\"")]
+    ultimo = (revision.mensajes_cliente or [""])[0]
+    if PREGUNTA_SI_ES_PERSONA.search(ultimo) and not ES_VIRTUAL.search(mensaje):
+        return [Fallo("G8", "el cliente pregunta si habla con una persona: dile con claridad que eres un asistente "
+                            "virtual y ofrécele un asesor, que sí es una persona")]
+    return []
 
 
 # =============================================================================== G7 evidencia
@@ -669,6 +735,8 @@ def g7_evidencia(revision):
         palabras = plano(hallado.group(1)).split()
         if not palabras or palabras[0] == plano(ASISTENTE) or palabras[0] in NO_ES_VOCATIVO:
             continue
+        if palabras[0] in plano((((revision.memoria or {}).get("lead") or {}).get("zona") or {}).get("valor") or "").split():
+            continue        # "¡Perfecto, Chorrillos!": es la zona que dijo, no un nombre
         if palabras[0] in NO_ES_NOMBRE:
             fallos.append(Fallo("G7", f"«{hallado.group(1)}» no es el nombre del cliente"))
         elif not partes_guardadas:
@@ -682,7 +750,8 @@ def g7_evidencia(revision):
 
 
 # =============================================================================== todas
-GUARDAS = (g1_cifras, g2_afirmaciones, g3_promesas, g4_datos_internos, g5_legal, g6_forma, g7_evidencia)
+GUARDAS = (g1_cifras, g2_afirmaciones, g3_promesas, g4_datos_internos, g5_legal, g6_forma, g7_evidencia,
+           g8_identidad)
 
 
 def revisar(revision):
