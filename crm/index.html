@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="crm-version" content="2026-12-22a">
+<meta name="crm-version" content="2026-12-25a">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#0B1F3A">
@@ -1414,7 +1414,7 @@ function renderLead(l, d, notes){
 
     <div class="section"><h4>Notas</h4>
       <textarea id="noteText" placeholder="Qué conversaste, acuerdos, objeciones…"></textarea>
-      <div class="row" style="margin:8px 0 12px"><button class="btn btn-gold" id="noteAdd">Guardar nota</button></div>
+      <div class="row" style="margin:8px 0 12px;gap:8px;flex-wrap:wrap"><button class="btn btn-gold" id="noteAdd">Guardar nota</button><button class="btn btn-ghost" type="button" data-notetpl="visita">Nota de visita</button><button class="btn btn-ghost" type="button" data-notetpl="propuesta">Propuesta</button></div>
       <div id="noteList">${notes.map(noteHTML).join("") || '<div class="empty">Sin notas.</div>'}</div>
     </div>
 
@@ -1467,8 +1467,13 @@ function renderLead(l, d, notes){
     toast(val==="si" ? "El bot hará seguimiento a este prospecto" : val==="no" ? "El bot no hará seguimiento a este prospecto" : "Seguimiento pendiente de decidir");
     await refresh(false); openLead(l.id);
   });
+  document.querySelectorAll("[data-notetpl]").forEach(b => b.onclick = () => {
+    const ta = $("noteText"), t = noteTemplate(b.dataset.notetpl);
+    ta.value = ta.value.trim() ? `${ta.value.trimEnd()}\n\n${t}` : t;
+    ta.rows = Math.max(ta.rows, ta.value.split("\n").length + 1); ta.focus();
+  });
   $("noteAdd").onclick = async () => {
-    const body = $("noteText").value.trim(); if (!body) return toast("Escribe la nota.");
+    const body = cleanNoteTemplate($("noteText").value); if (!body) return toast("Escribe la nota.");
     const go = await checkNoteAgainstQual(l, body); if (go === null) return;
     const { error } = await sb.from("crm_notes").insert({ lead_id:l.id, author_id:S.me.id, body });
     if (error) return toast("No se guardó la nota: "+error.message);
@@ -1909,6 +1914,23 @@ async function loadAlertAdmin(){
 
 /* ---------- Notas publicadas: se pueden corregir o eliminar (autor o administrador) ---------- */
 function canEditNote(n){ return S.me && (n.author_id === S.me.id || S.me.role === "admin"); }
+/* Plantillas de nota: de la visita a la propuesta. Solo llenan el cuadro; nada se guarda hasta «Guardar nota». */
+const NOTE_TPL = {
+  visita: ["Visita realizada.", ["INMUEBLE", "FUERON", "QUIÉN MÁS DECIDE", "LES GUSTÓ", "MOTIVO PRINCIPAL DE DUDA", "INTERÉS (1 a 5)", "QUÉ TENDRÍA QUE TENER PARA HACER UNA PROPUESTA", "SIGUIENTE PASO (día y hora)"]],
+  propuesta: ["Propuesta del cliente.", ["INMUEBLE", "MONTO QUE PROPONE", "FORMA DE PAGO", "BANCO Y APROBACIÓN", "PLAZO", "CONDICIONES", "POR ESCRITO (sí o no)", "SIGUIENTE PASO (día y hora)"]],
+};
+function noteTemplate(kind, now = new Date()){
+  const p = n => String(n).padStart(2, "0"), [head, labels] = NOTE_TPL[kind];
+  return `${p(now.getDate())}/${p(now.getMonth() + 1)} ${p(now.getHours())}:${p(now.getMinutes())} - ${head}\n${labels.map(x => x + ": ").join("\n")}`;
+}
+// Quita los campos de la plantilla que quedaron vacíos. Si no se llenó ninguno, no hay nota que guardar.
+function cleanNoteTemplate(text){
+  const labels = new Set(Object.values(NOTE_TPL).flatMap(([, l]) => l.map(x => x + ":")));
+  const heads = Object.values(NOTE_TPL).map(([h]) => " - " + h);
+  const lines = String(text || "").split("\n"), kept = lines.filter(x => !labels.has(x.trim()));
+  if (kept.length < lines.length && kept.every(x => !x.trim() || heads.some(h => x.trim().endsWith(h)))) return "";
+  return kept.join("\n").trim();
+}
 function noteHTML(n){
   return `<div class="note" data-note="${n.id}"><div class="nb">${esc(n.body)}</div>
     <small>${esc((S.users.find(u => u.id === n.author_id) || {}).full_name || "—")} · ${fmtDate(n.created_at)}${n.updated_at ? ` · editada ${fmtDate(n.updated_at)}` : ""}</small>
