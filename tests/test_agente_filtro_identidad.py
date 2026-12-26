@@ -79,6 +79,15 @@ class EnsayoDeDiciembreTest(unittest.TestCase):
         antes = Escenario("Que haya bus a la universidad", historial=[{"rol": "cliente", "texto": "350 con cochera"}])
         self.assertEqual(antes.revisar("Entendido, buscas con cochera y con transporte 😊"), [])
 
+    def test_repetir_que_no_tiene_cochera(self):
+        e = Escenario("Quiero con cochera")
+        ficha = next(r for r in e.herramientas.registro if r["nombre"] == "ficha_unidad")["resultado"]
+        ficha["estacionamiento"] = {"valor": "no tiene estacionamiento incluido", "estado": "confirmado", "fuente": "x"}
+        self.assertNotIn("G2", codigos(e.revisar("Tienes razón, este departamento no tiene cochera.")))
+        self.assertIn("G2", codigos(e.revisar("Este departamento tiene cochera.")))
+        ficha["estacionamiento"] = {"valor": "1 estacionamiento", "estado": "confirmado", "fuente": "x"}
+        self.assertIn("G2", codigos(e.revisar("Este departamento no tiene cochera.")))
+
     def test_los_requisitos_del_cliente(self):
         e = Escenario("Busco con cochera y máximo piso 3")
         self.assertNotIn("G2", codigos(e.revisar("Un asesor te busca opciones con tus requisitos 😊")))
@@ -112,6 +121,8 @@ class EnsayoDeDiciembreTest(unittest.TestCase):
                                                 "te gustaría vivir?"), "Entiendo, no tiene cochera 😊")
         self.assertEqual(self._sin_preguntas(e, "Entiendo. ¿Qué zona prefieres? ¿Para cuándo lo necesitas?"),
                          "Entiendo. ¿Para cuándo lo necesitas?")
+        self.assertEqual(self._sin_preguntas(e, "Este departamento no la incluye. ¿Qué zona prefieres? Puede ser cerca "
+                                                "o lejos 🚗"), "Este departamento no la incluye.")
         # Si no queda nada que decir, la IA lo escribe de nuevo.
         self.assertEqual(self._sin_preguntas(e, "¿En qué zona buscas?"), "¿En qué zona buscas?")
 

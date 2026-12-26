@@ -311,6 +311,18 @@ DE_LA_FICHA = {"el área", "los dormitorios", "los baños", "el piso", "la direc
 DE_LA_UNIDAD = re.compile(r"\btiene\b|\bcuenta con\b|\beste (?:departamento|depa)\b|\bes apto\b", re.IGNORECASE)
 
 
+NIEGA_LA_COCHERA = re.compile(r"\bno\b[^.!?,;]{0,25}\b(?:tiene|incluye|incluid[oa]|viene|cuenta)\b", re.IGNORECASE)
+
+
+def _sin_cochera(registro):
+    """True si la ficha consultada en el turno confirma que la unidad no tiene estacionamiento."""
+    for r in registro or []:
+        dato = (r.get("resultado") or {}).get("estacionamiento") if r.get("nombre") == "ficha_unidad" else None
+        if isinstance(dato, dict) and dato.get("estado") == CONFIRMADO:
+            return plano(str(dato.get("valor") or "")).startswith(("no ", "sin "))
+    return False
+
+
 def g2_afirmaciones(revision):
     fallos = []
     buscado = _ok(revision.registro, "buscar_inventario") or bool((revision.memoria_antes or {}).get("resultados"))
@@ -342,6 +354,9 @@ def g2_afirmaciones(revision):
                 continue
             if not usados:
                 if tema in DE_LA_FICHA and any(estados.get(r) == CONFIRMADO for r in respaldos):
+                    continue
+                if (tema == "el estacionamiento" and NIEGA_LA_COCHERA.search(oracion)
+                        and _sin_cochera(revision.registro)):
                     continue
                 if not sin_dato:
                     avisados.add(tema)
@@ -723,7 +738,10 @@ def sin_preguntas_de_mas(revision):
         return mensaje
     for p in reversed([p for p in encontradas if p not in quedan]):
         antes = re.sub(r"[\w\s,;:()/%'\"-]*$", "", mensaje[:p.start()])
-        mensaje = antes.rstrip() + " " + mensaje[p.end():].lstrip()
+        # "Puede ser en soles o en dólares" o "Así te busco mejor" solo se entienden con su pregunta.
+        despues = re.sub(r"^\s*(?:puede ser|as[ií] (?:te|lo|la|s[eé]|podr))[^.!?\n]*[.!]?", "", mensaje[p.end():],
+                         flags=re.IGNORECASE)
+        mensaje = antes.rstrip() + " " + despues.lstrip()
     mensaje = mensaje.strip()
     return mensaje if len(re.findall(r"\w", mensaje)) >= 15 else (revision.mensaje or "").strip()
 
