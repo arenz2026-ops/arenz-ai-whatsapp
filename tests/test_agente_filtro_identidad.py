@@ -7,7 +7,7 @@ import requests
 
 from agente import bucle, campana, guardas, instrucciones, memoria, modelos, sombra
 from test_agente import REF, HTTPFalso, Inventario, anthropic_final
-from test_agente_guardas import Escenario, ModeloFalso, codigos, responder
+from test_agente_guardas import Escenario, ModeloFalso, codigos, llamada, responder
 
 
 def canonico(nombre):
@@ -125,6 +125,18 @@ class EnsayoDeDiciembreTest(unittest.TestCase):
         e = Escenario("ok")
         e.antes.update(preguntado={"se_adapta": [0, 3]}, turnos=6)
         self.assertIn("G6", codigos(e.revisar("¿La zona te queda bien?")))
+
+
+class LecturasTest(unittest.TestCase):
+    def test_cada_dato_se_lee_una_vez_por_turno(self):
+        inventario = Inventario()
+        modelo = ModeloFalso([llamada("enviar_ficha", referencia=REF), responder("Te comparto la ficha 😊")])
+        resultado = bucle.atender(modelo, inventario, {"campaign": {"ref": REF, "step": "name"}}, "Info")
+        self.assertEqual(resultado.origen, "agente")
+        self.assertIn("S/ 285,000", resultado.ficha)
+        self.assertEqual(inventario.lecturas, 1)
+        bucle.atender(ModeloFalso([responder("¡Hola! Te ayudo 😊")]), inventario, {"campaign": {"ref": REF}}, "hola")
+        self.assertEqual(inventario.lecturas, 2, "nada queda guardado para el turno siguiente")
 
 
 class IdentidadTest(unittest.TestCase):
