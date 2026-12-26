@@ -227,7 +227,8 @@ TEMAS_DE_UNIDAD = (
      {"financiamiento", "bono", "apto_bono_afp", "cuota_inicial", "requisitos", "anuncio"},
      {"forma_pago", "estado_credito"}),
     ("la separación", r"\bseparaci[oó]n\b|\bsepararlo\b|\bsepararla\b|\barras\b", {"separacion"}, set()),
-    ("los requisitos", r"\brequisitos?\b", {"requisitos", "proceso_compra", "bono", "financiamiento"}, set()),
+    # "Lo que buscas: tus requisitos…" son los del cliente, no los de la compra.
+    ("los requisitos", r"(?<!\btus )(?<!\besos )(?<!\bestos )\brequisitos?\b", {"requisitos", "proceso_compra", "bono", "financiamiento"}, set()),
     ("las características", r"\bbalc[oó]n\b|\bterraza\b|\bcocina\b|\blavander[ií]a\b|\bcl[oó]sets?\b|\bmuebles\b|"
                             r"\bacabados\b|\bporcelanato\b|\blaminado\b",
      {"caracteristicas", "terraza", "areas_comunes", "anuncio"}, set()),

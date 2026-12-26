@@ -79,6 +79,11 @@ class EnsayoDeDiciembreTest(unittest.TestCase):
         antes = Escenario("Que haya bus a la universidad", historial=[{"rol": "cliente", "texto": "350 con cochera"}])
         self.assertEqual(antes.revisar("Entendido, buscas con cochera y con transporte 😊"), [])
 
+    def test_los_requisitos_del_cliente(self):
+        e = Escenario("Busco con cochera y máximo piso 3")
+        self.assertNotIn("G2", codigos(e.revisar("Un asesor te busca opciones con tus requisitos 😊")))
+        self.assertIn("G2", codigos(e.revisar("Los requisitos son DNI y boletas.")))
+
     def test_marzo_del_ano_que_viene(self):
         e = Escenario("Para marzo. 2027")
         e.herramientas.escritura.ahora = "2026-12-28T15:00:00+00:00"
