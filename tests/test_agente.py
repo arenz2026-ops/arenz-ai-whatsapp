@@ -368,7 +368,7 @@ class EscrituraTest(unittest.TestCase):
 
     def test_normaliza_plazo_pago_credito_y_encaje(self):
         casos = (("plazo", "lo antes posible", "inmediato"), ("plazo", "en 3 meses", "1_3_meses"),
-                 ("plazo", "a fin de año", "6_12_meses"), ("plazo", "todavía no sé", "sin_definir"),
+                 ("plazo", "en 8 meses", "6_12_meses"), ("plazo", "todavía no sé", "sin_definir"),
                  ("forma_pago", "con crédito hipotecario", "credito_hipotecario"), ("forma_pago", "al contado", "contado"),
                  ("forma_pago", "parte ahorros y parte crédito", "mixto"),
                  ("estado_credito", "ya estoy precalificado", "aprobado"),

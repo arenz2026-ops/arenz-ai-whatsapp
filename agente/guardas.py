@@ -300,8 +300,12 @@ DE_HORARIO = re.compile(r"\bhor(?:a|ario)s?\b|\bvisita", re.IGNORECASE)
 # "No tenemos alquileres, solo departamentos en venta" es el texto aprobado, no una afirmación del inventario.
 SIN_ALQUILER = re.compile(r"\bno\b[^.!?]{0,40}\balquil|\bsolo\b[^.!?]{0,40}\bventa\b", re.IGNORECASE)
 # Repetirle al cliente lo que acaba de pedir ("Entendido, con cochera") no es dar un dato de la unidad.
-REPITE_EL_PEDIDO = re.compile(r"\banot|\bentendid|\bbuscas\b|\bbuscar|\bbusque|\bopciones\b|\bprefieres\b|"
-                              r"\bpagar[ií]as\b|\bcomprar[ií]as\b|\btomo nota\b", re.IGNORECASE)
+REPITE_EL_PEDIDO = re.compile(r"\banot|\bentendid|\bentiendo\b|\bbuscas\b|\bbuscar|\bbusque|\bb[uú]squeda\b|\bopciones\b|"
+                              r"\bprefieres\b|\bnecesitas\b|\bquieres\b|\brequisitos\b|\bpagar[ií]as\b|"
+                              r"\bcomprar[ií]as\b|\btomo nota\b", re.IGNORECASE)
+# Datos con cifra o nombre propio: si la ficha consultada en el turno los confirma, no hace falta que la IA los declare en
+# hechos_usados (la cifra la revisa G1). El 26/12, 9 de 28 primeros mensajes gastaron una segunda llamada por esto.
+DE_LA_FICHA = {"el área", "los dormitorios", "los baños", "el piso", "la dirección"}
 
 DE_LA_UNIDAD = re.compile(r"\btiene\b|\bcuenta con\b|\beste (?:departamento|depa)\b|\bes apto\b", re.IGNORECASE)
 
@@ -336,6 +340,8 @@ def g2_afirmaciones(revision):
                     and re.search(patron, del_cliente, re.IGNORECASE)):
                 continue
             if not usados:
+                if tema in DE_LA_FICHA and any(estados.get(r) == CONFIRMADO for r in respaldos):
+                    continue
                 if not sin_dato:
                     avisados.add(tema)
                     fallos.append(Fallo("G2", f"hablas de {tema} sin decir de qué dato sale: consúltalo con "
@@ -684,6 +690,41 @@ def g6_forma(revision):
     if PRESENTACION.search(mensaje) and any(t.get("rol") == "bot" for t in revision.historial or []):
         fallos.append(Fallo("G6", "no te vuelvas a presentar: ya conversaste con el cliente"))
     return fallos
+
+
+def _pregunta_de_mas(pregunta, revision):
+    """La pregunta insiste con algo que el cliente ya dijo o que ya se le preguntó, o vuelve a ofrecer la visita."""
+    antes = revision.memoria_antes or {}
+    lead = antes.get("lead") or {}
+    for campo, patron in OBJETIVOS_PREGUNTADOS:
+        if re.search(patron, pregunta, re.IGNORECASE) and (
+                lead.get(campo) or not memorias.se_puede_preguntar(antes or memorias.nueva(), campo)):
+            return True
+    foco = (revision.memoria or {}).get("unidad_en_foco")
+    return bool(re.search(r"\bvisita", pregunta, re.IGNORECASE) and not _con_hora_pendiente(revision, foco)
+                and foco in (antes.get("visitas") or []))
+
+
+def sin_preguntas_de_mas(revision):
+    """El mensaje sin las preguntas que G6 rechazaría (la ficha ya trae la suya, dos en un mensaje, una repetida), si lo
+    que queda se entiende solo: así no se gasta otra llamada al modelo ni se pierde la respuesta. Con cada pregunta se va
+    la frase que la introduce ("Para buscarte opciones, ¿en qué zona…?")."""
+    mensaje = (revision.mensaje or "").strip()
+    encontradas = list(re.finditer(r"¿[^?]*\?+", mensaje))
+    if not encontradas or len(encontradas) != _numero_de_preguntas(mensaje):
+        return mensaje
+    if (_acciones(revision.acciones, "cerrar") or _acciones(revision.acciones, "mostrar_opciones")
+            or (_acciones(revision.acciones, "enviar_ficha") and not visita_en_curso(revision))):
+        quedan = []
+    else:
+        quedan = [p for p in encontradas if not _pregunta_de_mas(p.group(), revision)][-1:]
+    if len(quedan) == len(encontradas):
+        return mensaje
+    for p in reversed([p for p in encontradas if p not in quedan]):
+        antes = re.sub(r"[\w\s,;:()/%'\"-]*$", "", mensaje[:p.start()])
+        mensaje = antes.rstrip() + " " + mensaje[p.end():].lstrip()
+    mensaje = mensaje.strip()
+    return mensaje if len(re.findall(r"\w", mensaje)) >= 15 else (revision.mensaje or "").strip()
 
 
 # =============================================================================== G8 identidad

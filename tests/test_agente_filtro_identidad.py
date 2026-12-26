@@ -5,7 +5,7 @@ from unittest import mock
 
 import requests
 
-from agente import bucle, campana, instrucciones, memoria, modelos, sombra
+from agente import bucle, campana, guardas, instrucciones, memoria, modelos, sombra
 from test_agente import REF, HTTPFalso, Inventario, anthropic_final
 from test_agente_guardas import Escenario, ModeloFalso, codigos, responder
 
@@ -85,6 +85,41 @@ class EnsayoDeDiciembreTest(unittest.TestCase):
         e.llamar("guardar_dato_del_lead", campo="plazo", valor="marzo", cita="Para marzo")
         e.llamar("guardar_dato_del_lead", campo="plazo", valor="2027", cita="2027")
         self.assertEqual(e.memoria["lead"]["plazo"]["valor"], "marzo 2027")
+
+    def test_este_ano_en_diciembre_es_ya(self):
+        for hoy, esperado in (("2026-12-26T12:00:00+00:00", "inmediato"), ("2026-10-01T15:00:00+00:00", "1_3_meses"),
+                              ("2026-02-01T15:00:00+00:00", "6_12_meses")):
+            e = Escenario("Si se puede para este año")
+            e.herramientas.escritura.ahora = hoy
+            e.llamar("guardar_dato_del_lead", campo="plazo", valor="6_12_meses", cita="para este año")
+            self.assertEqual(e.memoria["lead"]["plazo"]["valor"], esperado)
+
+    def _sin_preguntas(self, e, mensaje):
+        revision = guardas.Revision(mensaje=mensaje, hechos_usados=[], registro=e.herramientas.registro,
+                                    acciones=e.herramientas.acciones, memoria_antes=e.antes, memoria=e.memoria,
+                                    mensajes_cliente=e.mensajes_cliente)
+        return guardas.sin_preguntas_de_mas(revision)
+
+    def test_se_quita_la_pregunta_que_sobra(self):
+        e = Escenario("Quiero con cochera")
+        e.antes.update(preguntado={"se_adapta": [0, 3]}, turnos=6)
+        self.assertEqual(self._sin_preguntas(e, "Entiendo, no tiene cochera 😊 Para buscarte opciones, ¿en qué zona "
+                                                "te gustaría vivir?"), "Entiendo, no tiene cochera 😊")
+        self.assertEqual(self._sin_preguntas(e, "Entiendo. ¿Qué zona prefieres? ¿Para cuándo lo necesitas?"),
+                         "Entiendo. ¿Para cuándo lo necesitas?")
+        # Si no queda nada que decir, la IA lo escribe de nuevo.
+        self.assertEqual(self._sin_preguntas(e, "¿En qué zona buscas?"), "¿En qué zona buscas?")
+
+    def test_la_ficha_ya_trae_su_pregunta(self):
+        e = Escenario("Info")
+        e.herramientas.acciones.append({"tipo": "enviar_ficha", "referencia": REF})
+        self.assertEqual(self._sin_preguntas(e, "¡Hola! Te comparto la ficha del departamento. ¿Buscas en esta zona?"),
+                         "¡Hola! Te comparto la ficha del departamento.")
+
+    def test_los_dormitorios_de_la_ficha_no_piden_otra_vuelta(self):
+        e = Escenario("Hola, vengo del anuncio del depa de 3 dormitorios")
+        e.llamar("ficha_unidad", referencia=REF)
+        self.assertNotIn("G2", codigos(e.revisar("Te ayudo con el departamento de 3 dormitorios.")))
 
     def test_la_zona_no_se_pregunta_tres_veces(self):
         e = Escenario("ok")

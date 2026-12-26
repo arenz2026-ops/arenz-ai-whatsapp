@@ -201,6 +201,11 @@ class Escritura:
     def _plazo_con_ano(self, valor, cita, normalizado):
         """"Marzo de 2027" dicho en diciembre de 2026 no es "en más de un año": si el año es este o el siguiente, queda lo
         que dijo el cliente. Un año suelto completa el mes que ya había dado."""
+        if re.search(r"\beste a[nñ]o\b|\bfin(?:ales)? de a[nñ]o\b", cita or "", re.IGNORECASE):
+            # Lo que falta del año, no "6 a 12 meses": en diciembre, "este año" es ya.
+            faltan = 12 - agendas.en_lima(self.ahora).month
+            return valor, ("inmediato" if not faltan else "1_3_meses" if faltan <= 3 else
+                           "3_6_meses" if faltan <= 6 else "6_12_meses")
         ano = re.search(r"\b(20\d{2})\b", f"{valor} {cita}")
         if not ano or int(ano.group(1)) > agendas.en_lima(self.ahora).year + 1:
             return valor, normalizado

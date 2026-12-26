@@ -328,6 +328,7 @@ def _intento(turno, adaptador, inventario, estado, texto, base, historial, mensa
                 registro=herramientas.registro, acciones=herramientas.acciones, memoria_antes=base, memoria=memoria,
                 historial=historial, mensajes_cliente=mensajes_cliente,
                 internos=_internos(inventario, herramientas.registro, internos_cache))
+            revision.mensaje = argumentos["mensaje"] = guardas.sin_preguntas_de_mas(revision)
             fallos = guardas.revisar(revision)
         if not fallos:
             return _resultado(turno, inventario, estado, texto, memoria, herramientas, argumentos, fichas)
