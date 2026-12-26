@@ -59,7 +59,7 @@ SIN_MODELO, SIN_TEXTO, ERROR_MODELO, TIEMPO = "sin_modelo", "sin_texto", "error_
 HERRAMIENTA, SALIDA_INVALIDA, RONDAS, GUARDAS = "herramienta", "salida_invalida", "rondas", "guardas"
 
 # "No me escriban": un pedido de no ser contactado lo cierra el código, sin modelo, con el texto aprobado de la v1
-# (app.customer_pause_reply) y la etapa do_not_contact (cerrar_conversacion con no_le_interesa). Solo formas que piden
+# (app.customer_pause_reply) y la etapa do_not_contact (motivo no_contactar). Solo formas que piden
 # no recibir mensajes: "el asesor no me escribió" o "no escribí bien" no lo son. Si a la vez pide otro medio
 # ("no me escriban, llámenme"), decide el modelo: puede ser un pedido de llamada.
 NO_CONTACTAR = re.compile(
@@ -433,6 +433,7 @@ def _no_contactar(turno, inventario, estado, texto, base, fichas):
     turno.registro = herramientas.registro
     if herramientas.ejecutar("cerrar_conversacion", {"motivo": "no_le_interesa"}).get("ok") is False:
         return _a_la_v1(turno, HERRAMIENTA, "cierre")
+    memoria["cerrada"] = "no_contactar"   # campana.CIERRE_SIN_CONTACTO: este motivo solo lo pone el código, no la IA
     resultado = _resultado(turno, inventario, estado, texto, memoria, herramientas,
                            {"mensaje": RESPUESTA_NO_CONTACTAR, "hechos_usados": []}, fichas)
     _registrar(resultado)
