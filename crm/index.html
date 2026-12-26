@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="crm-version" content="2026-12-22a">
+<meta name="crm-version" content="2026-12-26a">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#0B1F3A">
@@ -558,6 +558,7 @@ table.mini select{padding:4px 6px;font-size:12px}
     </div>
     <div class="toolbar" id="ownRates" style="padding-top:0"></div>
     <div class="board" id="ownBoard"></div>
+    <div class="board-bar hidden" id="ownBar" aria-hidden="true"><div></div></div>
   </div>
 
   <div id="view-tasks" class="hidden">
@@ -1061,8 +1062,10 @@ function renderBoard(){
   syncBoardBar();
 }
 // La barra de abajo y el tablero se mueven juntos. Solo aparece si las columnas no caben en la pantalla.
-function syncBoardBar(){
-  const b = $("board"), bar = $("boardBar"); if (!b || !bar) return;
+const BOARD_BARS = [["board","boardBar"],["ownBoard","ownBar"]];      // compradores y propietarios
+function syncBoardBar(){ BOARD_BARS.forEach(([b, bar]) => syncBar($(b), $(bar))); }
+function syncBar(b, bar){
+  if (!b || !bar) return;
   const show = window.innerWidth >= 821 && b.scrollWidth > b.clientWidth + 2;
   bar.classList.toggle("hidden", !show); b.classList.toggle("has-bar", show);
   if (!show) return;
@@ -1070,12 +1073,12 @@ function syncBoardBar(){
   bar.firstElementChild.style.width = (b.scrollWidth - 40) + "px";
   bar.scrollLeft = b.scrollLeft;
 }
-(() => {
+BOARD_BARS.forEach(([b, bar]) => {
   let lock = false;
   const pair = (from, to) => from.addEventListener("scroll", () => { if (lock) return; lock = true; to.scrollLeft = from.scrollLeft; requestAnimationFrame(() => lock = false); }, { passive: true });
-  pair($("board"), $("boardBar")); pair($("boardBar"), $("board"));
-  window.addEventListener("resize", syncBoardBar);
-})();
+  pair($(b), $(bar)); pair($(bar), $(b));
+});
+window.addEventListener("resize", syncBoardBar);
 /* Tarjeta con orden fijo, igual en todas:
    1) nombre · 2) lo que busca · 3) próxima acción ·
    4) estado: atención, «Respondió», filtro de los 5 ·
@@ -2899,6 +2902,7 @@ function renderOwners(){
     col.ondragleave = e => { if (!col.contains(e.relatedTarget)) col.classList.remove("drop-ok"); };
     col.ondrop = e => { e.preventDefault(); const id = S.dragOwn; S.dragOwn = null; if (id) moveOwner(id, col.dataset.stage); };
   });
+  syncBoardBar();
 }
 async function saveOwner(id, upd, msg){
   const { data, error } = await sb.from("crm_owners").update(upd).eq("id", id).select("id");
