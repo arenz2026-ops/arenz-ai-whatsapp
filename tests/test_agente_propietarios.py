@@ -149,6 +149,102 @@ class ConversacionTest(Base):
         self.assertEqual((r["guardado"], sorted(r["no_guardado"])), (["dormitorios"], ["moneda", "precio"]))
 
 
+class DificilesTest(Base):
+    """Lo que falló con los dueños difíciles de eval/simulador_propietarios.py."""
+    PREVIA = "2026-12-23T17:00:00-05:00"
+
+    def con_visita(self, *rondas, **extra):
+        c = self.charla(*rondas, ficha={**FICHA, "address": "Calle Inventada 120"}, **extra)
+        c.almacen.tareas.append({"id": "t0", "title": "Visita de prueba con X (cliente)", "due_at": self.PREVIA})
+        c.almacen.dueno_.update(stage_code="visita_agendada", permission="si", agent_state={"visita": {"inicio": self.PREVIA, "tarea": "t0"}, "turnos": 3})
+        c.almacen.guardar_mensaje("o1", "agente", "Listo", "x")
+        return c
+
+    def test_no_vende_se_despide_avisa_y_se_pausa(self):
+        for tema, titulo in (("es_corredor", "Hablar con"), ("solo_alquila", "Hablar con"), ("ya_vendio", "Revisar la ficha de"), ("numero_equivocado", "Revisar la ficha de")):
+            derivar = ("derivar_a_asesor", {"tema": tema, "detalle": "Lo dijo"})
+            c = self.charla([derivar, di(HOLA + "Gracias. ¿Me llama?")], [di(HOLA + "Gracias por avisar. Que le vaya muy bien.")])
+            self.assertIn("Que le vaya", c.decir("mensaje"))
+            self.assertTrue(c.almacen.tareas[0]["title"].startswith(titulo))
+            self.assertEqual((c.almacen.dueno_["stage_code"], c.almacen.dueno_["agent_paused"]), ("permiso_pedido", True))
+
+    def test_si_vuelve_despues_de_mas_adelante_el_agente_contesta(self):
+        c = self.charla([("mas_adelante", {"fecha": "2027-03-01", "cita": "escríbame en marzo"})], [di(HOLA + "Le escribimos en marzo. Gracias.")],
+                        [("agendar_visita", {"fecha": "2026-12-26", "hora": "09:00"})], [di("Queda el sábado 26/12 a las 9:00 a. m., hora preliminar.", "si")],
+                        ficha={**FICHA, "address": "Calle Inventada 120"})
+        c.decir("ahora no, escríbame en marzo")
+        self.assertIsNone(c.decir("ok, gracias 👍"))
+        self.assertIn("9:00", c.decir("+3 días: mejor vengan el sábado a las 9"))
+        self.assertIn("PASARON 3 DÍAS", self.modelo.vistos[2]["texto"])
+        self.assertEqual(c.almacen.dueno_["stage_code"], "visita_agendada")
+        self.assertEqual([(t["id"], t["due_at"][:16]) for t in c.almacen.tareas], [("t1", "2026-12-26T09:00")])      # la de «Retomar» pasa a ser la visita
+
+    def test_cancelar_libera_la_hora(self):
+        c = self.con_visita([di("Listo, cancelada.")], [("derivar_a_asesor", {"tema": "cancelar_visita", "detalle": "Ya no puede"}), di("No hay problema, cancelo la visita. Gracias por avisar.")])
+        c.decir("cancélela por favor")
+        [tarea] = c.almacen.tareas
+        self.assertEqual((tarea["id"], tarea["title"]), ("t0", "Hablar con propietario de Chorrillos: canceló la visita (cliente)"))
+        self.assertEqual((c.almacen.dueno_["stage_code"], c.almacen.dueno_["agent_state"].get("visita")), ("conversacion", None))
+        self.assertIn("canceló la visita del miércoles 23/12 a las 5:00 p. m.", c.almacen.notas[0])
+
+    def test_un_no_con_visita_tambien_libera_la_hora(self):
+        c = self.con_visita()
+        self.assertEqual(c.decir("No me contacten más"), p.RESPUESTA_NO_CONTACTAR)
+        self.assertEqual([t["title"] for t in c.almacen.tareas], ["Revisar la ficha de propietario de Chorrillos: la visita ya no va (cliente)"])
+
+    def test_mover_media_hora_no_choca_con_su_propia_visita(self):
+        c = self.con_visita([("agendar_visita", {"fecha": "2026-12-23", "hora": "16:30"})], [di("La paso al miércoles 23/12 a las 4:30 p. m., hora preliminar.")], agenda=False)
+        c.atencion.agenda = Agenda(c.almacen, libre=True)
+        c.decir("¿puede ser media hora antes?")
+        self.assertEqual([t["due_at"] for t in c.almacen.tareas], ["2026-12-23T16:30:00-05:00"])
+
+    def test_la_agenda_da_todas_las_horas_libres(self):
+        t = p.Turno(Almacen(FICHA).dueno_, [], Agenda(libre=True), ahora=AHORA)
+        horas = [h["hora"] for h in t.ejecutar("consultar_agenda", {"fecha": "2026-12-27", "franja": "cualquiera"})["horas_libres"]]
+        self.assertEqual((horas[0], horas[-1], len(horas)), ("09:00", "17:00", 9))
+        self.assertIn("5:00 p. m.: esa hora no se puede", self.turno_con(t).ejecutar("agendar_visita", {"fecha": "2026-12-27", "hora": "17:30"})["error"])
+        self.assertEqual(p.revisar(t, "A las 5:30 p. m. ya no se puede. ¿Le queda a las 5:00 p. m.?", False), [])
+
+    def test_se_puede_decir_que_una_hora_no_esta_libre_solo_si_se_miro_la_agenda(self):
+        t = p.Turno(Almacen(FICHA).dueno_, [{"author": "propietario", "body": "¿media hora después?"}], Agenda(libre=True), ahora=AHORA)
+        mensaje = "Mañana a las 5:30 p. m. no tengo hora libre, pero sí a las 4:00 p. m. ¿Le queda bien?"
+        self.assertTrue(p.revisar(t, mensaje, False))
+        t.ejecutar("consultar_agenda", {"fecha": "2026-12-23", "franja": "tarde"})
+        self.assertEqual(p.revisar(t, mensaje, False), [])
+        self.assertTrue(p.revisar(t, "¿No le queda a las 7:30 p. m.?", False))
+
+    def test_una_y_media_libre_se_reserva(self):
+        t = self.turno_con(p.Turno(Almacen(FICHA).dueno_, [], Agenda(libre=True), ahora=AHORA))
+        self.assertTrue(t.ejecutar("agendar_visita", {"fecha": "2026-12-26", "hora": "16:30"})["ok"])
+
+    @staticmethod
+    def turno_con(turno):
+        turno.datos["district"] = "Chorrillos"
+        return turno
+
+    def test_un_no_a_medias_lo_decide_el_modelo(self):
+        for texto, conversaban in (("No me escriba por aquí, mejor llámeme", False), ("no me escriba hoy, estoy de viaje", False), ("no, gracias", True)):
+            self.assertFalse(p.es_un_no_definitivo(texto, conversaban), texto)
+        for texto in ("no gracias", "No me escriban más", "no me contacten, no trabajo con inmobiliarias"):
+            self.assertTrue(p.es_un_no_definitivo(texto, False), texto)
+
+    def test_la_visita_que_ya_paso_no_se_confirma(self):
+        c = self.con_visita([("derivar_a_asesor", {"tema": "otro", "detalle": "Pregunta por el informe"}), di("Le paso su consulta al asesor para que la vea con usted.")])
+        c.decir("+2 días: hola, ¿y el informe?")
+        self.assertIn("ESA HORA YA PASÓ", self.modelo.vistos[0]["texto"])
+
+    def test_si_escribe_cuando_el_agente_no_contesta_queda_una_tarea_al_dia(self):
+        c = self.charla()
+        c.decir("no trabajo con inmobiliarias")
+        for texto in ("ok gracias", "lo pensé mejor, llámenme", "¿aló?"):
+            self.assertIsNone(c.decir(texto))
+        self.assertEqual([t["title"] for t in c.almacen.tareas], ["Leer lo que escribió propietario de Chorrillos (cliente)"])
+
+    def test_pregunta_si_es_persona_en_una_rafaga(self):
+        c = self.charla([di(HOLA + "¿Dónde queda?")], [di("Soy un asistente de inteligencia artificial de CREENZIA Inversiones. ¿Dónde queda?")])
+        self.assertIn("inteligencia artificial", c.decir("¿es usted real?", "¿aló?"))
+
+
 class GuardasTest(Base):
     def turno(self, ultimo="hola", compradores=0, **estado):
         dueno = {**Almacen(FICHA).dueno_, "agent_state": estado}
@@ -158,7 +254,7 @@ class GuardasTest(Base):
         casos = [("Su departamento vale S/ 300,000.", "hola"), ("Está entre 280 mil y 320 mil soles.", "hola"), ("Cobramos el 5% al cierre.", "hola"),
                  ("Trabajamos sin comisión.", "hola"), ("Soy Carla, la asesora.", "hola"), ("No soy un robot.", "hola"), ("Claro, dígame.", "¿eres un bot?"),
                  ("Tengo clientes que buscan en su zona.", "hola"), ("Le garantizo la venta.", "hola"), ("No se preocupe, le garantizo la venta.", "hola"), ("Le compramos el departamento.", "hola"),
-                 ("¿Le queda mañana a las 3:00 p. m.?", "hola"), ("Su visita quedó agendada.", "hola"), ("Escríbame al 979 111 222.", "hola"),
+                 ("¿Le queda mañana a las 3:00 p. m.?", "hola"), ("Su visita quedó agendada.", "hola"), ("Páseme su DNI, por favor.", "hola"), ("Escríbame al 979 111 222.", "hola"),
                  ("¿Dónde queda? ¿Cuánto pide?", "hola"), ("Hola [nombre].", "hola"), ("El asesor le escribirá hoy.", "hola")]
         for mensaje, ultimo in casos:
             self.assertTrue(p.revisar(self.turno(ultimo), mensaje, False), mensaje)
@@ -167,6 +263,7 @@ class GuardasTest(Base):
         casos = [("¿En qué calle o condominio queda?", "hola"), ("Entiendo que pide S/ 350,000. ¿Tiene cochera?", "pido 350 mil"),
                  ("Soy un asistente de inteligencia artificial de CREENZIA Inversiones; la visita la hace un asesor, que sí es una persona.", "¿eres un bot?"),
                  ("Un número sin verlo sería inventado. La visita dura 30 minutos y no firma nada.", "¿cuánto vale?"),
+                 ("No tiene que entregar su DNI ni pagar nada.", "¿les doy mi DNI?"),
                  ("No puedo asegurarle una venta ni un plazo.", "garantízame la venta"),
                  ("A las 4:00 p. m. no hay hora libre. ¿Qué otra hora le queda?", "en la tarde, tipo 4"),
                  ("A las 4:00 p. m. ya está ocupado. ¿Qué otra hora le queda?", "puede ser a las 4")]
