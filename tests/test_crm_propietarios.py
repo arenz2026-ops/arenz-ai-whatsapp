@@ -36,6 +36,11 @@ class EstaticoTest(unittest.TestCase):
         self.assertIn('x.owner_id ? "own:" + x.owner_id', CRM)
         self.assertIn('if (String(id).startsWith("own:")) return openOwner(', CRM)
 
+    def test_la_barra_horizontal_se_ve_al_entrar(self):
+        self.assertRegex(CRM, r'id="ownBoard"></div>\s*<div class="board-bar hidden" id="ownBar"')
+        self.assertIn('["ownBoard","ownBar"]', CRM)
+        self.assertIn("syncBoardBar();", re.search(r"function renderOwners\(\)\{(.*?)\n\}", CRM, re.S).group(1))
+
     def test_los_mensajes_no_llevan_la_palabra_vetada(self):
         bloque = re.search(r"const OWN_MSG = \{(.*?)\n\};", CRM, re.S).group(1)
         self.assertNotRegex(bloque, r"(?i)precalific")
