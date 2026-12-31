@@ -7,7 +7,7 @@ import requests
 
 from agente import bucle, campana, guardas, instrucciones, memoria, modelos, sombra
 from test_agente import REF, HTTPFalso, Inventario, anthropic_final
-from test_agente_guardas import Escenario, ModeloFalso, codigos, responder
+from test_agente_guardas import Escenario, ModeloFalso, codigos, llamada, responder
 
 
 def canonico(nombre):
@@ -79,6 +79,20 @@ class EnsayoDeDiciembreTest(unittest.TestCase):
         antes = Escenario("Que haya bus a la universidad", historial=[{"rol": "cliente", "texto": "350 con cochera"}])
         self.assertEqual(antes.revisar("Entendido, buscas con cochera y con transporte 😊"), [])
 
+    def test_repetir_que_no_tiene_cochera(self):
+        e = Escenario("Quiero con cochera")
+        ficha = next(r for r in e.herramientas.registro if r["nombre"] == "ficha_unidad")["resultado"]
+        ficha["estacionamiento"] = {"valor": "no tiene estacionamiento incluido", "estado": "confirmado", "fuente": "x"}
+        self.assertNotIn("G2", codigos(e.revisar("Tienes razón, este departamento no tiene cochera.")))
+        self.assertIn("G2", codigos(e.revisar("Este departamento tiene cochera.")))
+        ficha["estacionamiento"] = {"valor": "1 estacionamiento", "estado": "confirmado", "fuente": "x"}
+        self.assertIn("G2", codigos(e.revisar("Este departamento no tiene cochera.")))
+
+    def test_los_requisitos_del_cliente(self):
+        e = Escenario("Busco con cochera y máximo piso 3")
+        self.assertNotIn("G2", codigos(e.revisar("Un asesor te busca opciones con tus requisitos 😊")))
+        self.assertIn("G2", codigos(e.revisar("Los requisitos son DNI y boletas.")))
+
     def test_marzo_del_ano_que_viene(self):
         e = Escenario("Para marzo. 2027")
         e.herramientas.escritura.ahora = "2026-12-28T15:00:00+00:00"
@@ -107,6 +121,8 @@ class EnsayoDeDiciembreTest(unittest.TestCase):
                                                 "te gustaría vivir?"), "Entiendo, no tiene cochera 😊")
         self.assertEqual(self._sin_preguntas(e, "Entiendo. ¿Qué zona prefieres? ¿Para cuándo lo necesitas?"),
                          "Entiendo. ¿Para cuándo lo necesitas?")
+        self.assertEqual(self._sin_preguntas(e, "Este departamento no la incluye. ¿Qué zona prefieres? Puede ser cerca "
+                                                "o lejos 🚗"), "Este departamento no la incluye.")
         # Si no queda nada que decir, la IA lo escribe de nuevo.
         self.assertEqual(self._sin_preguntas(e, "¿En qué zona buscas?"), "¿En qué zona buscas?")
 
@@ -125,6 +141,18 @@ class EnsayoDeDiciembreTest(unittest.TestCase):
         e = Escenario("ok")
         e.antes.update(preguntado={"se_adapta": [0, 3]}, turnos=6)
         self.assertIn("G6", codigos(e.revisar("¿La zona te queda bien?")))
+
+
+class LecturasTest(unittest.TestCase):
+    def test_cada_dato_se_lee_una_vez_por_turno(self):
+        inventario = Inventario()
+        modelo = ModeloFalso([llamada("enviar_ficha", referencia=REF), responder("Te comparto la ficha 😊")])
+        resultado = bucle.atender(modelo, inventario, {"campaign": {"ref": REF, "step": "name"}}, "Info")
+        self.assertEqual(resultado.origen, "agente")
+        self.assertIn("S/ 285,000", resultado.ficha)
+        self.assertEqual(inventario.lecturas, 1)
+        bucle.atender(ModeloFalso([responder("¡Hola! Te ayudo 😊")]), inventario, {"campaign": {"ref": REF}}, "hola")
+        self.assertEqual(inventario.lecturas, 2, "nada queda guardado para el turno siguiente")
 
 
 class IdentidadTest(unittest.TestCase):

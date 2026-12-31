@@ -117,7 +117,7 @@ class G2AfirmacionesTest(unittest.TestCase):
 
     def test_un_dato_de_la_unidad_sin_hechos_usados(self):
         e = Escenario("¿Tiene cochera?")
-        self.assertIn("G2", codigos(e.revisar("Este departamento no tiene estacionamiento 🚗")))
+        self.assertIn("G2", codigos(e.revisar("Hay estacionamiento cerca, en alquiler 🚗")))
         self.assertEqual(e.revisar("Este departamento no tiene estacionamiento 🚗", ["estacionamiento"]), [])
 
     def test_un_dato_sin_dato_no_se_afirma(self):

@@ -59,7 +59,7 @@ SIN_MODELO, SIN_TEXTO, ERROR_MODELO, TIEMPO = "sin_modelo", "sin_texto", "error_
 HERRAMIENTA, SALIDA_INVALIDA, RONDAS, GUARDAS = "herramienta", "salida_invalida", "rondas", "guardas"
 
 # "No me escriban": un pedido de no ser contactado lo cierra el código, sin modelo, con el texto aprobado de la v1
-# (app.customer_pause_reply) y la etapa do_not_contact (cerrar_conversacion con no_le_interesa). Solo formas que piden
+# (app.customer_pause_reply) y la etapa do_not_contact (motivo no_contactar). Solo formas que piden
 # no recibir mensajes: "el asesor no me escribió" o "no escribí bien" no lo son. Si a la vez pide otro medio
 # ("no me escriban, llámenme"), decide el modelo: puede ser un pedido de llamada.
 NO_CONTACTAR = re.compile(
@@ -124,6 +124,36 @@ class _Turno:
 
     def segundos(self):
         return round(self.reloj() - self.inicio, 3)
+
+
+class LecturasDelTurno:
+    """El inventario durante un turno: cada dato se pide una sola vez a Supabase y se reutiliza en la precarga, las
+    guardas y la ficha. Cada lectura es una consulta por red: el 26/12, un turno con ficha hacía unas 16 y tardaba 5 s
+    más que uno sin ella con la misma respuesta del modelo. No guarda nada entre turnos."""
+    REPETIDAS = {"unit_item", "card_row", "ad_facts", "active_campaign_references"}
+
+    def __init__(self, inventario):
+        self._inventario = inventario
+        self._leido = {}
+
+    def __getattr__(self, nombre):
+        funcion = getattr(self._inventario, nombre)
+        if nombre not in self.REPETIDAS:
+            return funcion
+
+        def leer(*argumentos):
+            clave = (nombre, *argumentos)
+            if clave not in self._leido:
+                self._leido[clave] = funcion(*argumentos)
+            return copy.deepcopy(self._leido[clave])
+        return leer
+
+    def photos_for_reference(self, referencia, limit=5):
+        """Las fotos aprobadas ya vienen con la unidad (unit_item), en su orden: no hace falta pedirlas otra vez."""
+        medios = ((self.unit_item(referencia) or {}).get("public") or {}).get("media")
+        if medios is None:
+            return self._inventario.photos_for_reference(referencia, limit=limit)
+        return [m["media_url"] for m in medios if m.get("media_type") == "photo"][:limit]
 
 
 def _conversacion(historial):
@@ -361,6 +391,8 @@ def atender(modelo, inventario, estado, texto, filas=None, lead_crm=None, referi
     distrito_valido: app.canonical_district, para guardar la zona donde busca el cliente con el nombre del distrito.
     """
     turno = _Turno(reloj, limite)
+    inventario = LecturasDelTurno(inventario)
+    fichas = Fichas(inventario, fichas.almacen if fichas else None)
     texto = (texto or "").strip()
     if not texto:
         return _a_la_v1(turno, SIN_TEXTO)
@@ -369,7 +401,7 @@ def atender(modelo, inventario, estado, texto, filas=None, lead_crm=None, referi
         return _a_la_v1(turno, SIN_MODELO)
     base = memorias.cargar(estado, lead_crm)
     if NO_CONTACTAR.search(texto) and not OTRO_MEDIO.search(texto):
-        return _no_contactar(turno, inventario, estado, texto, base, fichas or Fichas(inventario))
+        return _no_contactar(turno, inventario, estado, texto, base, fichas)
     if foco and not base.get("unidad_en_foco"):
         base["unidad_en_foco"] = foco
     historial = memorias.historial(filas, ahora=ahora)
@@ -378,7 +410,6 @@ def atender(modelo, inventario, estado, texto, filas=None, lead_crm=None, referi
     # Un aviso de adjunto no es algo que el cliente escribió: no sirve de cita.
     mensajes_cliente = [texto] + [t["texto"] for t in reversed(historial)
                                   if t["rol"] == "cliente" and not t.get("aviso")]
-    fichas = fichas or Fichas(inventario)
     respaldo = None
     for adaptador in modelos:
         try:
@@ -402,6 +433,7 @@ def _no_contactar(turno, inventario, estado, texto, base, fichas):
     turno.registro = herramientas.registro
     if herramientas.ejecutar("cerrar_conversacion", {"motivo": "no_le_interesa"}).get("ok") is False:
         return _a_la_v1(turno, HERRAMIENTA, "cierre")
+    memoria["cerrada"] = "no_contactar"   # campana.CIERRE_SIN_CONTACTO: este motivo solo lo pone el código, no la IA
     resultado = _resultado(turno, inventario, estado, texto, memoria, herramientas,
                            {"mensaje": RESPUESTA_NO_CONTACTAR, "hechos_usados": []}, fichas)
     _registrar(resultado)

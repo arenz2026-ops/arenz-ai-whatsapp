@@ -383,7 +383,7 @@ class EnrutamientoTest(unittest.TestCase):
                 self.assertEqual(modelo.recibido, [])
                 self.assertEqual((cliente, asesor), ([bucle.RESPUESTA_NO_CONTACTAR], []))
                 self.assertEqual(c.supabase.session["stage"], "do_not_contact")
-                self.assertEqual(c.estado["agente"]["cerrada"], "no_le_interesa")
+                self.assertEqual(c.estado["agente"]["cerrada"], "no_contactar")
                 self.assertNotIn("campaign", c.estado, "sin seguimiento")
                 self.assertEqual(c.ultimo["p_inbound"]["extraction"]["agente"]["origen"], "agente")
 

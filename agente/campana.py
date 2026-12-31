@@ -54,7 +54,9 @@ LLAMADA_NEGADA = re.compile(r"\bno\s+(?:me\s+)?(?:ll[aá]m|quiero\s+(?:que\s+me\
 DERIVACIONES = {"llamada": "Pidió una llamada", "asesor": "Pidió un asesor", "dato_pendiente": "Dato por confirmar",
                 "negociacion": "Negociación", "legal": "Consulta legal",
                 "sin_resultados": "Sin opciones con sus criterios"}
-CIERRE_SIN_CONTACTO = "no_le_interesa"
+# Solo quien pide que no le escriban queda como do_not_contact (bucle._no_contactar). "No me interesa este departamento"
+# no: puede entrar otro que le calce, y el asesor lo vuelve a llamar.
+CIERRE_SIN_CONTACTO = "no_contactar"
 PREGUNTA_FINAL = re.compile(r"(¿[^¿?]*\?)[\s\U0001F300-\U0001FAFF☀-➿]*$")
 # La pregunta de cierre de la ficha (agente/ficha.py): va antes de la línea "Ref." y del aviso general.
 PREGUNTA_DE_LA_FICHA = re.compile(r"\n\n(¿[^¿?\n]*\?)(?=\n\nRef\.|\s*$)")
@@ -243,7 +245,7 @@ def etapa(memoria, solicitud, etapa_anterior=None):
     """La etapa de conversation_sessions después del turno del agente.
 
     handoff si se registró una visita o una derivación (o ya había una en curso); tras un cierre, la etapa de cierre de
-    la v1 (do_not_contact si no le interesa; awaiting_customer en otro caso), que no recibe seguimientos automáticos,
+    la v1 (do_not_contact si pidió que no le escriban; awaiting_customer en otro caso), que no recibe seguimientos automáticos,
     aunque el cliente vuelva a escribir y el agente le responda; property_detail con una unidad en foco; si no,
     qualification."""
     memoria = memoria or {}

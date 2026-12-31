@@ -463,7 +463,7 @@ class DerivacionTest(unittest.TestCase):
                   responder("Entiendo. Gracias por escribirnos 😊")]]
         c, cliente, asesor = self.un_turno(pasos, "No me interesa, gracias")
         self.assertEqual(cliente, ["Entiendo. Gracias por escribirnos 😊"])
-        self.assertEqual(c.supabase.session["stage"], "do_not_contact")
+        self.assertEqual(c.supabase.session["stage"], "awaiting_customer")
         self.assertNotIn("campaign", c.estado, "guion terminado: sin seguimiento de campaña")
         self.assertEqual(c.estado["agente"]["cerrada"], "no_le_interesa")
         self.assertEqual(asesor, [])
@@ -644,7 +644,8 @@ class DerivacionUnitariaTest(unittest.TestCase):
         self.assertEqual(campana.etapa({**m, "unidad_en_foco": REF}, None), "property_detail")
         self.assertEqual(campana.etapa({**m, "unidad_en_foco": REF}, None, "handoff"), "handoff")
         self.assertEqual(campana.etapa({**m, "cerrada": "lo_pensara"}, None, "handoff"), "awaiting_customer")
-        self.assertEqual(campana.etapa({**m, "cerrada": "no_le_interesa"}, None), "do_not_contact")
+        self.assertEqual(campana.etapa({**m, "cerrada": "no_contactar"}, None), "do_not_contact")
+        self.assertEqual(campana.etapa({**m, "cerrada": "no_le_interesa"}, None), "awaiting_customer")
         self.assertEqual(campana.etapa({**m, "cerrada": "no_le_interesa"}, {"request_type": "visit"}), "handoff")
 
     def test_la_traza_no_lleva_lo_que_escribio_el_cliente(self):
