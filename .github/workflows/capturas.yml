@@ -1,6 +1,6 @@
 name: Capturas
-on: { push: { branches: [claude/capturas-chat] } }
-permissions: { contents: read }
+on: { push: { branches: [claude/capturas-chat], paths-ignore: ['capturas/**'] } }
+permissions: { contents: write }
 jobs:
   capturas:
     runs-on: ubuntu-latest
@@ -8,6 +8,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m pip install --quiet requests && npm install --no-save playwright-core@1.63.0 && TZ=America/Lima node capturas.js
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: capturas, path: "*.png" }
+      - run: |
+          mkdir -p capturas && mv *.png capturas/
+          git config user.name capturas && git config user.email capturas@users.noreply.github.com
+          git add capturas && git commit -qm "Capturas con datos inventados" && git push -q
