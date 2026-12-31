@@ -1,0 +1,13 @@
+name: Capturas
+on: { push: { branches: [claude/capturas-chat] } }
+permissions: { contents: read }
+jobs:
+  capturas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install --quiet requests && npm install --no-save playwright-core@1.63.0 && TZ=America/Lima node capturas.js
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: capturas, path: "*.png" }
