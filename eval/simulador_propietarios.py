@@ -44,8 +44,17 @@ class Almacen:
                               "created_at": self.reloj.isoformat()})
         return True
 
-    def entrega(self, clave, estado):
+    def entrega(self, clave, estado, wa_id=None):
         next(m for m in self.mensajes if m["message_key"] == clave)["delivery_state"] = estado
+
+    def reservar(self, owner_id, texto, clave, usuario, tipo=None):
+        if not self.guardar_mensaje(owner_id, "persona", texto, clave):
+            return False
+        self.mensajes[-1].update(delivery_state="enviando", sent_by=usuario, kind=tipo)
+        return True
+
+    def resultado(self, clave, estado, wa_id, error):
+        next(m for m in self.mensajes if m["message_key"] == clave).update(delivery_state=estado, wa_id=wa_id, error_code=error)
 
     def actualizar(self, _, campos):
         self.dueno_.update(copy.deepcopy(campos))

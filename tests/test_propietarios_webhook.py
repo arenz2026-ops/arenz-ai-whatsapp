@@ -77,7 +77,15 @@ class DosNumerosTest(unittest.TestCase):
             for quien in (CLIENTE, DUENO):
                 self.assertEqual(self.llega("979", quien), 200)
             self.assertEqual(self.llega("123", DUENO), 200)
-        self.assertEqual((self.compradores, self.lanzados, self.almacen.mensajes), ([DUENO], [], []))
+        # Lo del dueño registrado queda para el chat del CRM; nadie le contesta solo, y del cliente no queda rastro.
+        self.assertEqual((self.compradores, self.lanzados, [m["body"] for m in self.almacen.mensajes]), ([DUENO], [], ["hola"]))
+
+    def test_los_avisos_de_entrega_del_979_no_llegan_a_los_compradores(self):
+        self.almacen.aviso_de_entrega = mock.Mock()
+        with mock.patch.object(app, "handle_delivery_statuses") as compradores:
+            self.llega("979", DUENO, statuses=[{"id": "wamid.1", "status": "failed", "errors": [{"code": 131049}]}])
+        self.almacen.aviso_de_entrega.assert_called_once_with("wamid.1", "fallido", "131049")
+        compradores.assert_not_called()
 
     def test_si_no_se_sabe_de_que_numero_es_no_se_atiende(self):
         import requests

@@ -11,6 +11,19 @@ Conversa por WhatsApp con un dueño hasta dejar la visita agendada. Es aparte de
 Una persona retoma cuando quiere: si escribe desde la app con el agente ya conversando, el agente se pausa con ese dueño. En la ficha
 hay un botón para pausar o reanudar.
 
+## El chat en el CRM
+
+Cada ficha de Propietarios tiene «Chat por WhatsApp» (`agente/chat_propietarios.py`, ruta `/crm/propietarios/chat`). Sirve para los dos caminos:
+
+- **Chip solo en el sistema** (`origin = sistema`, `/admin/activar-numero` con `"numero": "propietarios"`): el primer mensaje sale desde el CRM.
+- **Chip también en la app WhatsApp Business** (`origin = app`, `/conectar-whatsapp?numero=propietarios`): además puede salir del celular, y se ve en el chat.
+
+El primer mensaje es una plantilla de Meta, categoría marketing: nombre `primer_contacto_propietario`, idioma `es`, texto en `TEXTO_PLANTILLA`, botones de
+respuesta rápida «Sí, dígame» y «No, gracias». Hasta que esté aprobada, el botón queda desactivado. Meta exige además que la persona haya aceptado antes que
+le escriban: la ficha debe tener el permiso en «Sí». El texto libre solo se habilita dentro de las 24 horas desde el último mensaje del dueño.
+
+Antes de publicar se aplica `sql/chat_propietarios.sql`. Para verlo con dueños inventados: `python eval/simulador_chat.py`.
+
 ## Dos números a la vez
 
 `whatsapp_connection` guarda el número de compradores y `whatsapp_owner_connection` el de captación. **El de captación se conecta solo desde

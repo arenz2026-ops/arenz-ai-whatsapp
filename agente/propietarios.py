@@ -30,7 +30,7 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
-from agente import agenda as agendas
+from agente import agenda as agendas, chat_propietarios
 from agente.bucle import NO_CONTACTAR, OTRO_MEDIO
 from agente.datos import MARCA
 from agente.guardas import CORREO, CUENTA, DNI, ENLACE, TELEFONO, _valores, afirmaciones, cifras, preguntas
@@ -700,7 +700,7 @@ class Almacen:
         return filas[0]
 
     def historial(self, owner_id):
-        filas = self._pedir("get", "crm_owner_messages", {"select": "author,body,created_at,message_key", "owner_id": f"eq.{owner_id}",
+        filas = self._pedir("get", "crm_owner_messages", {"select": "author,body,created_at,message_key,delivery_state", "owner_id": f"eq.{owner_id}",
                                                          "order": "created_at.desc,id.desc", "limit": str(LIMITE_HISTORIAL)})
         return list(reversed(filas))
 
@@ -710,8 +710,28 @@ class Almacen:
                                 [{"owner_id": owner_id, "author": autor, "body": texto[:4000], "message_key": clave, "trace": traza}],
                                 "resolution=ignore-duplicates,return=representation"))
 
-    def entrega(self, clave, estado):
-        self._pedir("patch", "crm_owner_messages", {"message_key": f"eq.{clave}"}, {"delivery_state": estado})
+    def entrega(self, clave, estado, wa_id=None):
+        self._pedir("patch", "crm_owner_messages", {"message_key": f"eq.{clave}"}, {"delivery_state": estado, **({"wa_id": wa_id} if wa_id else {})})
+
+    # --- El chat del CRM (agente/chat_propietarios.py)
+    def por_id(self, owner_id):
+        filas = self._pedir("get", "crm_owners", {"select": "*,crm_owner_stages(position,is_closed)", "id": f"eq.{owner_id}", "limit": "1"})
+        return filas[0] if filas else None
+
+    def reservar(self, owner_id, texto, clave, usuario, tipo=None):
+        """Anota el mensaje de una persona antes de enviarlo. False si esa clave ya se usó."""
+        return bool(self._pedir("post", "crm_owner_messages", {"on_conflict": "message_key"},
+                                [{"owner_id": owner_id, "author": "persona", "body": texto, "message_key": clave, "delivery_state": "enviando",
+                                  "sent_by": usuario, "kind": tipo}], "resolution=ignore-duplicates,return=representation"))
+
+    def resultado(self, clave, estado, wa_id, error):
+        self._pedir("patch", "crm_owner_messages", {"message_key": f"eq.{clave}"}, {"delivery_state": estado, "wa_id": wa_id, "error_code": error})
+
+    def aviso_de_entrega(self, wa_id, estado, error=None):
+        """Meta avisa sin orden: un «entregado» que llega tarde no pisa un «leído»."""
+        antes = ("enviando", "enviado", "entregado") if estado == "fallido" else chat_propietarios.ORDEN[:chat_propietarios.ORDEN.index(estado)]
+        self._pedir("patch", "crm_owner_messages", {"wa_id": f"eq.{wa_id}", "delivery_state": f"in.({','.join(antes)})"},
+                    {"delivery_state": estado, **({"error_code": error} if error else {})})
 
     def actualizar(self, owner_id, campos):
         self._pedir("patch", "crm_owners", {"id": f"eq.{owner_id}"}, campos)
@@ -793,7 +813,7 @@ class Atencion:
             dueno = self.almacen.dueno(telefono)
             if not puede_responder(dueno):
                 return "sin_respuesta"
-            historial = self.almacen.historial(dueno["id"])
+            historial = [m for m in self.almacen.historial(dueno["id"]) if m.get("delivery_state") != "fallido"]
             entrantes = [m for m in historial if m["author"] == "propietario"]
             if not entrantes or entrantes[-1]["message_key"] != clave:
                 return "agrupado"
@@ -829,8 +849,7 @@ class Atencion:
         if not self.almacen.guardar_mensaje(dueno["id"], "agente", texto, salida, traza):
             return
         try:
-            self.enviar(telefono, texto)
-            self.almacen.entrega(salida, "enviado")
+            self.almacen.entrega(salida, "enviado", chat_propietarios.id_de(self.enviar(telefono, texto)))
         except (requests.RequestException, RuntimeError) as error:
             logger.warning("Propietarios: mensaje no enviado (%s)", type(error).__name__)
             self.almacen.entrega(salida, "fallido")
@@ -964,6 +983,7 @@ def separar(data, numero_compradores, numero_propietarios, dueno_registrado):
                 eventos += [{"canal": "propietarios", "tipo": "eco", "mensaje": m, "telefono": m["to"]}
                             for m in valor.get("message_echoes") or [] if isinstance(m, dict) and m.get("to") and m.get("id")]
                 eventos += [{"canal": "propietarios", "tipo": "entrante", "mensaje": m, "telefono": m["from"]} for m in _mensajes(valor)]
+                eventos += [{"canal": "propietarios", "tipo": "estado", "mensaje": e} for e in valor.get("statuses") or [] if isinstance(e, dict)]
                 tocado = True
                 continue
             suyos = [m for m in _mensajes(valor) if dueno_registrado(m["from"])]
@@ -1006,8 +1026,14 @@ def registrar(evento, almacen, transcribir=None):
 
     Un teléfono que no está en Propietarios no deja rastro. Si una persona escribe desde la app cuando el agente ya
     venía conversando, el agente se pausa con ese propietario."""
+    if evento["tipo"] == "estado":
+        estado = chat_propietarios.estado_de_entrega(evento["mensaje"])
+        if estado:
+            almacen.aviso_de_entrega(evento["mensaje"]["id"], *estado)
+        return None
     dueno = almacen.dueno(evento["telefono"])
-    if not dueno or modo() == "off" or modo() == "prueba" and not dueno.get("is_test"):
+    # En el número propio, lo que escribe un propietario registrado se ve en el chat del CRM aunque el agente esté apagado.
+    if not dueno or evento.get("canal") != "propietarios" and (modo() == "off" or modo() == "prueba" and not dueno.get("is_test")):
         return None
     mensaje = evento["mensaje"]
     if evento["tipo"] == "eco":
@@ -1030,6 +1056,8 @@ def registrar(evento, almacen, transcribir=None):
         return None     # «ok, gracias» después de despedirse no se contesta ni se avisa
     if puede_responder(dueno):
         return clave
+    if modo() == "off" or modo() == "prueba" and not dueno.get("is_test"):
+        return None
     if not dueno.get("agent_paused"):       # etapa cerrada o avanzada: que alguien lo lea. En pausa ya hay una tarea o una persona conversando
         ahora = agendas.en_lima()
         estado = dict(dueno.get("agent_state") or {})

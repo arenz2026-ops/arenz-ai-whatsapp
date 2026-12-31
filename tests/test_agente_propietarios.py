@@ -290,7 +290,7 @@ class RutaTest(Base):
         self.assertEqual(eventos, [])
 
     def test_nada_del_numero_de_captacion_llega_a_los_compradores(self):
-        for valor, campo in (({"messages": [MENSAJE], "contacts": [{"wa_id": "51900000009"}]}, "messages"), ({"statuses": [{}]}, "messages"),
+        for valor, campo in (({"messages": [MENSAJE], "contacts": [{"wa_id": "51900000009"}]}, "messages"), ({"statuses": [{}]}, "messages"), ({"statuses": [{"id": "x", "status": "read"}]}, "messages"),
                              ({"history": [{}]}, "history"), ({"message_echoes": [{"id": "e", "from": "979", "to": "51900000009", "type": "text"}]}, "smb_message_echoes")):
             salida, _ = p.separar(cuerpo("979", valor, campo), "939", lambda: "979", lambda t: False)
             self.assertEqual(salida["entry"][0]["changes"], [])
@@ -312,8 +312,9 @@ class RutaTest(Base):
     def test_en_prueba_un_propietario_real_no_recibe_nada(self):
         a = Almacen({**FICHA, "is_test": False})
         self.assertIsNone(p.registrar(self.evento(), a))
+        self.assertEqual((len(a.mensajes), a.tareas), (1, []))      # se ve en el chat del CRM, pero nadie le contesta solo
         with mock.patch.dict(os.environ, {"AGENTE_PROPIETARIOS": "on"}):
-            self.assertTrue(p.registrar(self.evento(), a))
+            self.assertTrue(p.registrar(self.evento(mid="e1b"), a))
         with mock.patch.dict(os.environ, {"AGENTE_PROPIETARIOS": ""}):
             self.assertIsNone(p.registrar(self.evento(mid="e2"), a))
 

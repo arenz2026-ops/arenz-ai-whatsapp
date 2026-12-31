@@ -77,7 +77,7 @@ def owner_connection():
         return None
     try:
         response = requests.get(f"{url}/rest/v1/{TABLE_PROPIETARIOS}", headers=headers,
-                                params={"id": "eq.1", "select": "phone_number_id,access_token,waba_id"}, timeout=10)
+                                params={"id": "eq.1", "select": "*"}, timeout=10)
         if response.status_code == 404:
             row = None
         else:
@@ -91,6 +91,31 @@ def owner_connection():
         return cache["row"]
     cache.update(at=time.monotonic(), row=row)
     return row
+
+
+_PLANTILLAS = {}
+
+
+def owner_template_status(nombre, idioma):
+    """Estado en Meta de la plantilla del primer mensaje: APPROVED, PENDING…; AUSENTE si no existe; None si no se pudo ver."""
+    conexion = owner_connection()
+    if not conexion:
+        return None
+    llave = (conexion["waba_id"], nombre, idioma)
+    guardado = _PLANTILLAS.get(llave)
+    if guardado and time.monotonic() - guardado[0] < CACHE_SECONDS:
+        return guardado[1]
+    try:
+        response = requests.get(f"{GRAPH}/{conexion['waba_id']}/message_templates", timeout=10,
+                                headers={"Authorization": f"Bearer {conexion['access_token']}"}, params={"name": nombre, "fields": "name,language,status"})
+        response.raise_for_status()
+        filas = [f for f in response.json().get("data") or [] if f.get("name") == nombre and f.get("language") == idioma]
+    except (requests.RequestException, ValueError, AttributeError):
+        logger.warning("Owner template status unavailable")
+        return None
+    estado = str(filas[0].get("status") or "AUSENTE") if filas else "AUSENTE"
+    _PLANTILLAS[llave] = (time.monotonic(), estado)
+    return estado
 
 
 def active_credentials(env_token, env_phone_id):
@@ -161,7 +186,7 @@ def complete_signup(code, waba_id, phone_number_id, app_secret, para_propietario
     saved = requests.post(f"{url}/rest/v1/{TABLE_PROPIETARIOS if para_propietarios else TABLE}?on_conflict=id",
                           headers={**headers, "Prefer": "resolution=merge-duplicates,return=minimal"},
                           json={"id": 1, "waba_id": waba_id, "phone_number_id": phone_number_id,
-                                "access_token": token, "business_id": ALLOWED_BUSINESS_ID,
+                                "access_token": token, "business_id": ALLOWED_BUSINESS_ID, **({"origin": "app"} if para_propietarios else {}),
                                 "connected_at": datetime.now(timezone.utc).isoformat()}, timeout=10)
     if not saved.ok:
         return False, "No se pudo guardar la conexión en Supabase."
@@ -234,7 +259,7 @@ def connect_callback():
     return jsonify({"ok": ok, "message": message}), 200 if ok else 400
 
 
-def activate_owned_number(waba_id, phone_number_id, token):
+def activate_owned_number(waba_id, phone_number_id, token, para_propietarios=False):
     """Register a number of our own WABA on Cloud API and make the bot send from it.
 
     Uses the server's WHATSAPP_TOKEN, never one from the request. Only numbers of a
@@ -246,6 +271,8 @@ def activate_owned_number(waba_id, phone_number_id, token):
         return False, "Faltan waba_id o phone_number_id.", None
     if not token:
         return False, "WHATSAPP_TOKEN no está configurado.", None
+    if para_propietarios and str(phone_number_id) == str((stored_connection() or {}).get("phone_number_id") or os.getenv("PHONE_NUMBER_ID", "")):
+        return False, "Ese es el número de los compradores. Elige el de los propietarios.", None
     auth = {"Authorization": f"Bearer {token}"}
     # Reading owner_business_info needs business_management, which a WhatsApp-only
     # system-user token lacks, so only our own WABA ID is accepted instead.
@@ -267,14 +294,14 @@ def activate_owned_number(waba_id, phone_number_id, token):
     url, headers = _supabase()
     if not url:
         return False, "Registrado, pero Supabase no está configurado.", pin
-    saved = requests.post(f"{url}/rest/v1/{TABLE}?on_conflict=id",
+    saved = requests.post(f"{url}/rest/v1/{TABLE_PROPIETARIOS if para_propietarios else TABLE}?on_conflict=id",
                           headers={**headers, "Prefer": "resolution=merge-duplicates,return=minimal"},
                           json={"id": 1, "waba_id": waba_id, "phone_number_id": phone_number_id,
-                                "access_token": token, "business_id": ALLOWED_BUSINESS_ID,
+                                "access_token": token, "business_id": ALLOWED_BUSINESS_ID, **({"origin": "sistema"} if para_propietarios else {}),
                                 "connected_at": datetime.now(timezone.utc).isoformat()}, timeout=10)
     if not saved.ok:
         return False, "Registrado, pero no se pudo guardar en Supabase.", pin
-    _CACHE.update(at=None, row=None)
+    (_CACHE_PROPIETARIOS if para_propietarios else _CACHE).update(at=None, row=None)
     logger.info("Owned number activated: waba=%s phone_number_id=%s", waba_id, phone_number_id)
     return True, "Número registrado y activo en el bot.", pin
 
@@ -309,7 +336,7 @@ def activate_number():
     data = request.get_json(silent=True) or {}
     try:
         ok, message, pin = activate_owned_number(str(data.get("waba_id") or ""), str(data.get("phone_number_id") or ""),
-                                                 server_token())
+                                                 server_token(), para_propietarios=data.get("numero") == "propietarios")
     except requests.RequestException:
         logger.exception("Number activation network failure")
         ok, message, pin = False, "Fallo de red con Meta o Supabase.", None

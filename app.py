@@ -5545,6 +5545,46 @@ def send_owner_message(channel, to, message):
     return response
 
 
+@app.route("/crm/propietarios/chat", methods=["POST", "OPTIONS"])
+def crm_owner_chat():
+    """El chat de «Propietarios»: sin «tipo», qué se puede enviar; con tipo «primer» o «texto», una persona escribe al dueño."""
+    from agente import chat_propietarios as chats, propietarios
+    if request.method == "OPTIONS":
+        return "", 204
+    memory, body = get_conversation_memory_store(), request.get_json(silent=True) or {}
+    if not memory:
+        return jsonify({"error": "El servicio no está configurado."}), 503
+    owner_id = str(body.get("owner_id") or "")
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", owner_id):
+        return jsonify({"error": "Falta el propietario."}), 400
+    try:
+        user = crm_request_user(memory)
+        if not user:
+            return jsonify({"error": "Tu sesión venció. Vuelve a ingresar al CRM."}), 403
+        store = propietarios.Almacen(memory)
+        owner = store.por_id(owner_id)
+        if not owner:
+            return jsonify({"error": "No se encontró el propietario."}), 404
+        connection = embedded_signup.owner_connection()
+
+        def publish(payload):
+            response = requests.post(f"https://graph.facebook.com/{GRAPH_API_VERSION}/{connection['phone_number_id']}/messages", timeout=20,
+                                     headers={"Authorization": f"Bearer {connection['access_token']}", "Content-Type": "application/json"}, json=payload)
+            response.raise_for_status()
+            return response
+
+        chat = chats.Chat(store, connection, lambda: embedded_signup.owner_template_status(chats.nombre_de_plantilla(), chats.IDIOMA),
+                          publish, propietarios.modo())
+        if not body.get("tipo"):
+            return jsonify(chat.ver(owner, user["full_name"])), 200
+        reply, status = chat.enviar(owner, user, str(body["tipo"]), str(body.get("texto") or ""), str(body.get("clave") or ""))
+    except (requests.RequestException, ValueError) as error:
+        logger.warning("Owner chat unavailable: category=%s", type(error).__name__)
+        return jsonify({"error": "No se pudo completar. Actualiza la ficha y revisa el chat antes de repetirlo."}), 502
+    logger.info("Owner chat: tipo=%s status=%s", body.get("tipo"), status)
+    return jsonify(reply), status
+
+
 def owner_store():
     from agente import propietarios
     memory = get_conversation_memory_store()
