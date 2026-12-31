@@ -103,7 +103,7 @@ class ConversacionTest(unittest.TestCase):
     def test_el_seguimiento_retoma_la_pregunta_del_agente_y_no_la_del_guion(self):
         self.assertEqual(self.previo["stage"], "property_detail")
         texto, guardado = followups.followup_message(copy.deepcopy(self.previo))
-        self.assertEqual(texto, "Hola Ana, ¿cómo estás? 😊 Soy Cecilia, de CREENZIA Inversiones.\n\nQuería saber qué te "
+        self.assertEqual(texto, "Hola Ana, ¿cómo estás? 😊 Soy Cecilia, asistente virtual de CREENZIA Inversiones.\n\nQuería saber qué te "
                                 "pareció el departamento que te compartí. ¿La cochera es indispensable para ti?")
         self.assertNotIn(app.CAMPAIGN_FIT_QUESTION, texto)    # lo que habría preguntado el guion de la v1
         self.assertTrue(guardado.endswith(f"\nRef. {REF}"))
