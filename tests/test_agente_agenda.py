@@ -68,6 +68,18 @@ class ConsultarTest(unittest.TestCase):
         self.assertEqual(horas(r, "otras_horas_libres_ese_dia"), ["13:00", "14:00", "15:00", "16:00"])
         self.assertIn("No digas que la visita está registrada", r["indicacion"])
 
+    def test_no_ofrece_visitas_ni_llamadas_en_ano_nuevo_ni_navidad(self):
+        vispera = "2026-12-31T18:12:00-05:00"
+        r = agenda.consultar(AgendaFalsa([]), "2027-01-01", "tarde", vispera)
+        self.assertFalse(r["ok"])
+        self.assertIn("Año Nuevo", r["error"])
+        self.assertEqual(agenda.verificar(AgendaFalsa([]), "2027-01-01", "15:00", vispera)[0], "ocupada")
+        self.assertEqual(agenda.verificar_llamada(AgendaFalsa([]), "2027-01-01", "15:00", vispera)[0], "ocupada")
+        self.assertEqual(agenda.consultar(AgendaFalsa([]), "2027-01-02", "tarde", vispera)["estado"], "libre")
+        # Navidad de 2027 cae sábado: sin día pedido, se salta.
+        r = agenda.proximas(AgendaFalsa([]), ahora="2027-12-23T10:00:00-05:00")
+        self.assertEqual(sorted({h["fecha"] for h in r["horas_libres"]}), ["2027-12-26", "2028-01-02"])
+
     def test_dia_sin_tareas_esta_libre_de_nueve_a_seis(self):
         r = agenda.consultar(AgendaFalsa([]), LUNES, "cualquiera", AHORA)
         self.assertEqual(horas(r), ["09:00", "10:00", "11:00", "12:00"])
