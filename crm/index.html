@@ -3032,7 +3032,7 @@ const OWN_FAIL = { 131026: "quizá no tiene WhatsApp", 131049: "WhatsApp no lo e
 async function ownMessages(id){ const r = await sb.from("crm_owner_messages").select("*").eq("owner_id", id).order("created_at", { ascending: false }).limit(80); return r.error ? r : { data: (r.data || []).slice().reverse() }; }
 function ownBubbles(chat){
   return chat.map(x => { const bad = x.delivery_state === "fallido", mine = x.author !== "propietario";
-    return `<div class="bubble ${mine ? "out" : "in"} ${x.author === "persona" ? "human" : ""} ${bad ? "fail" : ""}"><span class="who">${OWN_AUTHOR[x.author] || ""}${x.kind === "plantilla" ? " · primer mensaje" : ""}</span>${esc(x.body)}<time>${fmtDate(x.created_at)}</time>${mine && x.delivery_state ? `<span class="st"> · ${OWN_SENT[x.delivery_state] || ""}${bad && OWN_FAIL[x.error_code] ? ": " + OWN_FAIL[x.error_code] : ""}</span>` : ""}</div>`; }).join("") || '<div class="empty">Todavía no hay mensajes.</div>';
+    return `<div class="bubble ${mine ? "out" : "in"} ${x.author === "persona" ? "human" : ""} ${bad ? "fail" : ""}"><span class="who">${OWN_AUTHOR[x.author] || ""}${x.kind === "plantilla" ? " · primer mensaje" : ""}</span>${esc(x.body)}<time>${fmtDate(x.created_at)}${mine && x.delivery_state ? `<span class="st"> · ${OWN_SENT[x.delivery_state] || ""}${bad && OWN_FAIL[x.error_code] ? ": " + OWN_FAIL[x.error_code] : ""}</span>` : ""}</time></div>`; }).join("") || '<div class="empty">Todavía no hay mensajes.</div>';
 }
 function ownChat(o, chat){
   if (!chat) return "";
@@ -3099,7 +3099,7 @@ function ownCompose(C){
   if ($("oSend")) $("oSend").onclick = () => { const t = $("oText").value.trim(); if (!t) return toast("Escribe el mensaje."); send("texto", $("oSend"), t); };
 }
 function renderOwner(o, matches, notes, hist, matchErr, chat){
-  const sh = $("sheet"), wa = o.permission === "no" ? null : waLink(o.phone), key = "own:" + o.id, tasks = S.tasks.filter(t => t.lead_id === key);
+  const sh = $("sheet"), wa = o.permission === "no" || o.stage_code === "no_contactar" ? null : waLink(o.phone), key = "own:" + o.id, tasks = S.tasks.filter(t => t.lead_id === key);
   const user = id => (S.users.find(u => u.id === id) || {}).full_name || "Sistema";
   const make = OWN_MSG[o.stage_code], msg = make && o.permission !== "no" ? make(o, String(S.me.full_name || "").split(" ")[0]) : "";
   const link = /^https?:\/\//i.test(o.source_url || "") ? o.source_url : null;
@@ -3129,7 +3129,7 @@ function renderOwner(o, matches, notes, hist, matchErr, chat){
         <div class="d">Tope ${money(x.budget_max, x.currency)}${x.payment_method ? " · " + esc(PAY_SHORT[x.payment_method] || x.payment_method) : ""} · ${esc((S.stages.find(s => s.code === x.stage_code) || {}).name || "")}${(x.reasons || []).length ? " · " + x.reasons.map(esc).join(", ") : ""}</div></div></div>`).join("") || `<div class="empty">${o.district ? "Por ahora ninguno." : "Falta el distrito para buscar."}</div>`}</div>
     ${msg ? `<div class="section"><h4>Mensaje sugerido</h4><textarea id="oMsg" rows="6">${esc(msg)}</textarea><div class="row" style="margin-top:8px"><button class="btn btn-gold" type="button" id="oCopy">Copiar</button>${wa ? '<button class="btn btn-ghost" type="button" id="oOpen">Abrir en WhatsApp con el mensaje</button>' : ""}<span class="hist">Este lo envías tú desde tu WhatsApp y no queda en el chat.</span></div></div>` : ""}
     <div class="section"><h4>Tareas</h4>${tasks.map(t => taskHTML(t, false)).join("") || '<div class="empty">Sin tareas.</div>'}
-      <div class="form-row" style="grid-template-columns:2fr 1fr auto"><div><label for="otTitle">Nueva tarea</label><input id="otTitle" type="text" placeholder="Visita con ${esc(ownName(o))} (cliente)"></div>
+      <div class="form-row" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))"><div><label for="otTitle">Nueva tarea</label><input id="otTitle" type="text" placeholder="Visita con ${esc(ownName(o))} (cliente)"></div>
         <div><label for="otDue">Para</label><input id="otDue" type="datetime-local" step="900"></div><div><button class="btn btn-gold" type="button" id="otAdd">Agregar</button></div></div>
       <p class="hist">Si el título empieza con «Visita», pasa a «Visita agendada».</p></div>
     <div class="section"><h4>Notas</h4><textarea id="onText" placeholder="Qué conversaron, acuerdos, objeciones…"></textarea>
