@@ -74,6 +74,7 @@ def followup_message(previous):
         # Un lead del agente IA: el texto sale de su memoria (agente/seguimiento.py), no del guion de la v1.
         from agente import seguimiento
         if seguimiento.es_del_agente(state):
+            me = f"Soy {app.ASSISTANT_NAME}, asistente virtual de {app.COMMERCIAL_BRAND}."   # como en su primer mensaje
             search = state["agente"].get("busqueda") if isinstance(state["agente"].get("busqueda"), dict) else {}
             districts = search.get("distritos") or (app.conversation_state(previous) or {}).get("districts") or []
             text, focus = seguimiento.mensaje(state, last, hello, me, app.CAMPAIGN_STEP_QUESTIONS, districts)

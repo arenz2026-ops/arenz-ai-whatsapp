@@ -35,6 +35,8 @@ PRIMERA_HORA, ULTIMA_HORA = 9, 18        # las visitas empiezan desde las 9:00 y
 FRANJAS = {"manana": (PRIMERA_HORA, 13), "tarde": (13, ULTIMA_HORA), "cualquiera": (PRIMERA_HORA, ULTIMA_HORA)}
 MAX_HORAS = 4                            # horas libres que se le dan a la IA por consulta
 DIAS_PROPUESTOS, HORAS_POR_DIA = 2, 2    # sin día pedido: hasta dos días (sábado y domingo primero), dos horas de cada uno
+# Días en que no se ofrecen visitas ni llamadas (31/12: propuso una visita para el 1 de enero). (mes, día)
+SIN_ATENCION = {(1, 1): "Año Nuevo", (12, 25): "Navidad"}
 ES_VISITA = re.compile(r"^\s*visita\b", re.IGNORECASE)
 DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 
@@ -193,6 +195,11 @@ def _se_cruza(inicio, tramos):
     return any(inicio < termina and empieza < fin for empieza, termina in tramos)
 
 
+def _cerrado(dia):
+    nombre = SIN_ATENCION.get((dia.month, dia.day))
+    return f"el {texto_de_dia(dia)} es {nombre} y no hay atención: ofrécele otro día" if nombre else None
+
+
 def _motivo_de_rechazo(dia, hora, ahora):
     """Por qué esa fecha u hora no se puede ofrecer, sin mirar las tareas; None si se puede."""
     hoy = ahora.date()
@@ -200,6 +207,8 @@ def _motivo_de_rechazo(dia, hora, ahora):
         return "esa fecha ya pasó"
     if dia > hoy + timedelta(days=DIAS_MAXIMO):
         return f"solo se coordinan visitas dentro de los próximos {DIAS_MAXIMO} días; para más adelante, un asesor"
+    if _cerrado(dia):
+        return _cerrado(dia)
     if hora is None:
         return None
     inicio = datetime.combine(dia, hora, LIMA)
@@ -352,6 +361,8 @@ def _motivo_llamada(dia, hora, ahora):
         return "esa fecha ya pasó"
     if dia > hoy + timedelta(days=DIAS_MAXIMO):
         return f"las llamadas se agendan dentro de los próximos {DIAS_MAXIMO} días"
+    if _cerrado(dia):
+        return _cerrado(dia)
     if hora < LLAMADA_DESDE or hora > LLAMADA_HASTA:
         return (f"las llamadas son entre las {texto_de_hora(LLAMADA_DESDE)} y las {texto_de_hora(LLAMADA_HASTA)}: "
                 "pregúntale otra hora dentro de ese rango")
